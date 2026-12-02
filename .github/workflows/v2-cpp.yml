@@ -41,19 +41,21 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build --preset windows-ci
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # diagnosis (a test that prints nothing = Windows could not load it): its DLLs, then a run with a limit
+          # diagnosis 2: the test passes when started directly but hangs under ctest — which setting does it?
           $exe = (Resolve-Path ..\ci-build\test_core.exe).Path
-          foreach ($dll in (dumpbin /nologo /dependents $exe | Select-String '^\s+\S+\.dll$' | ForEach-Object { $_.Line.Trim() })) {
-            $where = (where.exe $dll 2>$null | Select-Object -First 1)
-            "{0,-40} {1}" -f $dll, ($(if ($where) { $where } else { 'NOT FOUND' }))
+          function Try-Run($label) {
+            $p = Start-Process -FilePath $exe -ArgumentList "-v2" -NoNewWindow -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+            if (-not $p.WaitForExit(45000)) { $p.Kill(); "=== $label : HANG ===" } else { "=== $label : exit $($p.ExitCode), output $((Get-Item out.txt).Length) bytes ===" }
+            Get-Content out.txt -ErrorAction SilentlyContinue | Select-Object -Last 6
           }
-          Get-ChildItem "$qt\lib\qt6\plugins\platforms", "$qt\plugins\platforms" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
           $env:QT_QPA_PLATFORM = "offscreen"
-          $env:QT_DEBUG_PLUGINS = "1"
-          $p = Start-Process -FilePath $exe -ArgumentList "-v2" -NoNewWindow -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); "=== test_core: no end after 60 s ===" } else { "=== test_core exit $($p.ExitCode) ===" }
-          Get-Content out.txt -ErrorAction SilentlyContinue | Select-Object -First 80
-          Get-Content err.txt -ErrorAction SilentlyContinue | Select-Object -First 80
-          Remove-Item Env:QT_DEBUG_PLUGINS
+          Try-Run "offscreen"
+          $env:QTEST_FUNCTION_TIMEOUT = "60000"
+          Try-Run "offscreen + QTEST_FUNCTION_TIMEOUT"
+          Remove-Item Env:QTEST_FUNCTION_TIMEOUT
+          Push-Location ..\ci-build
+          Try-Run "offscreen, started in the build folder"
+          Pop-Location
+          ctest --preset windows-ci --timeout 60 -V -R test_core 2>&1 | Select-Object -Last 25
           ctest --preset windows-ci
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
