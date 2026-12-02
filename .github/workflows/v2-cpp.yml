@@ -41,13 +41,12 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build --preset windows-ci
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # diagnosis 3: where does test_core stop? (stderr lines at each start-up stage), three Qt platforms
-          $exe = (Resolve-Path ..\ci-build\test_core.exe).Path
-          foreach ($plat in "offscreen", "minimal", "windows") {
-            $job = Start-Job -ScriptBlock { param($e, $pl, $qtbin) $env:PATH = "$qtbin;$env:PATH"; $env:QT_QPA_PLATFORM = $pl; & $e -v1 2>&1 | Out-String } -ArgumentList $exe, $plat, "$qt\bin"
-            if (Wait-Job $job -Timeout 45) { "=== $plat : finished ==="; Receive-Job $job | Select-Object -Last 30 } else { "=== $plat : HANG, so far: ==="; Receive-Job $job; Stop-Job $job }
-            Remove-Job $job -Force
-          }
-          ctest --preset windows-ci --timeout 60 -VV -R test_core 2>&1 | Select-Object -Last 30
+          # V2-02a: tests through ctest (offscreen); if that still hangs, once more with the "windows" platform
           ctest --preset windows-ci
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE) {
+            "=== offscreen under ctest failed: trying the windows platform ==="
+            cmake --preset windows-ci -DFLOWY_TEST_PLATFORM=windows | Out-Null
+            ctest --preset windows-ci
+            "=== windows platform under ctest: exit $LASTEXITCODE ==="
+            exit 1
+          }

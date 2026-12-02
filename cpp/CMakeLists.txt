@@ -51,14 +51,23 @@ target_link_libraries(Flowy PRIVATE flowy_core)
 
 # ---------------------------------------------------------------------------------------------- tests
 enable_testing()
-set(FLOWY_QT_BIN "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_BINS}")
+# the folder that holds Qt's DLLs (Windows needs it on PATH to start the tests): where Qt6Core really is
+# (the official installer: <qt>/bin; conda-forge: <env>/Library/bin, not QT6_INSTALL_BINS = lib/qt6/bin)
+get_target_property(_qtcore Qt6::Core IMPORTED_LOCATION_RELEASE)
+if(NOT _qtcore)
+    get_target_property(_qtcore Qt6::Core IMPORTED_LOCATION)
+endif()
+get_filename_component(FLOWY_QT_DLL_DIR "${_qtcore}" DIRECTORY)
+set(FLOWY_TEST_PLATFORM "offscreen" CACHE STRING "Qt platform for the tests (offscreen, windows, xcb …)")
 function(flowy_test name)
     qt_add_executable(${name} tests/${name}.cpp)
     target_link_libraries(${name} PRIVATE flowy_core Qt6::Test)
     add_test(NAME ${name} COMMAND ${name} -v2)            # -v2: every step is printed (a hang shows where)
     set_tests_properties(${name} PROPERTIES
         TIMEOUT 120
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QTEST_FUNCTION_TIMEOUT=60000"
-        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${FLOWY_QT_BIN}")
+        ENVIRONMENT "QT_QPA_PLATFORM=${FLOWY_TEST_PLATFORM};QTEST_FUNCTION_TIMEOUT=60000")
+    if(WIN32)
+        set_tests_properties(${name} PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${FLOWY_QT_DLL_DIR}")
+    endif()
 endfunction()
 flowy_test(test_core)
