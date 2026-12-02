@@ -98,3 +98,20 @@ def test_benchmark_knows_the_smooth_section():
     assert "smooth" in b.SECTIONS and "smooth" in b.GPU_SECTIONS
     els, view = b.load(b.BOXED)
     assert len(els) == 6 and view[0][0] < view[0][1]
+
+
+def test_window_says_when_numba_is_missing(window, qapp, monkeypatch):
+    """V2-01a: started with a Python without Numba (not the .venv), everything is slow → the status bar says why."""
+    import time
+
+    from app.main_window import NUMBA_MISSING
+    from physics import kernel
+    monkeypatch.setattr(kernel, "HAVE_NUMBA", False)
+    monkeypatch.delenv("PFL_NO_NUMBA", raising=False)
+    window._warn_without_numba()
+    end = time.perf_counter() + 2.5
+    while time.perf_counter() < end:
+        qapp.processEvents()
+        time.sleep(0.01)
+    assert window.numba_warning.isVisibleTo(window) and window.numba_warning.toolTip() == NUMBA_MISSING
+    assert ".venv" in NUMBA_MISSING

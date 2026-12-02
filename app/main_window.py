@@ -43,6 +43,10 @@ DUPLICATE_OFFSET = (0.5, 0.5)
 GRID_KEY = "plot/grid"            # the plot's background grid shown (Layers → Background grid; a program setting)
 
 
+NUMBA_MISSING = ("Numba is missing: everything is computed the slow way. Start the program from the project's "
+                 ".venv (in VS Code's terminal: .venv\\Scripts\\activate, then python main.py).")
+
+
 class MainWindow(LayoutMixin, MenusMixin, FilesMixin, ExportMixin, StatusMixin, GraphicsMixin, QMainWindow):
     # the scene a new window starts with: None = an empty sheet (the program); (title, function returning the
     # elements) otherwise — the tests start with the lifting cylinder they were written for (tests/conftest.py)
@@ -128,6 +132,25 @@ class MainWindow(LayoutMixin, MenusMixin, FilesMixin, ExportMixin, StatusMixin, 
         if first and on:
             settings.setValue("beaver/tour_offered", True)
         QTimer.singleShot(1200, self, lambda: self.beaver.start_session(first))
+        self._warn_without_numba()
+
+    def _warn_without_numba(self):
+        """Without Numba every computation takes the NumPy path: lines come several times later. This happens when
+        the program is started with a Python that is not the project's .venv (V2-01a: he ran it so by mistake)."""
+        import logging
+        import os
+
+        from app_info import LOGGER
+        from physics import kernel
+        if kernel.HAVE_NUMBA or os.environ.get("PFL_NO_NUMBA"):
+            return
+        logging.getLogger(LOGGER).warning("Numba is not installed in this Python: the slow NumPy path is used")
+        from PySide6.QtWidgets import QLabel
+        self.numba_warning = QLabel("  SLOW: Numba missing  ")       # stays in the status bar (messages come and go)
+        self.numba_warning.setToolTip(NUMBA_MISSING)
+        self.numba_warning.setStyleSheet(f"QLabel {{ color: {self.theme.get('danger', '#B03A2E')}; font-weight: bold; }}")
+        self.statusBar().addPermanentWidget(self.numba_warning)
+        QTimer.singleShot(1500, self, lambda: self.statusBar().showMessage(NUMBA_MISSING, 30000))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

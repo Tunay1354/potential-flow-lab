@@ -761,10 +761,14 @@ w.model.mark_clean(); w.close()
 
     # ------------------------------------------------------------------ report
     def machine(self) -> dict:
-        import numba
         import PySide6
+        try:
+            import numba
+            numba_version = numba.__version__
+        except ImportError:
+            numba_version = "MISSING (NumPy path: the numbers are not comparable)"
         info = {"platform": platform.platform(), "machine": platform.machine(), "cpus": os.cpu_count(),
-                "python": platform.python_version(), "pyside6": PySide6.__version__, "numba": numba.__version__,
+                "python": platform.python_version(), "pyside6": PySide6.__version__, "numba": numba_version,
                 "numpy": np.__version__, "qt_platform": self.app.platformName() if self.app else "",
                 "window": list(WINDOW), "screen_dpr": self.win.devicePixelRatioF() if self.win else None,
                 "date": time.strftime("%Y-%m-%d %H:%M"), "quick": self.quick}
@@ -904,6 +908,8 @@ def main():
                    help="everything, then paint / interact / anim / limits again with the graphics card (one file)")
     p.add_argument("--integrated", action="store_true",
                    help="laptops: leave the graphics card to Windows (default with --gpu / --full: the NVIDIA card)")
+    p.add_argument("--allow-numpy", action="store_true",
+                   help="run even without Numba (measures the slow NumPy path; normally a sign of a wrong Python)")
     p.add_argument("--baseline", action="store_true",
                    help="Flowy 2.0's yardstick: the smooth section without and with the graphics card "
                         "(= --only smooth --full; written to benchmarks/v2_baseline_1x.json unless --out)")
@@ -918,6 +924,14 @@ def main():
             sys.exit(code)
     only = [s.strip() for s in a.only.split(",") if s.strip()]
     b = Bench(a.quick, a.gpu and not a.full, a.fps_cap)
+    from physics import kernel
+    if not kernel.HAVE_NUMBA and not a.allow_numpy:
+        print("Numba is missing in this Python, so every computation would take the slow NumPy path and the numbers\n"
+              "would mean nothing. Start it from the project's .venv (VS Code terminal):\n"
+              "    .venv\\Scripts\\activate\n    python scripts/benchmark.py ...\n"
+              "(the prompt then starts with (.venv)). To measure the NumPy path on purpose: --allow-numpy",
+              flush=True)
+        sys.exit(2)
     t_all = time.perf_counter()
     if "startup" in only:
         print("startup …", flush=True)
@@ -940,11 +954,16 @@ def main():
                 b.tag = " [GPU]"
                 run(GPU_SECTIONS)
     print(f"total: {(time.perf_counter() - t_all) / 60:.1f} min", flush=True)
-    res = {"machine": b.machine(), **b.results}
-    print_report(res)
-    if a.out:
+    try:
+        mach = b.machine()
+    except Exception as e:                              # noqa: BLE001 — never lose a long run's numbers
+        mach = {"error": repr(e)}
+    res = {"machine": mach, **b.results}
+    if a.out:                                           # written first: a printing problem must not lose the run
         with open(a.out, "w", encoding="utf-8") as f:
             json.dump(res, f, indent=1, ensure_ascii=False)
+    print_report(res)
+    if a.out:
         print(f"written: {a.out}")
     if b.win is not None:
         b.win.model.mark_clean()

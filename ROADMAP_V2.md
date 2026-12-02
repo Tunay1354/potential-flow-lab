@@ -6,8 +6,10 @@ Bu dosya Flowy 2.0'ın planını tutar. 1.x'in geçmişi `ROADMAP.md`'de.
 
 ## Şu an
 
-- ⏳ **V2-01** yapıldı (2 Ara): frame rate meter (F3) + `benchmark.py --baseline`. **Bekleniyor:** onun PC'sinde
-  `python scripts/benchmark.py --baseline` → `benchmarks/v2_baseline_1x.json`'ı göndermesi; F3 ile programda his.
+- ⏳ **V2-01** yapıldı (2 Ara): frame rate meter (F3) + `benchmark.py --baseline`. İlk denemesi (2 Ara akşam)
+  .venv'siz Python'la koştu → Numba yok, her şey NumPy yolundan (35.7 dk, çizgiler geç geldi), sonda çöktü ve
+  sonuç yazılmadı → 🔧 **V2-01a**. **Bekleniyor:** .venv açıkken `python scripts/benchmark.py --baseline` →
+  `benchmarks/v2_baseline_1x.json`; F3 ile programda his.
 - ▶ Sıradaki: **V2-02** (C++ iskeleti + geliştirme ortamı; onun tek seferlik kurulumu).
 
 ## Hedef (2 Aralık 2026'da kararlaştırıldı)
@@ -63,6 +65,7 @@ Bu dosya Flowy 2.0'ın planını tutar. 1.x'in geçmişi `ROADMAP.md`'de.
 | # | Paket | İçerik | Nasıl denersin |
 |---|---|---|---|
 | ⏳ V2-01 | Başlangıç ölçümü (1.x) | **View → Frame rate meter (F3)**: plot'un sol üstünde kart — şimdiki fps, son 5 s'nin ortalaması, **1 % low** (en yavaş %1'lik karelerin ortalama fps'i), en kötü kare, 45 fps altında geçen süre, bir karenin çizimi ve son hesap (ms); hareketsiz plot "still" (sayılmaz); export'larda yok. **`benchmark.py --baseline`** (= yeni `smooth` bölümü, önce işlemci sonra ekran kartı): 7 sahne (lifting cylinder, aynısı her katmanla, Rankine oval, channel, 4 duvarla kapalı lifting cylinder, busy 8, stress 16 her katmanla) × pan / hızlı pan (~16 ekran/s) / 30× zoom in-out / eleman sürükleme; değişiklikler 4 ms'de bir (hızlı fare), plot'un gerçekten çizdiği kareler sayılır (`FrameMeter.summary`, gösterge ile aynı hesap). Sunucuda (2 çekirdek, offscreen, `--quick`): drag dışında hemen her satır 45'in altında — 1 % low 4–57, stress + her katman pan 17 fps / en kötü kare 270 ms | Python 1.x'i aç, F3, sürükle / zoom yap; `python scripts/benchmark.py --baseline` (~6 dk) → `benchmarks/v2_baseline_1x.json`'ı gönder |
+| ⏳ 🔧 V2-01a | Numba yoksa uyar | O, benchmark'ı .venv dışındaki bir Python'la çalıştırdı: Numba yok → program sessizce NumPy yoluna düştü (çok yavaş), 35 dk'lık ölçüm sonunda `machine()`'deki `import numba` ile çöktü, JSON yazılmadı. Şimdi: program Numba yoksa status bar'da kalıcı kırmızı **"SLOW: Numba missing"** + ne yapılacağını söyleyen mesaj (log'a da); benchmark Numba yoksa hiç başlamaz, .venv'i nasıl açacağını söyler (`--allow-numpy` ile bilerek ölçülebilir); sonuç dosyası rapor yazdırılmadan önce kaydedilir, `machine()` hatası ölçümü kaybettirmez | `.venv\Scripts\activate` olmadan `python main.py` → status bar'da kırmızı uyarı; .venv ile → uyarı yok. Sonra .venv'le `--baseline` |
 | ☐ V2-02 | C++ iskeleti + geliştirme ortamı | CMake projesi, VS Code ayarları (F5 = derle + aç), `run.bat`, kağıt temalı boş pencere + fontlar, Qt Test altyapısı, GitHub Actions'ta Windows derleme + test (exe paketleme yok) | Tek seferlik kurulum (aşağıda), F5 → pencere açılıyor mu |
 
 ### Faz B — Motor (en riskli kısım önce)
