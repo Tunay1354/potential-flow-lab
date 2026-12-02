@@ -1,7 +1,14 @@
 # Flowy 2.0 — Roadmap (branch `v2`)
 
 Bu dosya Flowy 2.0'ın planını tutar. 1.x'in geçmişi `ROADMAP.md`'de.
-(✅ bitti · ▶ sıradaki · ☐ planlı · 🔧 ara düzeltme paketi)
+(✅ bitti — o denedi ve onayladı · ⏳ yapıldı, onun denemesini / ölçümünü bekliyor · ▶ sıradaki · ☐ planlı ·
+🔧 ara düzeltme paketi)
+
+## Şu an
+
+- ⏳ **V2-01** yapıldı (2 Ara): frame rate meter (F3) + `benchmark.py --baseline`. **Bekleniyor:** onun PC'sinde
+  `python scripts/benchmark.py --baseline` → `benchmarks/v2_baseline_1x.json`'ı göndermesi; F3 ile programda his.
+- ▶ Sıradaki: **V2-02** (C++ iskeleti + geliştirme ortamı; onun tek seferlik kurulumu).
 
 ## Hedef (2 Aralık 2026'da kararlaştırıldı)
 
@@ -23,6 +30,9 @@ Bu dosya Flowy 2.0'ın planını tutar. 1.x'in geçmişi `ROADMAP.md`'de.
 
 - **Bir paket = bir commit**, `v2`'ye push. Her commit bu dosyayı, gerekirse README / CLAUDE.md'yi günceller.
 - **Her paketten sonra o açıp dener** ("Nasıl denersin" sütunu). Onayı gelmeden sonraki pakete geçilmez.
+- **Hatırlatma (onun isteği, 2 Ara):** v2 üzerine her cevabın sonunda kısa bir durum satırı: "Şu an: … ·
+  Sıradaki: …". Bu dosyanın "Şu an" bölümü ve paket işaretleri her pakette güncellenir; bir paket ancak o
+  denedikten sonra ✅ olur; ara paketler (🔧) ortaya çıktıkça tabloya eklenir.
 - **Ara düzeltme paketleri** normal: denerken çıkan hata / eksik → aynı numaranın harfli paketi
   (ör. 🔧 V2-05a, V2-05b). Plan da gerekirse değişir; değişiklik burada not edilir.
 - **1.x kehanet (oracle) olarak kalır**: Python 1.x kodu V2-26'ya kadar branch'te durur. Fizik sonuçları
@@ -52,7 +62,7 @@ Bu dosya Flowy 2.0'ın planını tutar. 1.x'in geçmişi `ROADMAP.md`'de.
 
 | # | Paket | İçerik | Nasıl denersin |
 |---|---|---|---|
-| ▶ V2-01 | Başlangıç ölçümü (1.x) | 1.x'e frame-time göstergesi (fps, %1 low, en kötü kare, ms dağılımı) + benchmark'a sürükleme / wheel zoom / pan senaryoları. 2.0'ın her adımı bu sayılarla karşılaştırılır | Python 1.x'i aç, göstergeyi aç, sürükle / zoom yap; `scripts/benchmark.py`'nin yeni testini çalıştırıp sonucu gönder |
+| ⏳ V2-01 | Başlangıç ölçümü (1.x) | **View → Frame rate meter (F3)**: plot'un sol üstünde kart — şimdiki fps, son 5 s'nin ortalaması, **1 % low** (en yavaş %1'lik karelerin ortalama fps'i), en kötü kare, 45 fps altında geçen süre, bir karenin çizimi ve son hesap (ms); hareketsiz plot "still" (sayılmaz); export'larda yok. **`benchmark.py --baseline`** (= yeni `smooth` bölümü, önce işlemci sonra ekran kartı): 7 sahne (lifting cylinder, aynısı her katmanla, Rankine oval, channel, 4 duvarla kapalı lifting cylinder, busy 8, stress 16 her katmanla) × pan / hızlı pan (~16 ekran/s) / 30× zoom in-out / eleman sürükleme; değişiklikler 4 ms'de bir (hızlı fare), plot'un gerçekten çizdiği kareler sayılır (`FrameMeter.summary`, gösterge ile aynı hesap). Sunucuda (2 çekirdek, offscreen, `--quick`): drag dışında hemen her satır 45'in altında — 1 % low 4–57, stress + her katman pan 17 fps / en kötü kare 270 ms | Python 1.x'i aç, F3, sürükle / zoom yap; `python scripts/benchmark.py --baseline` (~6 dk) → `benchmarks/v2_baseline_1x.json`'ı gönder |
 | ☐ V2-02 | C++ iskeleti + geliştirme ortamı | CMake projesi, VS Code ayarları (F5 = derle + aç), `run.bat`, kağıt temalı boş pencere + fontlar, Qt Test altyapısı, GitHub Actions'ta Windows derleme + test (exe paketleme yok) | Tek seferlik kurulum (aşağıda), F5 → pencere açılıyor mu |
 
 ### Faz B — Motor (en riskli kısım önce)

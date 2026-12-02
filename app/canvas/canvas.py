@@ -26,6 +26,7 @@ from .body_layer import BodyLayer
 from .element_layer import ElementLayer
 from .field_layer import KEYS as FIELD_KEYS
 from .field_layer import FieldLayer
+from .frame_hud import FrameHud
 from .gl_viewport import PlotGLViewport, PlotView
 from .grid_item import PaperGridItem
 from .interaction import DRAG_OPACITY, MOUSE_MODES, PlotInteraction, PlotViewBox
@@ -170,6 +171,7 @@ class PlotCanvas(QWidget):
         self.bodies.changed += [self.particles.bodies_changed, self.pulses.bodies_changed,
                                 lambda: self.layers["equipotential"] and self.fields.schedule(force=True)]
         self.interaction = PlotInteraction(self)
+        self.frame_hud = FrameHud(self)          # View → Frame rate meter (F3); off by default
 
         self.bar.btn_fit.clicked.connect(self.fit_view)
         self.bar.mode_selected.connect(self.set_mode)

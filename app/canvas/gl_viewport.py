@@ -114,7 +114,7 @@ class FrameMeter:
 
     def __init__(self, window_s: float = 1.0):
         self.window_s = window_s
-        self.stamps: deque = deque(maxlen=2000)
+        self.stamps: deque = deque(maxlen=6000)          # (≥ 10 s at a few hundred fps: meter and benchmark)
         self.paint_ms: deque = deque(maxlen=60)
 
     def add(self, start: float, end: float):
@@ -134,6 +134,28 @@ class FrameMeter:
     def clear(self):
         self.stamps.clear()
         self.paint_ms.clear()
+
+    def summary(self, t0: float, t1: float, idle_gap_s: float | None = None) -> dict:
+        """How smooth the plot was between t0 and t1 (perf_counter seconds): the same numbers in the frame rate
+        meter (F3) and in benchmark.py's "smooth" section.
+
+        fps = frames per second, low_1 = the "1 % low" (average fps of the slowest 1 % of the frames, as games
+        measure it), worst_ms = the longest gap between two frames, below_45 = share of the time (%) spent in frames
+        slower than 45 fps. idle_gap_s: a gap longer than this is not counted (the plot is only drawn when
+        something changes: a still plot is not a slow one; the meter uses 0.5 s, the benchmark counts all)."""
+        s = [t for t in self.stamps if t0 <= t <= t1]
+        gaps = [b - a for a, b in zip(s, s[1:])]
+        if idle_gap_s is not None:
+            gaps = [g for g in gaps if g <= idle_gap_s]
+        out = {"frames": len(s), "fps": None, "low_1": None, "worst_ms": None, "below_45": None}
+        busy = sum(gaps)
+        if len(gaps) < 2 or busy <= 0.0:
+            return out
+        k = max(1, -(-len(gaps) // 100))                  # the slowest 1 % of the frames (at least one)
+        slow = sum(sorted(gaps)[-k:]) / k                  # … their average frame time
+        out.update(fps=len(gaps) / busy, low_1=1.0 / slow if slow > 0 else None, worst_ms=max(gaps) * 1000.0,
+                   below_45=100.0 * sum(g for g in gaps if g > 1.0 / 45.0) / busy)
+        return out
 
 
 class PlotView(pg.PlotWidget):

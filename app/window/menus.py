@@ -190,6 +190,12 @@ class MenusMixin:
             tg.addAction(a)
         self.act_gpu = m.addAction("Draw with the graphics card (GPU)")    # = the GPU box in the header
         self.act_gpu.setCheckable(True)
+        self.act_fps = m.addAction("Frame rate meter")          # fps, 1 % low, worst frame (app/canvas/frame_hud.py)
+        self.act_fps.setCheckable(True)
+        self.act_fps.setShortcut("F3")
+        self.act_fps.setToolTip("How smooth the plot is: frames per second, the 1 % low and the worst frame")
+        self.act_fps.toggled.connect(self.canvas.frame_hud.set_on)
+        self.addAction(self.act_fps)                        # (F3 anywhere in the window)
         self.act_beaver = m.addAction("Beaver")
         self.act_beaver.setCheckable(True)
         self.act_beaver.setChecked(True)
@@ -303,6 +309,7 @@ class MenusMixin:
                 ("view.particles", self.view_mode_actions["particles"], "View: particles (animated)", "View"),
                 ("view.pulses", self.view_mode_actions["pulses"], "View: pulses along streamlines (animated)", "View"),
                 ("view.pause", self.act_pause, "Pause / continue the animation", "View"),
+                ("view.fps", self.act_fps, "Frame rate meter", "View"),
                 ("mode.select", self.mode_actions["select"], "Mouse mode: Select", "Plot"),
                 ("mode.move", self.mode_actions["move"], "Mouse mode: Move elements", "Plot"),
                 ("mode.pan", self.mode_actions["pan"], "Mouse mode: Pan", "Plot"),

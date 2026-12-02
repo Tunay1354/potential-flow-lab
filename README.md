@@ -6,6 +6,10 @@ Interactive 2D potential-flow simulator (Aerodynamics semester project, IZTECH M
 alan katmanları, animasyon, export, Solid bodies, Surface pressure, GPU, `--verify` 108 / 108, kunduz, kod
 temizliği). Sıradaki işler ve her paketin ayrıntısı: `ROADMAP.md`. Programın kullanımı: **Help → User guide (F1)**.
 
+**Flowy 2.0 (branch `v2`, Aralık 2026):** aynı program C++'ta, oyun motoru gibi bir çizimle (her kare GPU'da,
+45 fps'in altına hiç düşmeden). Plan, kurallar ve paketlerin durumu: `ROADMAP_V2.md`. 2.0 bitene kadar bu
+klasördeki Python 1.x çalışmaya devam eder (`python main.py`).
+
 ## Kurulum (Windows, VS Code) — bir kez
 
 1. Repoyu GitHub Desktop ile clone'la → **Repository → Open in Visual Studio Code**.
@@ -73,6 +77,11 @@ Hata (dosya yok, bilinmeyen katman…) → çıkış kodu 2; `--verify`'da tutma
 
 - `python scripts/benchmark.py --full --out benchmarks/<isim>.json`: programın her şeyinin hızı (açılış, hesaplar,
   çizim, pan / zoom, animasyon, sınırlar, export), sonra bir de ekran kartıyla; ~8–10 dk, ayarlarına dokunmaz.
+- `python scripts/benchmark.py --baseline` (~6 dk): **akıcılık ölçümü** — pan, hızlı pan, 30× zoom in / out, eleman
+  sürükleme sırasında plot'un gerçekten çizdiği kareler: fps, **1 % low** (en yavaş %1'lik karelerin ortalaması),
+  en kötü kare, 45 fps'in altında geçen süre; önce işlemciyle, sonra ekran kartıyla. Sonuç
+  `benchmarks/v2_baseline_1x.json` (Flowy 2.0'ın karşılaştırma ölçütü, ROADMAP_V2 V2-01). Program içinde aynı
+  sayılar: **View → Frame rate meter (F3)**.
 - `python scripts/random_test.py [--minutes 25] [--quick] [--seed N]`: kapsamlı rastgele test (ROADMAP 23) —
   rastgele / uç sahnelerde fizik check'leri ve pencerede rastgele işlemler; sonuç `random_test_results/<tarih-saat>/`
   (`summary.md`, hatalı sahneler `failures/` altında .pflow olarak; `--replay DOSYA` tek sahneyi tekrar dener).

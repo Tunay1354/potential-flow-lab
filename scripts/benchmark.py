@@ -12,6 +12,8 @@ a later change (e.g. drawing with the graphics card, OpenGL) can be compared num
                                      the graphics card — one file, ~8–10 min)
     python scripts/benchmark.py --gpu --out after.json        (the plot drawn by the graphics card, OpenGL)
     python scripts/benchmark.py --gpu --fps-cap screen        (animations as fast as the screen shows)
+    python scripts/benchmark.py --baseline           (Flowy 2.0's yardstick, ~6 min: the "smooth" section without
+                                                      and with the graphics card → benchmarks/v2_baseline_1x.json)
 
 Compare a run without and with --gpu on the same computer: the sections paint, interact and anim show what
 the graphics card changes (compute and export do not use it). --fps-cap: the frame rate limit of the
@@ -40,6 +42,11 @@ Sections
             layer — computing, pan / zoom / dragging an element, the most particles the slider allows and the
             longest, densest pulses (with the card: as fast as the screen), PNG 4× and MP4 2× of it
   verify    Help → Run verification (108 checks), without and with figures
+  smooth    how smooth the plot stays while it moves, as games measure it (Flowy 2.0's yardstick, ROADMAP_V2
+            V2-01): a hand pans, whips the view across many screens, zooms in 30× and out, drags an element —
+            changes arrive every 4 ms (a fast mouse), and the frames the plot REALLY painted are counted: fps,
+            1 % low (the slowest 1 % of the frames), worst frame, share of the time below 45 fps. Goal of 2.0:
+            1 % low ≥ 45 everywhere. The same numbers as the frame rate meter (F3) in the program.
 """
 from __future__ import annotations
 
@@ -70,8 +77,10 @@ SCENES = {          # name: preset file (relative to presets/), or a list of ele
     "busy (8 elements)": None,
 }
 STRESS = "stress (16 elements)"                # the limits section's scene (stress_scene)
-SECTIONS = ("startup", "compute", "paint", "interact", "anim", "limits", "export", "verify")
-GPU_SECTIONS = ("paint", "interact", "anim", "limits")      # --full: these again with the graphics card
+BOXED = "lifting cylinder boxed by 4 walls"    # the smooth section's walled scene (boxed_scene)
+SECTIONS = ("startup", "compute", "paint", "interact", "anim", "limits", "export", "verify", "smooth")
+GPU_SECTIONS = ("paint", "interact", "anim", "limits", "smooth")      # --full: these again with the graphics card
+TARGET_FPS = 45.0                               # Flowy 2.0: the 1 % low never below this
 
 
 # ---------------------------------------------------------------------------------------------- helpers
@@ -113,10 +122,21 @@ def stress_scene():
             Doublet(mu=0.5, x0=3.0, y0=0.5, delta=-30.0), Source(m=1.0, x0=1.5, y0=-2.0), Vortex(Gamma=0.8, x0=2.8, y0=1.5)]
 
 
+def boxed_scene():
+    """A lifting cylinder boxed in by 4 walls (the owner's 2 Nov scene: 1–4 fps before the closed-form channel)."""
+    from physics import Doublet, SymmetryWall as W, Vortex
+    width, height = 3.56, 2.1
+    return [Doublet(mu=0.3, x0=0.2, y0=0.0, delta=0.0), Vortex(Gamma=-2.0),
+            W(xw=0.0, yw=-height / 2, theta_w=0.0, side=0), W(xw=0.0, yw=height / 2, theta_w=0.0, side=1),
+            W(xw=-width / 2, yw=0.0, theta_w=90.0, side=1), W(xw=width / 2, yw=0.0, theta_w=90.0, side=0)]
+
+
 def load(name):
     from model.scene_file import load_scene as read_scene_file
     if name == STRESS:
         return stress_scene(), ((-5.0, 5.0), (-3.0, 3.0))
+    if name == BOXED:
+        return boxed_scene(), ((-2.2, 2.2), (-1.4, 1.4))
     path = SCENES[name]
     if path is None:
         return busy_scene(), ((-4.0, 4.0), (-2.6, 2.6))
@@ -649,6 +669,96 @@ w.model.mark_clean(); w.close()
                                                                       log=lambda *a: None), 1, warm=0)}
         self.record("verify", "Help → Run verification", row)
 
+    def _moving(self, seconds, step, interval_ms=4):
+        """Changes every interval_ms (a fast mouse) for `seconds`: step(t, phase) with t = seconds since the start.
+        Returns the plot's smoothness over that time (FrameMeter.summary: every gap counts, also long ones)."""
+        from PySide6.QtCore import Qt, QTimer
+        cv = self.win.canvas
+        state = {"done": False}
+        t0 = time.perf_counter()
+
+        def tick():
+            t = time.perf_counter() - t0
+            if t >= seconds:
+                state["done"] = True
+                timer.stop()
+                return
+            step(t, t / seconds)
+
+        timer = QTimer()
+        timer.setTimerType(Qt.PreciseTimer)
+        timer.setInterval(interval_ms)
+        timer.timeout.connect(tick)
+        cv.plot.meter.clear()
+        timer.start()
+        while not state["done"]:
+            self.app.processEvents()
+            time.sleep(0.0002)
+        t1 = time.perf_counter()
+        out = cv.plot.meter.summary(t0, t1)
+        out["seconds"] = t1 - t0
+        out["draw ms"] = cv.plot.meter.paint_median()
+        return out
+
+    def smooth(self):
+        """How smooth the plot stays while a hand moves it (Flowy 2.0's yardstick, see the module text)."""
+        from PySide6.QtCore import QPointF
+        secs = 2.5 if self.quick else 5.0
+        w, cv = self.win, self.win.canvas
+        jobs = []
+        cv.computed.connect(lambda n, ms: jobs.append(ms))                       # streamlines of the scene
+        cv.streamlines._results.preview.connect(lambda g, r, ms: jobs.append(ms))   # previews while dragging
+        every = ("dividing", "equipotential", "speed", "bodies", "surface")
+
+        def mover(kind, view):
+            (x0, x1), (y0, y1) = view
+            cx, cy, hw, hh = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
+
+            def step(t, ph):
+                if kind == "pan":                       # a hand dragging the plot: ±0.6 screen, 1 swing / 2.5 s
+                    dx, dy, s = 0.6 * 2 * hw * np.sin(2 * np.pi * t / 2.5), 0.2 * 2 * hh * np.sin(2 * np.pi * t / 5.0), 1.0
+                elif kind == "whip pan":                # flung across: ±3 screens, 1 swing / 1.2 s (~16 screens / s)
+                    dx, dy, s = 3.0 * 2 * hw * np.sin(2 * np.pi * t / 1.2), 0.0, 1.0
+                else:                                   # zoom: in to 30× and out again (log scale), twice
+                    dx, dy, s = 0.0, 0.0, float(np.exp(-np.log(30.0) * np.sin(np.pi * ((2 * ph) % 1.0))))
+                cv.set_view((cx + dx - hw * s, cx + dx + hw * s), (cy + dy - hh * s, cy + dy + hh * s))
+            return step
+
+        scenes = [("lifting cylinder", ()), ("lifting cylinder", every), ("Rankine oval", ()), ("channel", ()),
+                  (BOXED, ()), ("busy (8 elements)", ()), (STRESS, every)]
+        for name, layers in scenes:
+            label = name + (", every layer" if layers else "")
+            row = {}
+            for kind in ("pan", "whip pan", "zoom 30× in / out", "drag an element"):
+                self.show(name, layers)
+                view = cv.view()
+                jobs.clear()
+                if kind == "drag an element":
+                    cv.set_live_drag(True)
+                    cv.set_mode("move")
+                    el = next((e for e in cv.elements if hasattr(e, "x0") and type(e).__name__ != "Uniform"), None)
+                    if el is None:
+                        continue
+                    start = cv.vb.mapViewToScene(QPointF(el.x0, el.y0))
+                    if not cv.interaction.begin_drag(start):
+                        cv.set_mode("select")
+                        continue
+
+                    def drag(t, ph, start=start):           # a circle of 60 px, one turn per second
+                        a = 2 * np.pi * t
+                        cv.interaction.drag_to(QPointF(start.x() + 60.0 * np.sin(a), start.y() + 60.0 * (1 - np.cos(a))))
+                    r = self._moving(secs, drag)
+                    cv.interaction.end_drag()
+                    cv.set_mode("select")
+                else:
+                    r = self._moving(secs, mover("zoom" if kind.startswith("zoom") else kind, view))
+                r["computations"] = len(jobs)
+                r["computation ms"] = stats(jobs)
+                row[kind] = r
+                cv.set_view(*view)
+                self.settle()
+            self.record("smooth", label, row)
+
     # ------------------------------------------------------------------ report
     def machine(self) -> dict:
         import numba
@@ -756,6 +866,19 @@ def print_report(res: dict):
                     _print_anim(row)
                 else:
                     _print_frames("", row)
+    for tag in ("", " [GPU]"):
+        if "smooth" + tag in res:
+            print(f"\nSMOOTH{tag}  (frames the plot really painted while a hand moves it; goal of Flowy 2.0: 1 % low ≥ "
+                  f"{TARGET_FPS:.0f})")
+            print(f"  {'':<58}{'fps':>6}{'1% low':>8}{'worst ms':>10}{'<45 fps':>9}   jobs (streamline computations)")
+            for name, row in res["smooth" + tag].items():
+                for kind, r in row.items():
+                    def f(v, fmt):
+                        return format(v, fmt) if isinstance(v, (int, float)) else "—"
+                    low = r.get("low_1")
+                    ok = "ok" if (low or 0) >= TARGET_FPS else "BELOW 45"
+                    print(f"  {(name + ' | ' + kind)[:58]:<58}{f(r.get('fps'), '6.0f'):>6}{f(low, '8.0f'):>8}"
+                          f"{f(r.get('worst_ms'), '10.0f'):>10}{f(r.get('below_45'), '8.1f'):>8}%   {r.get('computations', 0):>4}  {ok}")
     if "export" in res:
         print("\nEXPORT (ms)")
         for name, row in res["export"].items():
@@ -781,7 +904,13 @@ def main():
                    help="everything, then paint / interact / anim / limits again with the graphics card (one file)")
     p.add_argument("--integrated", action="store_true",
                    help="laptops: leave the graphics card to Windows (default with --gpu / --full: the NVIDIA card)")
+    p.add_argument("--baseline", action="store_true",
+                   help="Flowy 2.0's yardstick: the smooth section without and with the graphics card "
+                        "(= --only smooth --full; written to benchmarks/v2_baseline_1x.json unless --out)")
     a = p.parse_args()
+    if a.baseline:
+        a.only, a.full = "smooth", True
+        a.out = a.out or os.path.join(ROOT, "benchmarks", "v2_baseline_1x" + ("_quick" if a.quick else "") + ".json")
     if (a.gpu or a.full) and not a.integrated:
         from app.gpu import relaunch_on_strong_card
         code = relaunch_on_strong_card(force=True)          # (the Optimus switch must be there at the start)

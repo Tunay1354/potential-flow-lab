@@ -13,6 +13,9 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > he builds and tests every package from VS Code with F5, fix packages V2-NNa…, Python 1.x stays as the
 > oracle for golden tests until V2-26), the 26 packages in order and the open decisions. The exe is built
 > only at the end (V2-25). Everything below describes 1.x and stays valid as the reference.
+> **He asked (2 Dec):** end EVERY reply on v2 work with a short progress line ("Şu an: … · Sıradaki: …") from
+> ROADMAP_V2, and keep ROADMAP_V2.md current: a package is ✅ only after HE has tested it; fix packages are added
+> there as they come up. Never forget this.
 
 ---------------------------------------------------------------------------------------------------------------
 ## 1. The project in one paragraph
@@ -66,6 +69,7 @@ python -m pytest -q                # all tests (~50 min on this 2-core server: r
 python main.py --verify            # verification report → verification/ (108 checks, must stay 108 / 108)
 python main.py scene.pflow --figure out.png --data out.csv     # export without a window
 python scripts/benchmark.py --full --out benchmarks/NAME.json             # speed of everything (he runs it on Windows)
+python scripts/benchmark.py --baseline                                    # smoothness (fps, 1 % low) → benchmarks/v2_baseline_1x.json
 python scripts/streamline_quality.py   /   python scripts/smoothness.py    # measurements
 ```
 - **Before every commit: full test suite green and verification 108 / 108.**

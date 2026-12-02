@@ -240,6 +240,12 @@ window; the same arrow closes it. It works with and without the card: who draws,
 and how long a frame takes, and the animations' <b>Frame rate</b> (Match screen, 60, 120, 144 — each mode
 remembers its own). Its lower part only works with the card: <b>Higher limits in Plot settings</b> (on by
 default) and the limits themselves.</p>
+<h3>Frame rate meter</h3>
+<p><b>View → Frame rate meter</b> (<b>F3</b>) puts a small card in the plot's top left corner: the frames per
+second now, and for the last 5 seconds of movement the average, the <b>1 % low</b> (the slowest 1 % of the
+frames, as games measure smoothness), the worst frame and how much of the time the plot ran below 45 fps.
+A still plot shows "still": the plot is drawn only when something changes. The card never appears in
+exports.</p>
 """),
 
     ("beaver", "The beaver", """
