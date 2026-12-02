@@ -41,12 +41,16 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build --preset windows-ci
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # V2-02a: tests through ctest (offscreen); if that still hangs, once more with the "windows" platform
-          ctest --preset windows-ci
-          if ($LASTEXITCODE) {
-            "=== offscreen under ctest failed: trying the windows platform ==="
-            cmake --preset windows-ci -DFLOWY_TEST_PLATFORM=windows | Out-Null
-            ctest --preset windows-ci
-            "=== windows platform under ctest: exit $LASTEXITCODE ==="
-            exit 1
+          # V2-02a: the test programs are started directly, each with a 120 s limit. Under ctest, conda's Qt hangs
+          # here while the QApplication starts (any platform); started directly they pass. His PC uses ctest.
+          $failed = 0
+          foreach ($t in Get-ChildItem ..\ci-build\test_*.exe) {
+            $job = Start-Job -ScriptBlock { param($e) $env:QT_QPA_PLATFORM = "offscreen"; & $e; "EXIT=$LASTEXITCODE" } -ArgumentList $t.FullName
+            if (Wait-Job $job -Timeout 120) {
+              $out = Receive-Job $job
+              $out | Select-Object -Last 15
+              if (-not ($out -contains "EXIT=0")) { "=== $($t.Name) FAILED ==="; $failed++ } else { "=== $($t.Name) passed ===" }
+            } else { "=== $($t.Name) HANG ==="; Receive-Job $job; Stop-Job $job; $failed++ }
+            Remove-Job $job -Force
           }
+          exit $failed
