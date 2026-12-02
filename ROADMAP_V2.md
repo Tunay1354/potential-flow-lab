@@ -13,8 +13,9 @@ Bu dosya Flowy 2.0'ın planını tutar. 1.x'in geçmişi `ROADMAP.md`'de.
   Qt 6.12.1, OpenGL 4.6, **RTX 3050** kendiliğinden seçildi (NvOptimusEnablement).
 - ✅ **V2-02** bitti (2 Ara 23:57, onun PC'si, F5): MSVC 19.44, Qt 6.12.1, **RTX 3050 kendiliğinden**, OpenGL 3.3
   core, **145 fps** (ekran 144 Hz), en kötü kare 9.4 ms — her pikselde çizilen lifting cylinder.
-- ⏳ 🔧 **V2-02a**: GitHub'daki Windows testi (`v2-cpp.yml`) `ctest` altında takılıyor; doğrudan çalışınca geçiyor.
-  Tanı sürüyor (onun PC'sini etkilemiyor).
+- ✅ 🔧 **V2-02a** (3 Ara, kapatıldı): GitHub'daki Windows kontrolü (`v2-cpp.yml`) artık **sadece derliyor**. conda-forge
+  Qt ile runner'da `test_core` her başlatma yolunda QApplication kurulurken takıldı (bir kez ayrı bir job'da `-v1`
+  ile geçti); 7 deneme. Testler sunucuda ve onun PC'sinde koşuyor. Sonra bakılacak: runner'da resmi Qt.
 - ▶ Sıradaki: **V2-03** (fizik çekirdeği 1).
 
 ## Hedef (2 Aralık 2026'da kararlaştırıldı)
@@ -136,7 +137,8 @@ birkaç hafta.
 
 - Ayarlar 1.x ile ortak mı ayrı mı (ayrı olursa iki sürüm aynı PC'de karışmadan durur) — V2-19.
 - Export'ta isteğe bağlı "klasik eşit aralıklı streamline" (Jobard–Lefer) seçeneği kalsın mı — V2-18.
-- Qt'nin tam sürüm numarası (6.8.x) — V2-02.
+- ~~Qt'nin tam sürüm numarası~~ → 6.12.1 (V2-02).
+- GitHub'daki Windows kontrolüne testleri geri koymak (resmi Qt ile) — V2-25'ten önce, exe paketlemesiyle birlikte.
 
 ## Riskler
 
