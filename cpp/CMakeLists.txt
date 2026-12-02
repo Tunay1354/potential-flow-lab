@@ -20,6 +20,21 @@ else()
     add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
+# ---------------------------------------------------------------------------------------------- physics (no Qt)
+add_library(flowy_physics STATIC
+    src/physics/element.h src/physics/element.cpp
+    src/physics/field.h src/physics/field.cpp
+    src/physics/validation.h src/physics/validation.cpp
+)
+target_include_directories(flowy_physics PUBLIC src)
+
+# ---------------------------------------------------------------------------------------------- model (no Qt)
+add_library(flowy_model STATIC
+    src/model/json.h src/model/json.cpp
+    src/model/scene_file.h src/model/scene_file.cpp
+)
+target_link_libraries(flowy_model PUBLIC flowy_physics)
+
 # ---------------------------------------------------------------------------------------------- core library
 # Everything except main(): the program and the tests link the same code.
 add_library(flowy_core STATIC
@@ -29,13 +44,20 @@ add_library(flowy_core STATIC
     src/chrome/header.h src/chrome/header.cpp
     src/render/gl_test_view.h src/render/gl_test_view.cpp
     src/window/main_window.h src/window/main_window.cpp
+    src/dev/compare_1x.h src/dev/compare_1x.cpp
 )
 target_include_directories(flowy_core PUBLIC src)
-target_link_libraries(flowy_core PUBLIC Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Svg)
+target_link_libraries(flowy_core PUBLIC flowy_model Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Svg)
 target_compile_definitions(flowy_core PUBLIC FLOWY_BUILD_TYPE="$<IF:$<CONFIG:>,unknown,$<CONFIG>>")
 if(WIN32)
     target_link_libraries(flowy_core PUBLIC dwmapi)
 endif()
+
+# the repository's folder (golden data, presets) for the development program and the tests: written into a header,
+# not passed on the command line (his path has a "İ"; a generated UTF-8 file keeps it intact). Gone at V2-26.
+get_filename_component(FLOWY_REPO_DIR "${FLOWY_ROOT}" ABSOLUTE)
+configure_file(src/dev/repo_dir.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/repo_dir.h" @ONLY)
+target_include_directories(flowy_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 # fonts bundled into the program (assets/fonts, SIL OFL): ":/fonts/…"
 file(GLOB_RECURSE FLOWY_FONTS RELATIVE "${FLOWY_ROOT}/assets" CONFIGURE_DEPENDS "${FLOWY_ROOT}/assets/fonts/*.ttf")
@@ -71,3 +93,5 @@ function(flowy_test name)
     endif()
 endfunction()
 flowy_test(test_core)
+flowy_test(test_physics)
+flowy_test(test_scene_file)

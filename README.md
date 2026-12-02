@@ -29,6 +29,10 @@ MSVC 2022 64-bit** (resmi Qt installer, `C:\Qt`).
 |---|---|
 | `cpp/CMakeLists.txt`, `cpp/CMakePresets.json` | C++ projesi; `windows-dev` (onun PC'si), `linux-dev` (sunucu), `windows-ci` |
 | `cpp/src/` | `main.cpp`, `app_info.h` (isim / sürüm), `theme/` (renkler, fontlar, boyutlar), `chrome/` (header), `render/` (OpenGL), `window/` |
+| `cpp/src/physics/` | elemanlar, superposition, sahne kontrolü (Qt'siz; 1.x `physics/`'in C++ hali) |
+| `cpp/src/model/` | `.pflow` okuma / yazma (1.x ile byte byte aynı), JSON |
+| `cpp/src/dev/` | 2.0 bitene kadar: 1.x ile karşılaştırma (Help → Compare with 1.x) |
+| `cpp/tests/golden/`, `cpp/tools/make_golden.py` | 1.x'in hesapladığı referans sonuçlar (C++ testleri bunlarla karşılaştırır); `python cpp/tools/make_golden.py` yeniden üretir |
 | `cpp/tests/` | C++ testleri (Qt Test, `ctest`) |
 | `cpp/tools/gen_theme.py` | 1.x'in `app/theme.py`'sinden `cpp/src/theme/theme_data.inc`'i üretir (tema değişince çalıştır) |
 | `Flowy.code-workspace`, `run-flowy2.bat` | VS Code ayarları (F5) / VS Code'suz derle + aç |

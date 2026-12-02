@@ -1,5 +1,6 @@
-"""Flowy 2.0 (C++, cpp/) stays in step with 1.x while it is ported (ROADMAP_V2 V2-02): the theme copied by
-cpp/tools/gen_theme.py is current, and cpp/src/app_info.h says the same name as app_info.py."""
+"""Flowy 2.0 (C++, cpp/) stays in step with 1.x while it is ported (ROADMAP_V2 V2-02, V2-03): the theme copied by
+cpp/tools/gen_theme.py is current, cpp/src/app_info.h says the same name as app_info.py, and the golden data of
+cpp/tools/make_golden.py are what 1.x computes today."""
 import os
 import re
 import subprocess
@@ -37,3 +38,10 @@ def test_vscode_workspace_and_run_bat_point_at_the_same_build():
     for text in (ws, bat.decode("ascii"), presets):
         assert "C:/flowy-build/windows-dev" in text.replace("\\", "/")
         assert "6.12.1" in text and "msvc2022_64" in text
+
+
+def test_golden_data_is_current():
+    """The C++ tests compare with numbers 1.x computed (cpp/tools/make_golden.py); 1.x must still give exactly those."""
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "cpp", "tools", "make_golden.py"), "--check"],
+                       capture_output=True, text=True, cwd=ROOT)
+    assert r.returncode == 0, r.stdout + r.stderr

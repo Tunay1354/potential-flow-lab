@@ -16,7 +16,9 @@ Bu dosya Flowy 2.0'ın planını tutar. 1.x'in geçmişi `ROADMAP.md`'de.
 - ✅ 🔧 **V2-02a** (3 Ara, kapatıldı): GitHub'daki Windows kontrolü (`v2-cpp.yml`) artık **sadece derliyor**. conda-forge
   Qt ile runner'da `test_core` her başlatma yolunda QApplication kurulurken takıldı (bir kez ayrı bir job'da `-v1`
   ile geçti); 7 deneme. Testler sunucuda ve onun PC'sinde koşuyor. Sonra bakılacak: runner'da resmi Qt.
-- ▶ Sıradaki: **V2-03** (fizik çekirdeği 1).
+- ⏳ **V2-03** yapıldı (3 Ara gece), **bekleniyor:** onun denemesi (Help → Compare with 1.x, File → Open / Save as,
+  Tasks → "Flowy 2.0: tests").
+- ▶ Sıradaki: **V2-04** (plot motoru: OpenGL plot, pan / zoom / Fit, grid, eksenler, frame-time göstergesi).
 
 ## Hedef (2 Aralık 2026'da kararlaştırıldı)
 
@@ -95,7 +97,7 @@ hedefliyor.
 
 | # | Paket | İçerik | Nasıl denersin |
 |---|---|---|---|
-| ☐ V2-03 | Fizik çekirdeği 1 | Elemanlar (uniform, source/sink, vortex, doublet, sector, symmetry wall), superposition (W, V, ψ, φ, double), `.pflow` okuma / yazma (aynı format), scene validation (errors / warnings / notes); golden testler | `flowy --selftest` → hepsi geçiyor |
+| ⏳ V2-03 | Fizik çekirdeği 1 | `cpp/src/physics/` (Qt'siz): 6 eleman tipi tek tabloda (1.x'in parametre adları / sırası / sınırları), `check` (sonlu, min/max, "= 0: no effect"), `summary` (eleman listesi metni), w(z) / F(z), duvar ve sektör geometrisi (signed distance, fluid region, implied walls), superposition, \|V∞\|, Cp, singular / coincident noktalar; `checkScene` (eleman kontrolleri, duvarın arkası / üstü, kama dışı, sıvı bırakmayan duvarlar, çakışan noktalar — image-system kontrolleri V2-06'da, doublet hizası V2-10'da). `cpp/src/model/`: `.pflow` okuma / yazma 1.x ile **byte byte aynı** (kendi JSON okuyucusu: anahtar sırası, int / float ayrımı, Python'un hata mesajları ve satır numarası; Python `repr` sayı yazımı: 1.0, 1e-05, 1e+16), uyarılar ve hata mesajları 1.x'in aynısı, kayıt geçici dosya + rename. **Golden test**: `cpp/tools/make_golden.py` 1.x ile hesaplar (`cpp/tests/golden/v203_*.json`; Python testi `--check` ile güncelliğini denetler), `dev::compareWith1x` karşılaştırır: 71 sahne × 48 noktada w ve F (**6816 / 6816, en büyük fark terimlerin 2.1e-15'i**), sıvı bölgesi / \|V∞\| / tekil noktalar / eleman metinleri 3729 / 3729, sahne kontrolü mesajları 120 / 120 (102 sahne), 22 / 22 preset byte byte, 53 / 53 bozuk-dosya mesajı. Mutasyon denemesi: vortex işareti ters → 1488 değer yakalandı. Pencere: **File → Open… / Save as…**, kartta sahnenin elemanları + scene check, "Physics: 10740 results compared: all match 1.x" satırı, **Help → Compare with 1.x…** (rapor penceresi); komut satırından sahne açma (`Flowy scene.pflow`). Testler: test_core, test_physics, test_scene_file (ç İ'li dosya adıyla kaydet → aç) | Pull, F5: kartta "Physics … all match 1.x" var mı? Help → Compare with 1.x. File → Open → preset'ler: eleman listesi ve scene check 1.x'teki ile aynı mı? Save as → kaydettiğini 1.x'te aç (`python main.py dosya.pflow`). Ctrl+Shift+P → Tasks: Run Task → Flowy 2.0: tests (3 test geçmeli; takılırsa söyle) |
 | ☐ V2-04 | Plot motoru | OpenGL plot: pan, wheel zoom, Fit, zoom limitleri (1e4 × Fit), paper grid, eksenler; frame-time göstergesi; vsync / Unlimited; geliştirme penceresinde preset seçici (elemanlar nokta olarak) | Boş plot ve preset'lerde hızlı pan / zoom, fps göstergesi |
 | ☐ V2-05 | Streamline shader | Çok seviyeli ψ çizgileri (mock-up yöntemi), view-centre float32, bütün eleman tipleri, source / sector branch cut'ları, çizgi sıklığı ayarı | Preset'ler, aşırı pan / zoom; mock-up ile aynı his mi |
 | ☐ V2-06 | Duvarlar ve image'lar | Method of images: köşeler π/k, genel image arama (MAX_IMAGES 200), kanallar closed-form (periodic rows); hem C++ hem shader'da; **dynamic resolution** (≥45 garantisi) | Duvarlı preset'ler; 1.x'te 1–4 fps olan "4 duvarla kapalı lifting cylinder" |

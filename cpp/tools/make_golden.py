@@ -1,0 +1,303 @@
+"""Golden data for Flowy 2.0's C++ tests, computed by 1.x (the Python program is the oracle while it is ported).
+
+    python cpp/tools/make_golden.py          (from the repository root; rewrites cpp/tests/golden/*.json)
+
+v203_physics.json — V2-03: for the presets and seeded random scenes without wall images: w(z) and F(z) at sample
+                     points (with the size of the terms, for the tolerance), the fluid region, |V∞|, singular
+                     points, coincident pairs, every element's summary; the scene check (without the image-system
+                     and doublet-alignment parts, which come in V2-06 / V2-10).
+v203_files.json   — V2-03: every preset written back by 1.x (byte for byte), and malformed files with 1.x's
+                     error message or warnings.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import random
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, ROOT)
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import numpy as np  # noqa: E402
+
+from physics import ELEMENT_TYPES  # noqa: E402
+from physics import field  # noqa: E402
+from physics.images import build_image_system  # noqa: E402
+from physics.validation import _doublet_alignment, check_scene  # noqa: E402
+from model import scene_file  # noqa: E402
+
+OUT = os.path.join(ROOT, "cpp", "tests", "golden")
+SEED = 2026
+
+
+def el(kind, enabled=True, **kw):
+    return ELEMENT_TYPES[kind](enabled=enabled, **kw)
+
+
+def el_json(e):
+    return scene_file._element_to_data(e)
+
+
+def needs_images(elements):
+    act = [e for e in elements if e.enabled]
+    flows = [e for e in act if not e.IS_BOUNDARY]
+    return any(e.IS_BOUNDARY for e in act) or (any(e.TYPE == "sector" for e in act) and len(flows) > 1)
+
+
+def cjson(c):
+    c = complex(c)
+    return [c.real, c.imag]
+
+
+# ------------------------------------------------------------------------------------------------ physics
+def random_flow_scene(rng):
+    out = []
+    for _ in range(rng.randint(1, 6)):
+        k = rng.choice(["uniform", "source", "vortex", "doublet"])
+        on = rng.random() > 0.1
+        if k == "uniform":
+            out.append(el(k, on, V=rng.uniform(0.2, 3.0), alpha=rng.uniform(-180, 180)))
+        elif k == "source":
+            out.append(el(k, on, m=rng.uniform(-5, 5), x0=rng.uniform(-3, 3), y0=rng.uniform(-2, 2)))
+        elif k == "vortex":
+            out.append(el(k, on, Gamma=rng.uniform(-8, 8), x0=rng.uniform(-3, 3), y0=rng.uniform(-2, 2)))
+        else:
+            out.append(el(k, on, mu=rng.uniform(-3, 3), x0=rng.uniform(-3, 3), y0=rng.uniform(-2, 2),
+                          delta=rng.uniform(-360, 360)))
+    return out
+
+
+def random_sector(rng):
+    t1 = rng.uniform(-360, 360)
+    beta = rng.choice([rng.uniform(5, 175), 180.0, rng.uniform(185, 355), 360.0, 90.0, 270.0])
+    return [el("sector", V=rng.uniform(-3, 3), x0=rng.uniform(-1, 1), y0=rng.uniform(-1, 1), theta1=t1,
+               theta2=t1 + beta)]
+
+
+def field_case(name, elements, view, rng, n=48):
+    (x0, x1), (y0, y1) = view
+    sing = field.singular_points(elements)
+    scale = max(x1 - x0, y1 - y0)
+    pts = []
+    while len(pts) < n:
+        z = complex(rng.uniform(x0, x1), rng.uniform(y0, y1))
+        if all(abs(z - p) > 1e-3 * scale for p in sing):
+            pts.append(z)
+    z = np.array(pts)
+    flows = [e for e in elements if e.enabled and not e.IS_BOUNDARY]
+    w = field.complex_velocity(elements, z)
+    F = field.complex_potential(elements, z)
+    w_terms = sum(np.abs(e.complex_velocity(z)) for e in flows) if flows else np.zeros(len(pts))
+    F_terms = sum(np.abs(e.complex_potential(z)) for e in flows) if flows else np.zeros(len(pts))
+    fluid = field.fluid_mask(elements, z)
+    vref = field.reference_speed(elements)
+    return {
+        "name": name,
+        "elements": [el_json(e) for e in elements],
+        "points": [cjson(p) for p in pts],
+        "w": [cjson(c) for c in w],
+        "F": [cjson(c) for c in F],
+        "w_terms": [float(t) for t in w_terms],
+        "F_terms": [float(t) for t in F_terms],
+        "fluid": [bool(b) for b in fluid],
+        "v_ref": vref,
+        "singular": [cjson(p) for p in sing],
+        "coincident": [list(p) for p in field.coincident_singularities(elements)],
+        "summaries": [e.summary() for e in elements],
+    }
+
+
+def issues_without_later_parts(elements):
+    """check_scene minus what V2-03 does not port yet: the image system (V2-06), doublet alignment (V2-10)."""
+    got = [(i.index, i.severity, i.message) for i in check_scene(elements)]
+    later = []
+    act = [e for e in elements if e.enabled]
+    if any(e.IS_BOUNDARY for e in act) or any(e.implied_walls() is not None for e in act if not e.IS_BOUNDARY):
+        later += [(None, i.severity, i.message) for i in build_image_system(elements).issues]
+    later += [(i.index, i.severity, i.message) for i in _doublet_alignment(elements)]
+    for item in later:
+        if item in got:
+            got.remove(item)
+    return [{"index": i, "severity": s, "message": m} for i, s, m in got]
+
+
+def random_check_scene(rng):
+    out = []
+    for _ in range(rng.randint(1, 6)):
+        k = rng.choice(["uniform", "source", "vortex", "doublet", "wall", "wall", "sector"])
+        on = rng.random() > 0.15
+        zero = rng.random() < 0.12
+        if k == "uniform":
+            out.append(el(k, on, V=0.0 if zero else rng.uniform(0.2, 3), alpha=rng.choice([0.0, 30.0, 90.0])))
+        elif k in ("source", "vortex", "doublet"):
+            key = {"source": "m", "vortex": "Gamma", "doublet": "mu"}[k]
+            pos = rng.choice([(0.0, 0.0), (1.0, 0.0), (0.0, -1.5), (rng.uniform(-3, 3), rng.uniform(-3, 3))])
+            out.append(el(k, on, **{key: 0.0 if zero else rng.uniform(-3, 3)}, x0=pos[0], y0=pos[1]))
+        elif k == "wall":
+            out.append(el(k, on, xw=rng.choice([0.0, 1.0, -2.0]), yw=rng.choice([-1.5, 0.0, 1.5]),
+                          theta_w=rng.choice([0.0, 90.0, 45.0, 180.0, rng.uniform(-360, 360)]), side=rng.randint(0, 1)))
+        else:
+            t1 = rng.choice([0.0, 30.0, 90.0])
+            out.append(el(k, on, V=0.0 if zero else 1.0, x0=rng.choice([0.0, 1.0]), y0=0.0, theta1=t1,
+                          theta2=t1 + rng.choice([90.0, 45.0, 180.0, 270.0])))
+    return out
+
+
+def physics_golden():
+    rng = random.Random(SEED)
+    fields, checks = [], []
+    for folder in sorted(os.listdir(os.path.join(ROOT, "presets"))):
+        for fn in sorted(os.listdir(os.path.join(ROOT, "presets", folder))):
+            doc = scene_file.load_scene(os.path.join(ROOT, "presets", folder, fn))
+            name = f"{folder}/{fn}"
+            checks.append({"name": name, "elements": [el_json(e) for e in doc.elements],
+                           "issues": issues_without_later_parts(doc.elements)})
+            if not needs_images(doc.elements):
+                fields.append(field_case(name, doc.elements, doc.view or ((-4, 4), (-3, 3)), rng))
+    for k in range(40):
+        fields.append(field_case(f"random flow {k}", random_flow_scene(rng), ((-4, 4), (-3, 3)), rng))
+    for k in range(16):
+        fields.append(field_case(f"random sector {k}", random_sector(rng), ((-3, 3), (-3, 3)), rng))
+    for k in range(80):
+        els = random_check_scene(rng)
+        checks.append({"name": f"random check {k}", "elements": [el_json(e) for e in els],
+                       "issues": issues_without_later_parts(els)})
+    return {"fields": fields, "checks": checks}
+
+
+# ------------------------------------------------------------------------------------------------ files
+BASE = {"format": "pflow-scene", "version": 1, "saved_with": "Flowy 1.0.0", "title": "t",
+        "elements": [{"type": "uniform", "enabled": True, "V": 1.0, "alpha": 0.0}]}
+
+
+def variant(**changes):
+    d = json.loads(json.dumps(BASE))
+    for k, v in changes.items():
+        if v is DELETE:
+            d.pop(k, None)
+        else:
+            d[k] = v
+    return json.dumps(d, ensure_ascii=False)
+
+
+DELETE = object()
+
+
+def file_cases():
+    texts = {
+        "no format": variant(format=DELETE),
+        "wrong format": variant(format="something-else"),
+        "old format": variant(format="potential-flow-lab-scene"),
+        "version string": variant(version="1"),
+        "version float": variant(version=1.0),
+        "version zero": variant(version=0),
+        "version bool": variant(version=True),
+        "version newer": variant(version=2),
+        "version missing": variant(version=DELETE),
+        "not an object": "[1, 2, 3]",
+        "no elements": variant(elements=DELETE),
+        "elements not a list": variant(elements={"a": 1}),
+        "element not an object": variant(elements=[3]),
+        "unknown type": variant(elements=[{"type": "magnet"}]),
+        "type missing": variant(elements=[{"V": 1.0}]),
+        "type number": variant(elements=[{"type": 5}]),
+        "missing parameter": variant(elements=[{"type": "source", "m": 2.0, "x0": 1.0}]),
+        "parameter string": variant(elements=[{"type": "source", "m": "two", "x0": 0, "y0": 0}]),
+        "parameter list": variant(elements=[{"type": "source", "m": [1, 2], "x0": 0, "y0": 0}]),
+        "parameter bool": variant(elements=[{"type": "source", "m": True, "x0": 0, "y0": 0}]),
+        "parameter huge": '{"format": "pflow-scene", "version": 1, "elements": [{"type": "source", "m": 1e400, '
+                          '"x0": 0, "y0": 0}]}',
+        "NaN": '{"format": "pflow-scene", "version": 1, "elements": [{"type": "source", "m": NaN, "x0": 0, '
+               '"y0": 0}]}',
+        "-Infinity": '{"format": "pflow-scene", "version": 1, "elements": [{"type": "source", "m": -Infinity, '
+                     '"x0": 0, "y0": 0}]}',
+        "choice 2": variant(elements=[{"type": "wall", "xw": 0, "yw": 0, "theta_w": 0, "side": 2}]),
+        "choice half": variant(elements=[{"type": "wall", "xw": 0, "yw": 0, "theta_w": 0, "side": 0.5}]),
+        "choice float 1": variant(elements=[{"type": "wall", "xw": 0, "yw": 0, "theta_w": 0, "side": 1.0}]),
+        "enabled text": variant(elements=[{"type": "vortex", "enabled": "yes", "Gamma": 1, "x0": 0, "y0": 0}]),
+        "unknown parameters": variant(elements=[{"type": "vortex", "zeta": 1, "Gamma": 1, "x0": 0, "y0": 0,
+                                                 "alpha": 2}]),
+        "disabled": variant(elements=[{"type": "doublet", "enabled": False, "mu": 0.5, "x0": -1e-05, "y0": 1e16,
+                                       "delta": 0.1}]),
+        "view ok": variant(view={"x": [-1, 2.5], "y": [-0.0001, 0.3]}),
+        "view reversed": variant(view={"x": [2, 1], "y": [0, 1]}),
+        "view list": variant(view=[1, 2]),
+        "view three": variant(view={"x": [0, 1, 2], "y": [0, 1]}),
+        "view text": variant(view={"x": "ab", "y": [0, 1]}),
+        "view missing y": variant(view={"x": [0, 1]}),
+        "settings ok": variant(settings={"density": 2, "show_arrows": False, "trail": 0, "line_width": 1.4,
+                                         "cp_reference": 2.5, "anim_style": 3}),
+        "settings bad": variant(settings={"density": 0, "show_arrows": 1, "wobble": 2, "trail": -1,
+                                          "particles": True, "pulse_length": 0.0}),
+        "settings not object": variant(settings=[1]),
+        "title not text": variant(title=5),
+        "title unicode": variant(title="Kanal \"ç\" — α\n\t\\ \u0001 end"),
+        "numbers": variant(elements=[{"type": "sector", "V": 0.1, "x0": 1.2345678901234568e+17, "y0": 5e-324,
+                                      "theta1": -0.0, "theta2": 123456.789}, {"type": "uniform", "V": 1e16,
+                                      "alpha": 0.0001}, {"type": "source", "m": 1.7976931348623157e+308,
+                                      "x0": 1e-05, "y0": 100.0}]),
+        "empty elements": variant(elements=[]),
+        "syntax trailing comma": '{"format": "pflow-scene",\n "version": 1,\n}',
+        "syntax missing colon": '{"format" "pflow-scene"}',
+        "syntax missing comma": '{"format": "pflow-scene"\n\n "version": 1}',
+        "syntax unterminated": '{"format": "pflow-scene", "title": "abc',
+        "syntax empty": "",
+        "syntax extra": '{"format": "pflow-scene"} x',
+        "syntax bad escape": '{"title": "a\\qb"}',
+        "syntax control": '{"title": "a\u0001b"}',
+        "syntax property": "{format: 1}",
+        "syntax leading zero": '{"version": 01}',
+        "syntax array comma": '{"elements": [1, 2,]}',
+    }
+    out = []
+    for name, text in texts.items():
+        case = {"name": name, "text": text}
+        try:
+            doc = scene_file.loads(text, name)
+            case["warnings"] = doc.warnings
+            case["dumps"] = scene_file.dumps(doc)
+        except scene_file.SceneFileError as exc:
+            case["error"] = str(exc)
+        out.append(case)
+    presets = []
+    for folder in sorted(os.listdir(os.path.join(ROOT, "presets"))):
+        for fn in sorted(os.listdir(os.path.join(ROOT, "presets", folder))):
+            path = os.path.join(ROOT, "presets", folder, fn)
+            doc = scene_file.load_scene(path)
+            presets.append({"path": f"presets/{folder}/{fn}", "warnings": doc.warnings,
+                            "dumps": scene_file.dumps(doc)})
+    return {"saved_with": "Flowy 1.0.0", "cases": out, "presets": presets}
+
+
+def render() -> dict:
+    """{file name: text} of every golden file."""
+    out = {}
+    for fname, data in (("v203_physics.json", physics_golden()), ("v203_files.json", file_cases())):
+        out[fname] = json.dumps(data, ensure_ascii=False, indent=0, allow_nan=False) + "\n"
+    return out
+
+
+def main():
+    import app_info
+    assert app_info.APP_VERSION == "1.0.0", "the file golden data expect saved_with 'Flowy 1.0.0'"
+    files = render()
+    if "--check" in sys.argv:            # the 1.x code still gives exactly these numbers (tests/test_cpp_skeleton.py)
+        stale = []
+        for fname, text in files.items():
+            with open(os.path.join(OUT, fname), encoding="utf-8") as f:
+                if f.read() != text:
+                    stale.append(fname)
+        print("golden data up to date" if not stale else "OUT OF DATE: " + ", ".join(stale))
+        sys.exit(1 if stale else 0)
+    os.makedirs(OUT, exist_ok=True)
+    for fname, text in files.items():
+        with open(os.path.join(OUT, fname), "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        print("written:", os.path.relpath(os.path.join(OUT, fname), ROOT))
+
+
+if __name__ == "__main__":
+    main()

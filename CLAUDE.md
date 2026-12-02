@@ -24,7 +24,9 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > `DISPLAY=:99 QT_QPA_PLATFORM=xcb ../flowy-build/linux-dev/Flowy --theme light --screenshot shot.png`. His PC:
 > MSVC 19.44 x64 + Qt 6.12.1 in `C:/Qt/6.12.1/msvc2022_64`, builds in `C:/flowy-build/windows-dev` (his repo path
 > has "GİTHUB" with a dotted İ: keep build paths plain). Theme values: `python cpp/tools/gen_theme.py` after any
-> change to `app/theme.py`.
+> change to `app/theme.py`. **Golden tests** (V2-03 on): `python cpp/tools/make_golden.py` makes 1.x compute the
+> reference results (`cpp/tests/golden/*.json`); the C++ side compares in `dev::compareWith1x` (tests and Help →
+> Compare with 1.x). New physics in later packages: add its cases there, never compare by eye.
 
 ---------------------------------------------------------------------------------------------------------------
 ## 1. The project in one paragraph

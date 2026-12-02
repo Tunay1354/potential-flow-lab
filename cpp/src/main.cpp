@@ -1,4 +1,4 @@
-// main.cpp — Flowy 2.0 (C++). Run: Flowy [--theme light|dark] [--screenshot FILE [--after-ms N]] [--version]
+// main.cpp — Flowy 2.0 (C++). Run: Flowy [scene.pflow] [--theme light|dark] [--screenshot FILE [--after-ms N]]
 #include "app_info.h"
 #include "system_info.h"
 #include "theme/theme.h"
@@ -45,12 +45,16 @@ int main(int argc, char **argv) {
     QCommandLineOption afterOpt(QStringLiteral("after-ms"), QStringLiteral("wait this long before the screenshot"),
                                 QStringLiteral("ms"), QStringLiteral("2500"));
     args.addOptions({themeOpt, shotOpt, afterOpt});
+    args.addPositionalArgument(QStringLiteral("scene"), QStringLiteral("a .pflow scene to open"),
+                               QStringLiteral("[scene.pflow]"));
     args.process(app);
 
     flowy::loadBundledFonts();
     QApplication::setFont(flowy::makeFont("families", flowy::fontSize("size_pt")));
 
     flowy::MainWindow window(args.value(themeOpt));
+    if (!args.positionalArguments().isEmpty())
+        window.openScene(args.positionalArguments().first());
     if (args.isSet(shotOpt)) {
         window.resize(1536, 830);                          // the owner's screen (1920 × 1080 at 125 %)
         window.show();
