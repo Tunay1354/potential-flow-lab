@@ -7,7 +7,10 @@
 
 #include <QFontDatabase>
 #include <QFontInfo>
+#include <QApplication>
 #include <QtTest>
+
+#include <cstdio>
 
 using namespace flowy;
 
@@ -77,5 +80,17 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestCore)
+// (own main instead of QTEST_MAIN: each start-up stage is written to stderr, so a test that stops early shows where)
+int main(int argc, char **argv) {
+    std::fprintf(stderr, "test_core: start\n");
+    std::fflush(stderr);
+    QApplication app(argc, argv);
+    std::fprintf(stderr, "test_core: QApplication ready (platform %s)\n", qPrintable(QGuiApplication::platformName()));
+    std::fflush(stderr);
+    TestCore tc;
+    const int rc = QTest::qExec(&tc, argc, argv);
+    std::fprintf(stderr, "test_core: done (%d)\n", rc);
+    std::fflush(stderr);
+    return rc;
+}
 #include "test_core.moc"

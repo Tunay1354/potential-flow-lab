@@ -41,21 +41,13 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build --preset windows-ci
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          # diagnosis 2: the test passes when started directly but hangs under ctest — which setting does it?
+          # diagnosis 3: where does test_core stop? (stderr lines at each start-up stage), three Qt platforms
           $exe = (Resolve-Path ..\ci-build\test_core.exe).Path
-          function Try-Run($label) {
-            $p = Start-Process -FilePath $exe -ArgumentList "-v2" -NoNewWindow -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
-            if (-not $p.WaitForExit(45000)) { $p.Kill(); "=== $label : HANG ===" } else { "=== $label : exit $($p.ExitCode), output $((Get-Item out.txt).Length) bytes ===" }
-            Get-Content out.txt -ErrorAction SilentlyContinue | Select-Object -Last 6
+          foreach ($plat in "offscreen", "minimal", "windows") {
+            $job = Start-Job -ScriptBlock { param($e, $pl, $qtbin) $env:PATH = "$qtbin;$env:PATH"; $env:QT_QPA_PLATFORM = $pl; & $e -v1 2>&1 | Out-String } -ArgumentList $exe, $plat, "$qt\bin"
+            if (Wait-Job $job -Timeout 45) { "=== $plat : finished ==="; Receive-Job $job | Select-Object -Last 30 } else { "=== $plat : HANG, so far: ==="; Receive-Job $job; Stop-Job $job }
+            Remove-Job $job -Force
           }
-          $env:QT_QPA_PLATFORM = "offscreen"
-          Try-Run "offscreen"
-          $env:QTEST_FUNCTION_TIMEOUT = "60000"
-          Try-Run "offscreen + QTEST_FUNCTION_TIMEOUT"
-          Remove-Item Env:QTEST_FUNCTION_TIMEOUT
-          Push-Location ..\ci-build
-          Try-Run "offscreen, started in the build folder"
-          Pop-Location
-          ctest --preset windows-ci --timeout 60 -V -R test_core 2>&1 | Select-Object -Last 25
+          ctest --preset windows-ci --timeout 60 -VV -R test_core 2>&1 | Select-Object -Last 30
           ctest --preset windows-ci
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
