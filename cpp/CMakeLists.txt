@@ -55,9 +55,10 @@ set(FLOWY_QT_BIN "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_BINS}")
 function(flowy_test name)
     qt_add_executable(${name} tests/${name}.cpp)
     target_link_libraries(${name} PRIVATE flowy_core Qt6::Test)
-    add_test(NAME ${name} COMMAND ${name})
+    add_test(NAME ${name} COMMAND ${name} -v2)            # -v2: every step is printed (a hang shows where)
     set_tests_properties(${name} PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 120
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QTEST_FUNCTION_TIMEOUT=60000"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${FLOWY_QT_BIN}")
 endfunction()
 flowy_test(test_core)
