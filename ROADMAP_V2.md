@@ -1,0 +1,123 @@
+# Flowy 2.0 — Roadmap (branch `v2`)
+
+Bu dosya Flowy 2.0'ın planını tutar. 1.x'in geçmişi `ROADMAP.md`'de.
+(✅ bitti · ▶ sıradaki · ☐ planlı · 🔧 ara düzeltme paketi)
+
+## Hedef (2 Aralık 2026'da kararlaştırıldı)
+
+- **Görünüş ve özellikler 1.0.0 ile aynı**: tema, paneller, menüler, kunduz, tur, export, verification.
+  Tek bilinçli fark: streamline'lar "çok seviyeli ψ çizgileri" ile çizilir (mock-up'ı beğendi).
+- **Mimari oyun motoru gibi**: her kare GPU'da, her pikselde formülden baştan sona çizilir. Pan / zoom /
+  sürükleme sırasında boş alan, gecikip sonradan gelen parça, "önce tahmin, sonra gerçeği" geçişi yok.
+- **fps**: varsayılan = ekranın yenileme hızı (onun ekranında 144), ayrıca **Unlimited** seçeneği.
+  **Hiçbir sahnede 45'in altına düşmeyecek** (gerekirse dynamic resolution).
+- **Doğruluk aynı**: verification **108 / 108**, Surface pressure / export / verification sayıları CPU'da
+  float64. GPU'da float32, ama ekran merkezine göre hesap (çok uzakta 10 000× zoom'da bile bozulmaz).
+- **Dil: tamamen C++** (yol A, Python yok). Gerekçe: açılış < 1 s (1.x: 18 s ilk, 3 s sonra), GC / GIL
+  kaynaklı takılma yok, CPU işleri çok çekirdekte, exe ~40–60 MB (1.x: ~300 MB).
+- **1.0.0 dokunulmaz**: `main` branch'i, `v1.0.0` tag'i ve Release zip'leri (hocaya teslim edilen sürüm)
+  aynen kalır. 2.0 bitince `v2` → `main` ve Release `v2.0.0`.
+- **exe en sonda** (V2-25). O zamana kadar her paketten sonra VS Code'dan derleyip açıyor (F5).
+
+## Çalışma kuralları
+
+- **Bir paket = bir commit**, `v2`'ye push. Her commit bu dosyayı, gerekirse README / CLAUDE.md'yi günceller.
+- **Her paketten sonra o açıp dener** ("Nasıl denersin" sütunu). Onayı gelmeden sonraki pakete geçilmez.
+- **Ara düzeltme paketleri** normal: denerken çıkan hata / eksik → aynı numaranın harfli paketi
+  (ör. 🔧 V2-05a, V2-05b). Plan da gerekirse değişir; değişiklik burada not edilir.
+- **1.x kehanet (oracle) olarak kalır**: Python 1.x kodu V2-26'ya kadar branch'te durur. Fizik sonuçları
+  "golden test" ile karşılaştırılır: 1.x'in ürettiği referans sayılar (JSON) ↔ C++ sonuçları (tolerans
+  ~1e-12 göreli; toplama sırası değiştiği için bit-identical beklenmez). Görüntüler presetler × katmanlar ×
+  temalar üzerinden yan yana.
+- CLAUDE.md §7'deki her çözülmüş sorun C++'ta da aynı şekilde çözülür (yeniden öğrenilmez); her paket
+  ilgili maddeleri test olarak taşır.
+- Fps sadece onun PC'sinde ölçülebilir; sunucuda doğruluk ve görüntü kontrol edilir.
+
+## Teknik seçimler
+
+| Konu | Seçim |
+|---|---|
+| Dil / build | C++20, CMake + Ninja, CMakePresets (`windows-dev`, `linux-dev`) |
+| Arayüz | Qt 6.8 LTS (C++): Widgets, OpenGL, OpenGLWidgets, Svg, Concurrent; sunucuda ve onda **aynı Qt sürümü** |
+| GPU | OpenGL 3.3 core, GLSL shader'lar (`cpp/shaders/`). GPU yoksa: C++ CPU renderer (çok thread, double) |
+| Hassasiyet | GPU float32 + view-centre referansı (double); CPU referans renderer double |
+| Test | Qt Test (ek bağımlılık yok) + golden JSON (1.x'ten) + GPU↔CPU görüntü karşılaştırma |
+| Veri | Metinler (kunduz repliği, FAQ, tur, user guide), presetler, tema, fontlar → `cpp/data/` (JSON / dosya) |
+| Klasör | `cpp/src/{physics,render,app,beaver,cli}`, `cpp/shaders`, `cpp/data`, `cpp/tests`, kökte `CMakeLists.txt` |
+| Sunucu | Qt conda-forge'dan (download.qt.io buradan kapalı), Linux build + Xvfb (llvmpipe) ile GL testleri |
+
+## Paketler
+
+### Faz A — Hazırlık
+
+| # | Paket | İçerik | Nasıl denersin |
+|---|---|---|---|
+| ▶ V2-01 | Başlangıç ölçümü (1.x) | 1.x'e frame-time göstergesi (fps, %1 low, en kötü kare, ms dağılımı) + benchmark'a sürükleme / wheel zoom / pan senaryoları. 2.0'ın her adımı bu sayılarla karşılaştırılır | Python 1.x'i aç, göstergeyi aç, sürükle / zoom yap; `scripts/benchmark.py`'nin yeni testini çalıştırıp sonucu gönder |
+| ☐ V2-02 | C++ iskeleti + geliştirme ortamı | CMake projesi, VS Code ayarları (F5 = derle + aç), `run.bat`, kağıt temalı boş pencere + fontlar, Qt Test altyapısı, GitHub Actions'ta Windows derleme + test (exe paketleme yok) | Tek seferlik kurulum (aşağıda), F5 → pencere açılıyor mu |
+
+### Faz B — Motor (en riskli kısım önce)
+
+| # | Paket | İçerik | Nasıl denersin |
+|---|---|---|---|
+| ☐ V2-03 | Fizik çekirdeği 1 | Elemanlar (uniform, source/sink, vortex, doublet, sector, symmetry wall), superposition (W, V, ψ, φ, double), `.pflow` okuma / yazma (aynı format), scene validation (errors / warnings / notes); golden testler | `flowy --selftest` → hepsi geçiyor |
+| ☐ V2-04 | Plot motoru | OpenGL plot: pan, wheel zoom, Fit, zoom limitleri (1e4 × Fit), paper grid, eksenler; frame-time göstergesi; vsync / Unlimited; geliştirme penceresinde preset seçici (elemanlar nokta olarak) | Boş plot ve preset'lerde hızlı pan / zoom, fps göstergesi |
+| ☐ V2-05 | Streamline shader | Çok seviyeli ψ çizgileri (mock-up yöntemi), view-centre float32, bütün eleman tipleri, source / sector branch cut'ları, çizgi sıklığı ayarı | Preset'ler, aşırı pan / zoom; mock-up ile aynı his mi |
+| ☐ V2-06 | Duvarlar ve image'lar | Method of images: köşeler π/k, genel image arama (MAX_IMAGES 200), kanallar closed-form (periodic rows); hem C++ hem shader'da; **dynamic resolution** (≥45 garantisi) | Duvarlı preset'ler; 1.x'te 1–4 fps olan "4 duvarla kapalı lifting cylinder" |
+| ☐ V2-07 | φ çizgileri + field map'ler | φ çizgileri (kesikli, vortex branch cut'ında boşluksuz), \|V\| / φ / Cp map'leri ve legend; **CPU referans renderer** (GPU yoksa yedek + testlerde GPU↔CPU karşılaştırma) | Katmanları aç / kapat, pan / zoom |
+| ☐ V2-08 | Stagnation point'ler | Newton (eleman ölçeğinde tohumlar, köşede üçlü kök, noise floor, singular tohum = NaN), dividing streamline'lar, işaretler | Preset'lerde noktalar ve dividing çizgiler 1.x ile aynı mı |
+| ☐ V2-09 | Streamline okları | Çizgi üzerinde eşit aralıklı, pan / zoom'da kaymayan, titremeyen oklar; "Arrow density" ayarı | Oklara dikkatle bak: zıplıyor / titriyor mu |
+| ☐ V2-10 | Solid bodies | Akışın nereden geldiği (origin) → body haritası; §7 kök neden 1–4, `open_elements`, gruplar, staged trace; sürüklerken her karede yetişecek kadar hızlı (async + incremental); 1.x ile çok görünümlü rastgele karşılaştırma (ROADMAP 14e) | Body'li preset'ler, zoom in / out, body sürükleme |
+| ☐ V2-11 | Yüzey ve parçacık fiziği | Body yüzeyleri, Cp, pressure force, Kutta–Joukowski, yakın body'lerin ayrılması; particles + pulse travel time; Jobard–Lefer + RK4 (Pulses için) | `--selftest`; sayılar 1.x ile aynı |
+| ☐ V2-12 | Verification + CLI | `verification` + `program_checks`, `--verify` raporu (HTML içinde görseller / MD / CSV) | `flowy --verify` → **108 / 108** |
+
+### Faz C — Uygulama (aynı görünüm)
+
+| # | Paket | İçerik | Nasıl denersin |
+|---|---|---|---|
+| ☐ V2-13 | Pencere kabuğu | Ahşap header + logo + SHEET pill, cetvel menü rayı, yan paneller (~320 px), plot kartı, status bar, title block; light / dark tema; 1536 × 864'e sığar | 1.x ile yan yana: aynı mı görünüyor |
+| ☐ V2-14 | Sahne düzenleme | Sahne modeli + undo / redo, eleman paneli (ekle / düzenle / sil / çoğalt / gizle), plot settings, Select / Move / Pan modları, plot'ta sürükleme, değiştirilebilir kısayollar | Elle sahne kur, undo / redo, sürüklerken fps |
+| ☐ V2-15 | Dosyalar ve güvenlik ağı | New / Open / Save / Save as / son açılanlar, preset menüsü, scene check (status bar + popup), autosave + çökme sonrası kurtarma, error log + hata penceresi + crash dosyası | Kaydet → aç (case 5), programı zorla kapat → kurtarma |
+| ☐ V2-16 | Surface pressure paneli | Grafik, hover halkası, lift / drag ↔ Kutta–Joukowski | Body'li preset'lerde paneli 1.x ile karşılaştır |
+| ☐ V2-17 | Animasyon | Particles + Pulses GPU'da (instanced, izler), hız ayarları | 144 Hz'de Particles / Pulses; sürükleme ile birlikte |
+| ☐ V2-18 | Export | Figure PNG / SVG / PDF, data CSV, GIF / MP4 (ffmpeg birlikte gelir), CLI `--figure` / `--data` | Her formatta export, dosyaları aç |
+| ☐ V2-19 | Help ve ayarlar | Verification dialog ("how" açıklamalarıyla), user guide (F1), sign conventions, kısayol editörü, About; ayarların kaydı | Help menüsünün hepsi |
+| ☐ V2-20 | Açılış ve GPU | Splash / loading, ilk açılış, GPU kontrolü ve CPU yedeğe düşme, NVIDIA / AMD güçlü kartı otomatik seçme (1.x'teki yeniden başlatma hilesinin yerine), restart | Açılış süresi, GPU'yu kapatıp açma |
+| ☐ V2-21 | Kunduz 1 | Şekillerden pixel art, konuşma balonu, plot'taki davranışlar (Static / Particles / Pulses), ~570 replik (veri dosyasından), remark'lar, View → Beaver | Kunduzla oyna: taşı, tıkla, animasyonlarda izle |
+| ☐ V2-22 | Kunduz 2 | Q&A (P), ilk açılış turu (19 adım, spotlight, pencere kilidi, geri alma) | `--first-run` ile turu baştan sona |
+
+### Faz D — Bitiriş
+
+| # | Paket | İçerik | Nasıl denersin |
+|---|---|---|---|
+| ☐ V2-23 | Tam karşılaştırma | Bütün preset'ler × katmanlar × temalar 1.x ↔ 2.0 yan yana; random test (seed 2, 3); bütün golden testler | Karşılaştırma sayfasına göz at, kendi sahnelerin |
+| ☐ V2-24 | Performans turu | Onun PC'sinde en kötü sahneler: %1 low ≥ 45 her yerde, Unlimited'da maksimum; çıkan darboğazlar | Yeni benchmark, V2-01 ile karşılaştırma |
+| ☐ V2-25 | Paketleme 2.0.0 | windeployqt, zip + Inno Setup installer, workflow, ikon, sürüm 2.0.0; hiçbir şey kurulu olmayan PC'de test | Zip'i ve installer'ı başka bir PC'de dene |
+| ☐ V2-26 | Temizlik ve birleştirme | Python 1.x kodu branch'ten çıkar (main'in geçmişinde ve `v1.0.0`'da kalır), README / CLAUDE.md C++'a göre, `v2` → `main`, Release `v2.0.0` | Son genel deneme |
+
+Tahmin: 26 paket + denerken çıkacak ara paketler (muhtemelen 8–12 tane). Süre onun deneme hızına bağlı;
+birkaç hafta.
+
+## Sonra karar verilecekler (ilgili pakette sorulacak)
+
+- Ayarlar 1.x ile ortak mı ayrı mı (ayrı olursa iki sürüm aynı PC'de karışmadan durur) — V2-19.
+- Export'ta isteğe bağlı "klasik eşit aralıklı streamline" (Jobard–Lefer) seçeneği kalsın mı — V2-18.
+- Qt'nin tam sürüm numarası (6.8.x) — V2-02.
+
+## Riskler
+
+- **Solid bodies sürüklerken** (V2-10): her karede yetişemezse body sınırı 1–2 kare gecikebilir (çizgiler
+  gecikmez). En zor paket.
+- **Çok duvarlı sahneler** (V2-06): piksel başına 200 image; RTX 3050 kaldırmalı, Intel UHD'de dynamic
+  resolution devreye girer.
+- **Pulses** (V2-17): hazır çizgi kalmadığı için çizgiler arka planda ayrıca hesaplanır.
+- **Çok derin zoom'da float32**: view-centre tekniği mock-up'ta x = 900, y = 600, 10 000× zoom'da çalıştı;
+  yine de sınırda CPU (double) renderer'a geçiş yedek olarak hazır.
+
+## Geliştirme ortamı (Windows, tek seferlik; ayrıntılar V2-02'de README'ye)
+
+1. **Visual Studio Build Tools** (ücretsiz) → "Desktop development with C++" (MSVC, Windows SDK, CMake, Ninja).
+2. **Qt 6.8 (C++, MSVC 64-bit)**: Qt hesabı gerekmeden `aqtinstall` ile `C:\Qt`'ye (kesin komut V2-02'de).
+3. **VS Code eklentileri**: "C/C++" ve "CMake Tools" (Microsoft).
+4. **GitHub Desktop** → Current branch → `v2` → Pull.
+5. VS Code'da klasörü aç → **F5**: sadece değişen dosyalar derlenir ve program açılır (ilk derleme birkaç
+   dakika, sonrakiler saniyeler). Alternatif: `run.bat`.

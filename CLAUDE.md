@@ -5,6 +5,15 @@ Read this whole file first. Then `ROADMAP.md` (Turkish; every package that was d
 and the remaining work in order) and `README.md` (Turkish; how to run, every feature, folder table).
 Claude Code loads this file automatically; in claude.ai, the owner will point you to it.
 
+> **Flowy 2.0 is in progress on branch `v2`** (decided 2 Dec 2026): a full **C++** rewrite (Qt 6 C++, CMake,
+> OpenGL shaders) with the same look and features as 1.0.0, a game-engine style renderer (every frame drawn
+> per pixel on the GPU, streamlines as multi-level ψ contours, fps = screen refresh or Unlimited, never
+> below 45) and the same accuracy (verification 108 / 108). `main`, the `v1.0.0` tag and its Release stay
+> untouched. **On `v2`, read `ROADMAP_V2.md` first**: the decisions, the rules (one package = one commit,
+> he builds and tests every package from VS Code with F5, fix packages V2-NNa…, Python 1.x stays as the
+> oracle for golden tests until V2-26), the 26 packages in order and the open decisions. The exe is built
+> only at the end (V2-25). Everything below describes 1.x and stays valid as the reference.
+
 ---------------------------------------------------------------------------------------------------------------
 ## 1. The project in one paragraph
 
