@@ -10,6 +10,30 @@ temizliği). Sıradaki işler ve her paketin ayrıntısı: `ROADMAP.md`. Program
 45 fps'in altına hiç düşmeden). Plan, kurallar ve paketlerin durumu: `ROADMAP_V2.md`. 2.0 bitene kadar bu
 klasördeki Python 1.x çalışmaya devam eder (`python main.py`).
 
+### Flowy 2.0'ı (C++) derleyip açmak
+
+Bir kez kurulacaklar (ayrıntılı adımlar `ROADMAP_V2.md` → "Geliştirme ortamı"): **Visual Studio Build Tools 2022**
+("Desktop development with C++"), **CMake** (PATH'e eklenmiş), VS Code'a **C/C++ Extension Pack**, **Qt 6.12.1 →
+MSVC 2022 64-bit** (resmi Qt installer, `C:\Qt`).
+
+1. GitHub Desktop: branch **`v2`**, Pull.
+2. VS Code: **File → Open Workspace from File… → `Flowy.code-workspace`** (bir kez; VS Code klasörü açınca da
+   önerir). CMake Tools preset sorarsa **`windows-dev`**.
+3. **F5** (Run and Debug'da "Flowy 2.0 (C++)" seçili): değişen dosyalar derlenir, program açılır. İlk derleme
+   birkaç dakika, sonrakiler saniyeler. Derlenenler `C:\flowy-build\windows-dev\` klasörüne gider (repo temiz
+   kalır). "Flowy 1.x (Python)" seçeneği eski programı açar.
+4. VS Code'suz: repo klasöründe **`run-flowy2.bat`**'a çift tıkla (aynı derleme + açma).
+5. C++ testleri: Ctrl+Shift+P → "Tasks: Run Task" → **Flowy 2.0: tests**.
+
+| Klasör / dosya | İçerik |
+|---|---|
+| `cpp/CMakeLists.txt`, `cpp/CMakePresets.json` | C++ projesi; `windows-dev` (onun PC'si), `linux-dev` (sunucu), `windows-ci` |
+| `cpp/src/` | `main.cpp`, `app_info.h` (isim / sürüm), `theme/` (renkler, fontlar, boyutlar), `chrome/` (header), `render/` (OpenGL), `window/` |
+| `cpp/tests/` | C++ testleri (Qt Test, `ctest`) |
+| `cpp/tools/gen_theme.py` | 1.x'in `app/theme.py`'sinden `cpp/src/theme/theme_data.inc`'i üretir (tema değişince çalıştır) |
+| `Flowy.code-workspace`, `run-flowy2.bat` | VS Code ayarları (F5) / VS Code'suz derle + aç |
+| `.github/workflows/v2-cpp.yml` | `v2`'ye her C++ push'unda Windows'ta derleme + test (GitHub'da yeşil / kırmızı) |
+
 ## Kurulum (Windows, VS Code) — bir kez
 
 1. Repoyu GitHub Desktop ile clone'la → **Repository → Open in Visual Studio Code**.

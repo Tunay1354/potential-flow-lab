@@ -1,0 +1,45 @@
+# Flowy 2.0 (C++, branch v2): every push that touches the C++ program is built and tested on Windows.
+# Only a check (red / green on GitHub) — no exe for downloading (that comes at V2-25).
+# Qt 6.12.1 comes from conda-forge here (the official Qt installer needs an account; aqtinstall cannot read
+# Qt ≥ 6.10's new download layout). It is built with MSVC 2022, the same compiler as on his PC.
+name: Flowy 2.0 (C++) build and tests
+
+on:
+  push:
+    branches: [v2]
+    paths: ["cpp/**", "assets/**", ".github/workflows/v2-cpp.yml"]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Qt 6.12.1 (conda-forge)
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: qt
+          create-args: -c conda-forge qt6-main=6.12.1
+          init-shell: powershell
+          cache-environment: true
+
+      - name: MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure, build, test
+        shell: pwsh
+        run: |
+          $qt = Join-Path $env:MAMBA_ROOT_PREFIX "envs\qt\Library"
+          $env:FLOWY_QT_PREFIX = $qt -replace '\\', '/'
+          $env:PATH = "$qt\bin;$env:PATH"
+          cd cpp
+          cmake --preset windows-ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build --preset windows-ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --preset windows-ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

@@ -1,0 +1,216 @@
+#include "window/main_window.h"
+
+#include "app_info.h"
+#include "chrome/header.h"
+#include "render/gl_test_view.h"
+#include "system_info.h"
+#include "theme/theme.h"
+
+#include <QAction>
+#include <QActionGroup>
+#include <QApplication>
+#include <QLabel>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QPainter>
+#include <QScreen>
+#include <QStatusBar>
+#include <QTextDocument>
+#include <QTimer>
+#include <QVBoxLayout>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>   // (before dwmapi.h)
+#include <dwmapi.h>
+#endif
+
+namespace flowy {
+
+// Drafting paper behind everything: the window colour with a faint 24 px grid.
+class PaperArea : public QWidget {
+public:
+    using QWidget::QWidget;
+    void setTheme(const Theme *t) {
+        theme_ = t;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        if (!theme_)
+            return;
+        QPainter p(this);
+        p.fillRect(rect(), theme_->color("window_bg"));
+        p.setPen(QPen(theme_->color("paper_grid"), 1));
+        const int step = int(layoutValue("paper_grid_px"));
+        for (int x = 0; x < width(); x += step)
+            p.drawLine(x, 0, x, height());
+        for (int y = 0; y < height(); y += step)
+            p.drawLine(0, y, width(), y);
+    }
+
+private:
+    const Theme *theme_ = nullptr;
+};
+
+MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(parent) {
+    setWindowTitle(QStringLiteral("%1 %2").arg(QString::fromUtf8(app_info::APP_NAME),
+                                               QString::fromUtf8(app_info::APP_VERSION)));
+    resize(1400, 860);
+    paper_ = new PaperArea(this);
+    setCentralWidget(paper_);
+    auto *lay = new QVBoxLayout(paper_);
+    lay->setContentsMargins(0, 0, 0, int(layoutValue("gap")));
+    lay->setSpacing(0);
+    header_ = new HeaderBar(paper_);
+    lay->addWidget(header_);
+
+    // the engine room card
+    card_ = new QWidget(paper_);
+    card_->setObjectName(QStringLiteral("Card"));
+    card_->setAttribute(Qt::WA_StyledBackground);
+    card_->setMaximumWidth(1080);
+    auto *cardLay = new QVBoxLayout(card_);
+    cardLay->setContentsMargins(22, 16, 22, 18);
+    cardLay->setSpacing(10);
+    cardTitle_ = new QLabel(QStringLiteral("Engine room — %1").arg(QString::fromUtf8(app_info::STAGE)), card_);
+    cardTitle_->setFont(makeFont("heading", fontSize("heading_size_pt") + 2, QFont::Bold, true, 118));
+    info_ = new QLabel(card_);
+    info_->setFont(makeFont("mono", fontSize("mono_size_pt")));
+    info_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    glView_ = new GlTestView(card_);
+    glView_->setMinimumSize(640, 300);
+    glView_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    live_ = new QLabel(QStringLiteral("starting the graphics card …"), card_);
+    live_->setFont(makeFont("mono", fontSize("mono_size_pt") + 0.5, QFont::Medium));
+    cardLay->addWidget(cardTitle_);
+    cardLay->addWidget(info_);
+    cardLay->addWidget(glView_, 1);
+    cardLay->addWidget(live_);
+    auto *row = new QHBoxLayout;
+    row->setContentsMargins(int(layoutValue("gap")), 0, int(layoutValue("gap")), 0);
+    row->addStretch(1);
+    row->addWidget(card_, 100);
+    row->addStretch(1);
+    lay->addLayout(row, 1);
+
+    status_ = new QLabel(QStringLiteral("%1 %2 · C++ · %3")
+                             .arg(QString::fromUtf8(app_info::APP_NAME), QString::fromUtf8(app_info::APP_VERSION),
+                                  QString::fromUtf8(app_info::STAGE)));
+    status_->setFont(makeFont("mono", 9));
+    statusBar()->addWidget(status_, 1);
+
+    connect(glView_, &GlTestView::gpuReady, this, &MainWindow::onGpuReady);
+    liveTimer_ = new QTimer(this);
+    liveTimer_->setInterval(250);
+    connect(liveTimer_, &QTimer::timeout, this, &MainWindow::refreshLive);
+    liveTimer_->start();
+
+    buildMenus();
+    applyTheme(Theme::byName(themeName));
+}
+
+void MainWindow::buildMenus() {
+    QMenuBar *bar = header_->menuBar();
+    QMenu *file = bar->addMenu(QStringLiteral("File"));
+    QAction *quit = file->addAction(QStringLiteral("Quit"));
+    quit->setShortcut(QKeySequence::Quit);
+    connect(quit, &QAction::triggered, this, &QWidget::close);
+
+    QMenu *view = bar->addMenu(QStringLiteral("View"));
+    themeGroup_ = new QActionGroup(this);
+    for (const char *name : {"light", "dark"}) {
+        QAction *a = view->addAction(QStringLiteral("%1 theme").arg(QString::fromLatin1(name).at(0).toUpper()
+                                                                    + QString::fromLatin1(name + 1)));
+        a->setCheckable(true);
+        a->setData(QString::fromLatin1(name));
+        themeGroup_->addAction(a);
+        connect(a, &QAction::triggered, this, [this, a] { applyTheme(Theme::byName(a->data().toString())); });
+    }
+
+    QMenu *help = bar->addMenu(QStringLiteral("Help"));
+    QAction *about = help->addAction(QStringLiteral("About %1").arg(QString::fromUtf8(app_info::APP_NAME)));
+    connect(about, &QAction::triggered, this, [this] {
+        QMessageBox::about(this, QStringLiteral("About %1").arg(QString::fromUtf8(app_info::APP_NAME)),
+                           QStringLiteral("<b>%1 %2</b><br>%3<br><br>The C++ rewrite of Flowy (2.0), being built "
+                                          "package by package (ROADMAP_V2.md).<br>%4")
+                               .arg(QString::fromUtf8(app_info::APP_NAME), QString::fromUtf8(app_info::APP_VERSION),
+                                    QString::fromUtf8(app_info::APP_SUBTITLE), infoText().toHtmlEscaped()
+                                                                                   .replace('\n', "<br>")));
+    });
+}
+
+void MainWindow::applyTheme(const Theme &theme) {
+    theme_ = &theme;
+    paper_->setTheme(&theme);
+    header_->applyTheme(theme);
+    glView_->applyTheme(theme);
+    card_->setStyleSheet(QStringLiteral("QWidget#Card { background: %1; border: 1px solid %2; }"
+                                        "QWidget#Card QLabel { color: %3; background: transparent; }")
+                             .arg(theme.value("panel_bg"), theme.value("ink"), theme.value("text")));
+    statusBar()->setStyleSheet(QStringLiteral("QStatusBar { background: %1; border-top: 1px solid %2; color: %3; }"
+                                              "QStatusBar::item { border: none; }"
+                                              "QStatusBar QLabel { padding: 0 10px; color: %3; }")
+                                   .arg(theme.value("status_bg"), theme.value("border"), theme.value("text")));
+    for (QAction *a : themeGroup_->actions())
+        a->setChecked(a->data().toString() == theme.name());
+    info_->setText(infoText());
+    refreshLive();
+    colourTitleBar();
+}
+
+QString MainWindow::infoText() const {
+    QStringList rows;
+    rows << QStringLiteral("Program      %1 %2 (C++, %3 build, %4)")
+                .arg(QString::fromUtf8(app_info::APP_NAME), QString::fromUtf8(app_info::APP_VERSION), buildType(),
+                     compilerName());
+    rows << QStringLiteral("Qt           %1").arg(qtVersions());
+    rows << QStringLiteral("Processor    %1 threads").arg(computeThreads());
+    rows << QStringLiteral("Screen       %1").arg(screenSummary());
+    rows << QStringLiteral("Graphics     %1").arg(gpuLine_.isEmpty() ? QStringLiteral("…") : gpuLine_);
+    return rows.join(QLatin1Char('\n'));
+}
+
+void MainWindow::onGpuReady(const GpuInfo &info) {
+    gpuLine_ = info.ok ? QStringLiteral("%1 — OpenGL %2").arg(info.renderer, info.version)
+                       : QStringLiteral("NO OpenGL 3.3: %1 (%2)").arg(info.renderer, info.error.left(120));
+    info_->setText(infoText());
+}
+
+void MainWindow::refreshLive() {
+    if (!theme_)
+        return;
+    const QScreen *s = screen();
+    const double hz = s ? s->refreshRate() : 60.0;
+    const double fps = glView_->fps();
+    const QString colour = (fps >= 0.9 * hz) ? theme_->value("text") : theme_->value("danger");
+    if (fps < 1.0) {
+        live_->setText(QStringLiteral("starting the graphics card …"));
+        return;
+    }
+    live_->setText(QStringLiteral("<span style='color:%1'><b>%2 fps</b></span> · worst frame %3 ms · screen %4 Hz"
+                                  " — the view is redrawn per pixel as fast as the screen shows frames")
+                       .arg(colour)
+                       .arg(fps, 0, 'f', 0)
+                       .arg(glView_->worstFrameMs(), 0, 'f', 1)
+                       .arg(qRound(hz)));
+}
+
+void MainWindow::colourTitleBar() {
+#ifdef Q_OS_WIN
+    // Windows 11: the title bar in the plank's colours (caption 35, caption text 36, border 34)
+    auto ref = [](const QColor &c) { return COLORREF(c.red() | (c.green() << 8) | (c.blue() << 16)); };
+    const HWND hwnd = reinterpret_cast<HWND>(winId());
+    const std::pair<DWORD, const char *> attrs[] = {{35, "plank"}, {36, "plank_text"}, {34, "plank_edge"}};
+    for (const auto &[attr, key] : attrs) {
+        const COLORREF c = ref(theme_->color(key));
+        DwmSetWindowAttribute(hwnd, attr, &c, sizeof(c));
+    }
+#endif
+}
+
+}  // namespace flowy

@@ -1,0 +1,63 @@
+# Flowy 2.0 — the C++ program (ROADMAP_V2.md). Configure with a preset (CMakePresets.json):
+#   Windows (VS Code: F5, or run.bat):   cmake --preset windows-dev  &&  cmake --build --preset windows-dev
+#   Linux (the assistant's server):      cmake --preset linux-dev    &&  cmake --build --preset linux-dev
+cmake_minimum_required(VERSION 3.25)
+project(Flowy VERSION 2.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets OpenGL OpenGLWidgets Svg Test)
+qt_standard_project_setup()
+
+set(FLOWY_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")          # the repository (assets/, presets/ …)
+
+if(MSVC)
+    add_compile_options(/W4 /permissive- /utf-8 /Zc:__cplusplus /MP)
+else()
+    add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+# ---------------------------------------------------------------------------------------------- core library
+# Everything except main(): the program and the tests link the same code.
+add_library(flowy_core STATIC
+    src/app_info.h
+    src/system_info.h src/system_info.cpp
+    src/theme/theme.h src/theme/theme.cpp src/theme/theme_data.inc
+    src/chrome/header.h src/chrome/header.cpp
+    src/render/gl_test_view.h src/render/gl_test_view.cpp
+    src/window/main_window.h src/window/main_window.cpp
+)
+target_include_directories(flowy_core PUBLIC src)
+target_link_libraries(flowy_core PUBLIC Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Svg)
+target_compile_definitions(flowy_core PUBLIC FLOWY_BUILD_TYPE="$<IF:$<CONFIG:>,unknown,$<CONFIG>>")
+if(WIN32)
+    target_link_libraries(flowy_core PUBLIC dwmapi)
+endif()
+
+# fonts bundled into the program (assets/fonts, SIL OFL): ":/fonts/…"
+file(GLOB_RECURSE FLOWY_FONTS RELATIVE "${FLOWY_ROOT}/assets" CONFIGURE_DEPENDS "${FLOWY_ROOT}/assets/fonts/*.ttf")
+set(FLOWY_FONT_FILES)
+foreach(f IN LISTS FLOWY_FONTS)
+    list(APPEND FLOWY_FONT_FILES "${FLOWY_ROOT}/assets/${f}")
+endforeach()
+qt_add_resources(flowy_core "fonts" PREFIX "/" BASE "${FLOWY_ROOT}/assets" FILES ${FLOWY_FONT_FILES})
+
+# ---------------------------------------------------------------------------------------------- the program
+qt_add_executable(Flowy WIN32 src/main.cpp)
+target_link_libraries(Flowy PRIVATE flowy_core)
+
+# ---------------------------------------------------------------------------------------------- tests
+enable_testing()
+set(FLOWY_QT_BIN "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_BINS}")
+function(flowy_test name)
+    qt_add_executable(${name} tests/${name}.cpp)
+    target_link_libraries(${name} PRIVATE flowy_core Qt6::Test)
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${FLOWY_QT_BIN}")
+endfunction()
+flowy_test(test_core)

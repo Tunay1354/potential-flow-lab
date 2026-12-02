@@ -1,0 +1,61 @@
+{
+  // Flowy's VS Code workspace (V2-02). Open it once: File → Open Workspace from File… → Flowy.code-workspace
+  // (VS Code also offers it when the folder is opened). F5 = build what changed in Flowy 2.0 (C++) and start it.
+  "folders": [{ "path": "." }],
+  "settings": {
+    "cmake.sourceDirectory": "${workspaceFolder}/cpp",
+    "cmake.useCMakePresets": "always",
+    "cmake.configureOnOpen": true,
+    "cmake.buildBeforeRun": true,
+    "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/Scripts/python.exe",
+    "python.terminal.activateEnvironment": true,
+    "files.associations": { "*.inc": "cpp" }
+  },
+  "launch": {
+    "version": "0.2.0",
+    "configurations": [
+      {
+        "name": "Flowy 2.0 (C++)",
+        "type": "cppvsdbg",
+        "request": "launch",
+        "program": "C:/flowy-build/windows-dev/Flowy.exe",
+        "args": [],
+        "cwd": "${workspaceFolder}",
+        "environment": [{ "name": "PATH", "value": "C:\\Qt\\6.12.1\\msvc2022_64\\bin;${env:PATH}" }],
+        "console": "internalConsole",
+        "preLaunchTask": "Flowy 2.0: build"
+      },
+      {
+        "name": "Flowy 1.x (Python)",
+        "type": "debugpy",
+        "request": "launch",
+        "program": "${workspaceFolder}/main.py",
+        "cwd": "${workspaceFolder}",
+        "console": "integratedTerminal"
+      }
+    ]
+  },
+  "tasks": {
+    "version": "2.0.0",
+    "tasks": [
+      {
+        "label": "Flowy 2.0: build",
+        "type": "cmake",
+        "command": "build",
+        "targets": ["Flowy"],
+        "group": { "kind": "build", "isDefault": true },
+        "problemMatcher": ["$msCompile"],
+        "detail": "Builds the C++ program (only what changed)"
+      },
+      {
+        "label": "Flowy 2.0: tests",
+        "type": "cmake",
+        "command": "test",
+        "group": "test",
+        "problemMatcher": [],
+        "detail": "Builds and runs the C++ tests (ctest)"
+      }
+    ]
+  }
+}

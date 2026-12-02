@@ -24,3 +24,6 @@ Thumbs.db
 
 # python scripts/random_test.py (results)
 /random_test_results/
+
+# Flowy 2.0 (C++): GitHub Actions build folder (local builds go to C:/flowy-build or ../flowy-build)
+/ci-build/

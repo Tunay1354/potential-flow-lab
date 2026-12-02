@@ -1,0 +1,49 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 25, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "windows-dev",
+      "displayName": "Windows · MSVC x64 · Qt 6.12.1 (C:/Qt)",
+      "description": "His PC: VS Build Tools 2022 (64-bit), Qt from the official installer in C:/Qt. Build files go to C:/flowy-build (short path, plain letters).",
+      "generator": "Ninja",
+      "binaryDir": "C:/flowy-build/windows-dev",
+      "architecture": { "value": "x64", "strategy": "external" },
+      "toolset": { "value": "host=x64", "strategy": "external" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_PREFIX_PATH": "C:/Qt/6.12.1/msvc2022_64"
+      },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "windows-ci",
+      "inherits": "windows-dev",
+      "displayName": "Windows · GitHub Actions",
+      "binaryDir": "${sourceParentDir}/ci-build",
+      "cacheVariables": { "CMAKE_PREFIX_PATH": "$env{FLOWY_QT_PREFIX}" }
+    },
+    {
+      "name": "linux-dev",
+      "displayName": "Linux · GCC · Qt 6.12.1 (conda-forge, /opt/qt6)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceParentDir}/../flowy-build/linux-dev",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_PREFIX_PATH": "/opt/qt6"
+      },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "windows-dev", "configurePreset": "windows-dev" },
+    { "name": "windows-ci", "configurePreset": "windows-ci" },
+    { "name": "linux-dev", "configurePreset": "linux-dev" }
+  ],
+  "testPresets": [
+    { "name": "windows-dev", "configurePreset": "windows-dev", "output": { "outputOnFailure": true } },
+    { "name": "windows-ci", "configurePreset": "windows-ci", "output": { "outputOnFailure": true } },
+    { "name": "linux-dev", "configurePreset": "linux-dev", "output": { "outputOnFailure": true } }
+  ]
+}

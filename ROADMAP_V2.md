@@ -8,8 +8,11 @@ Bu dosya Flowy 2.0'ın planını tutar. 1.x'in geçmişi `ROADMAP.md`'de.
 
 - ✅ **V2-01 + V2-01a** bitti (2 Ara): onun ölçümü `benchmarks/v2_baseline_1x.json` (.venv'de, Numba 0.68.1,
   i7-11800H + RTX 3050 Laptop, 144 Hz, 125 %). 2.0'ın her adımı bu sayılarla karşılaştırılır (aşağıda özet).
-- ▶ Sıradaki: **V2-02** (C++ iskeleti + geliştirme ortamı; onun tek seferlik kurulumu: VS Build Tools, Qt C++,
-  VS Code eklentileri).
+- ✅ Onun tek seferlik kurulumu (2 Ara akşam): VS Build Tools 2022 (MSVC 19.44), CMake 4.5.1, VS Code C/C++
+  Extension Pack, **Qt 6.12.1 MSVC 2022 64-bit** (resmi installer, `C:\Qt`). Deneme programı (`C:\flowy-check`):
+  Qt 6.12.1, OpenGL 4.6, **RTX 3050** kendiliğinden seçildi (NvOptimusEnablement).
+- ⏳ **V2-02** yapıldı (2 Ara gece), **bekleniyor:** onun F5 denemesi (pencere, ekran kartı adı, fps).
+- ▶ Sıradaki: **V2-03** (fizik çekirdeği 1).
 
 ## Hedef (2 Aralık 2026'da kararlaştırıldı)
 
@@ -65,7 +68,7 @@ Bu dosya Flowy 2.0'ın planını tutar. 1.x'in geçmişi `ROADMAP.md`'de.
 |---|---|---|---|
 | ✅ V2-01 | Başlangıç ölçümü (1.x) | **View → Frame rate meter (F3)**: plot'un sol üstünde kart — şimdiki fps, son 5 s'nin ortalaması, **1 % low** (en yavaş %1'lik karelerin ortalama fps'i), en kötü kare, 45 fps altında geçen süre, bir karenin çizimi ve son hesap (ms); hareketsiz plot "still" (sayılmaz); export'larda yok. **`benchmark.py --baseline`** (= yeni `smooth` bölümü, önce işlemci sonra ekran kartı): 7 sahne (lifting cylinder, aynısı her katmanla, Rankine oval, channel, 4 duvarla kapalı lifting cylinder, busy 8, stress 16 her katmanla) × pan / hızlı pan (~16 ekran/s) / 30× zoom in-out / eleman sürükleme; değişiklikler 4 ms'de bir (hızlı fare), plot'un gerçekten çizdiği kareler sayılır (`FrameMeter.summary`, gösterge ile aynı hesap). Sunucuda (2 çekirdek, offscreen, `--quick`): drag dışında hemen her satır 45'in altında — 1 % low 4–57, stress + her katman pan 17 fps / en kötü kare 270 ms | Python 1.x'i aç, F3, sürükle / zoom yap; `python scripts/benchmark.py --baseline` (~6 dk) → `benchmarks/v2_baseline_1x.json`'ı gönder |
 | ✅ 🔧 V2-01a | Numba yoksa uyar | O, benchmark'ı .venv dışındaki bir Python'la çalıştırdı: Numba yok → program sessizce NumPy yoluna düştü (çok yavaş), 35 dk'lık ölçüm sonunda `machine()`'deki `import numba` ile çöktü, JSON yazılmadı. Şimdi: program Numba yoksa status bar'da kalıcı kırmızı **"SLOW: Numba missing"** + ne yapılacağını söyleyen mesaj (log'a da); benchmark Numba yoksa hiç başlamaz, .venv'i nasıl açacağını söyler (`--allow-numpy` ile bilerek ölçülebilir); sonuç dosyası rapor yazdırılmadan önce kaydedilir, `machine()` hatası ölçümü kaybettirmez | `.venv\Scripts\activate` olmadan `python main.py` → status bar'da kırmızı uyarı; .venv ile → uyarı yok. Sonra .venv'le `--baseline` |
-| ☐ V2-02 | C++ iskeleti + geliştirme ortamı | CMake projesi, VS Code ayarları (F5 = derle + aç), `run.bat`, kağıt temalı boş pencere + fontlar, Qt Test altyapısı, GitHub Actions'ta Windows derleme + test (exe paketleme yok) | Tek seferlik kurulum (aşağıda), F5 → pencere açılıyor mu |
+| ⏳ V2-02 | C++ iskeleti + geliştirme ortamı | `cpp/` (CMake + `CMakePresets.json`: `windows-dev` = Ninja + MSVC x64 + `C:/Qt/6.12.1/msvc2022_64`, build `C:/flowy-build/windows-dev` — kısa, düz harfli yol; `linux-dev` sunucu; `windows-ci`), `flowy_core` kütüphanesi + `Flowy` programı + `test_core` (Qt Test, 7 test: kimlik, CSS renk okuma, iki temanın anahtarları, 1.x boyutları, gömülü fontlar, sistem bilgisi, pencere iki temada). Tema 1.x'ten kopya: `cpp/tools/gen_theme.py` → `theme_data.inc` (Python testi `--check` ile senkron kontrol). Pencere: 1.x'in ahşap header'ı + logo + cetvel menüleri (File / View: light-dark / Help: About) birebir C++'a, kağıt ızgara, **"engine room" kartı**: program / Qt / derleyici / işlemci / ekran / ekran kartı + **OpenGL 3.3 core shader ile her pikselde çizilen lifting cylinder** (ψ çizgileri, Γ ve akış yönü zamanla değişir) + fps / en kötü kare. Windows 11 başlık çubuğu plank renginde (DWM). `NvOptimusEnablement` / `AmdPowerXpressRequestHighPerformance` → laptopta güçlü kart (1.x'teki yeniden başlatma hilesi gereksiz). `Flowy.code-workspace` (F5 = "Flowy 2.0 (C++)": önce build task, Qt'nin `bin`'i PATH'te; ikinci seçenek "Flowy 1.x (Python)"), `run-flowy2.bat` (VS Code'suz aynı şey; vswhere → vcvars64), `.github/workflows/v2-cpp.yml` (v2'ye her C++ push'unda windows-latest'te derle + test; Qt conda-forge'dan). Sunucuda: Qt 6.12.1 conda-forge'dan (micromamba, `/opt/qt6`), GCC 13.3, uyarısız derleme, test geçti, Xvfb'de iki tema ekran görüntüsü. Öğrenilen: Developer PowerShell varsayılanı 32-bit (x86) → Qt 64-bit ile "uyumsuz sürüm"; preset `architecture x64` + VS Code CMake Tools bunu çözer; aqtinstall 3.3.0, Qt ≥ 6.10'un yeni indirme düzenini okuyamıyor | Workspace'i aç, preset `windows-dev`, **F5** → pencere: ekran kartı NVIDIA mı, fps ≈ 144 mü? Light / Dark (View menüsü). Bir dosyada küçük değişiklik → F5 saniyelerde mi? |
 
 **1.x'in ölçümü (V2-01, onun PC'si, 2 Ara 2026, `benchmarks/v2_baseline_1x.json`)** — 7 sahne × 4 hareket = 28
 satır; hedef her satırda 1 % low ≥ 45:
@@ -142,11 +145,13 @@ birkaç hafta.
 - **Çok derin zoom'da float32**: view-centre tekniği mock-up'ta x = 900, y = 600, 10 000× zoom'da çalıştı;
   yine de sınırda CPU (double) renderer'a geçiş yedek olarak hazır.
 
-## Geliştirme ortamı (Windows, tek seferlik; ayrıntılar V2-02'de README'ye)
+## Geliştirme ortamı (Windows, tek seferlik — 2 Ara'da kuruldu; ayrıntılar README'de)
 
-1. **Visual Studio Build Tools** (ücretsiz) → "Desktop development with C++" (MSVC, Windows SDK, CMake, Ninja).
-2. **Qt 6.8 (C++, MSVC 64-bit)**: Qt hesabı gerekmeden `aqtinstall` ile `C:\Qt`'ye (kesin komut V2-02'de).
-3. **VS Code eklentileri**: "C/C++" ve "CMake Tools" (Microsoft).
-4. **GitHub Desktop** → Current branch → `v2` → Pull.
-5. VS Code'da klasörü aç → **F5**: sadece değişen dosyalar derlenir ve program açılır (ilk derleme birkaç
-   dakika, sonrakiler saniyeler). Alternatif: `run.bat`.
+1. **Visual Studio Build Tools 2022** (https://aka.ms/vs/17/release/vs_BuildTools.exe) → "Desktop development
+   with C++" (MSVC v143 x64/x86, Windows 11 SDK, C++ CMake tools).
+2. **CMake** (https://cmake.org/download/, "Add CMake to the PATH"); sonra bilgisayarı yeniden başlat.
+3. **VS Code**: "C/C++ Extension Pack" (C/C++ + CMake Tools).
+4. **Qt 6.12.1 → MSVC 2022 64-bit**, resmi installer ile (https://www.qt.io/download-qt-installer-oss, ücretsiz Qt
+   hesabı, Custom installation, `C:\Qt`). aqtinstall bu sürümü kuramıyor.
+5. **GitHub Desktop** → Current branch → `v2` → Pull. VS Code'da `Flowy.code-workspace`'i aç → preset
+   `windows-dev` → **F5**: sadece değişen dosyalar derlenir ve program açılır. VS Code'suz: `run-flowy2.bat`.

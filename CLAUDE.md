@@ -16,6 +16,15 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > **He asked (2 Dec):** end EVERY reply on v2 work with a short progress line ("Şu an: … · Sıradaki: …") from
 > ROADMAP_V2, and keep ROADMAP_V2.md current: a package is ✅ only after HE has tested it; fix packages are added
 > there as they come up. Never forget this.
+> **C++ on this server** (V2-02): Qt 6.12.1 from conda-forge in `/opt/qt6` (micromamba from
+> conda.anaconda.org/conda-forge/linux-64/micromamba-*.tar.bz2 → `micromamba create -p /opt/qt6 -c conda-forge
+> qt6-main=6.12.1`; download.qt.io / GitHub downloads are blocked here), `apt-get install cmake ninja-build g++
+> libgl-dev xvfb`. Build: `cd cpp && cmake --preset linux-dev && cmake --build --preset linux-dev && ctest --preset
+> linux-dev` (build dir `../flowy-build/linux-dev`, outside the repo). Look at the window: `Xvfb :99 &`, then
+> `DISPLAY=:99 QT_QPA_PLATFORM=xcb ../flowy-build/linux-dev/Flowy --theme light --screenshot shot.png`. His PC:
+> MSVC 19.44 x64 + Qt 6.12.1 in `C:/Qt/6.12.1/msvc2022_64`, builds in `C:/flowy-build/windows-dev` (his repo path
+> has "GİTHUB" with a dotted İ: keep build paths plain). Theme values: `python cpp/tools/gen_theme.py` after any
+> change to `app/theme.py`.
 
 ---------------------------------------------------------------------------------------------------------------
 ## 1. The project in one paragraph
