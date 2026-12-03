@@ -13,7 +13,10 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QGridLayout>
+#include <QSlider>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -121,6 +124,7 @@ MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(
     presets_->setFont(makeFont("families", fontSize("size_pt")));
     presets_->setMaxVisibleItems(30);
     sideLay->addWidget(presets_);
+    sideLay->addWidget(buildStreamControls(side));
     scene_ = new QLabel(side);
     scene_->setFont(makeFont("mono", fontSize("mono_size_pt") - 0.5));
     scene_->setTextFormat(Qt::RichText);
@@ -199,6 +203,7 @@ void MainWindow::openScene(const QString &path) {
         return;
     }
     plot_->setElements(sceneDoc_->elements);
+    applySceneSettings(*sceneDoc_);
     if (sceneDoc_->view)
         plot_->setView({sceneDoc_->view->x0, sceneDoc_->view->x1, sceneDoc_->view->y0, sceneDoc_->view->y1});
     else
@@ -262,6 +267,63 @@ void MainWindow::zoomLimit(bool closer) {
                              5000);
 }
 
+// ------------------------------------------------------------------------------------------------ streamlines
+// 1.x's sliders (app/canvas/settings.py SLIDERS): density = 0.2 × position (1 … 10), line width = 0.6 + 0.4 × position
+QWidget *MainWindow::buildStreamControls(QWidget *parent) {
+    auto *box = new QWidget(parent);
+    auto *grid = new QGridLayout(box);
+    grid->setContentsMargins(0, 4, 0, 4);
+    grid->setHorizontalSpacing(10);
+    grid->setVerticalSpacing(4);
+    auto *title = new QLabel(QStringLiteral("<b>STREAMLINES</b>"), box);
+    showLines_ = new QCheckBox(QStringLiteral("Show"), box);
+    showLines_->setChecked(true);
+    connect(showLines_, &QCheckBox::toggled, plot_, &plot::PlotWidget::setStreamlinesShown);
+    grid->addWidget(title, 0, 0);
+    grid->addWidget(showLines_, 0, 1, 1, 2, Qt::AlignRight);
+    auto slider = [&](int row, const QString &name, int lo, int hi, QLabel *&value) {
+        auto *label = new QLabel(name, box);
+        auto *sl = new QSlider(Qt::Horizontal, box);
+        sl->setRange(lo, hi);
+        sl->setPageStep(1);
+        value = new QLabel(box);
+        value->setMinimumWidth(52);
+        grid->addWidget(label, row, 0);
+        grid->addWidget(sl, row, 1);
+        grid->addWidget(value, row, 2);
+        return sl;
+    };
+    density_ = slider(1, QStringLiteral("Density"), 1, 10, densityValue_);
+    width_ = slider(2, QStringLiteral("Line width"), 1, 5, widthValue_);
+    grid->setColumnStretch(1, 1);
+    auto apply = [this] {
+        plot::StreamSettings st = plot_->streamSettings();
+        st.density = std::round(0.2 * density_->value() * 1e9) / 1e9;
+        st.lineWidth = std::round((0.6 + 0.4 * width_->value()) * 1e9) / 1e9;
+        densityValue_->setText(QStringLiteral("%1×").arg(st.density, 0, 'g', 3));
+        widthValue_->setText(QStringLiteral("%1 px").arg(st.lineWidth, 0, 'g', 3));
+        plot_->setStreamSettings(st);
+    };
+    connect(density_, &QSlider::valueChanged, this, apply);
+    connect(width_, &QSlider::valueChanged, this, apply);
+    density_->setValue(5);                          // 1.x's defaults: density 1, line width 1.4 px
+    width_->setValue(2);
+    apply();
+    return box;
+}
+
+void MainWindow::applySceneSettings(const model::SceneDocument &doc) {
+    // the plot settings saved with a scene (1.x writes them all): those of the streamlines so far
+    for (const auto &[key, v] : doc.settings) {
+        if (v.isBool)
+            continue;
+        if (key == "density")
+            density_->setValue(std::clamp(int(std::lround(v.x / 0.2)), 1, 10));
+        else if (key == "line_width")
+            width_->setValue(std::clamp(int(std::lround((v.x - 0.6) / 0.4)), 1, 5));
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ state
 void MainWindow::setMeterOn(bool on) {
     hudAction_->setChecked(on);                    // (toggled → the plot's meter)
@@ -275,6 +337,9 @@ WindowState MainWindow::state() const {
     s.scenePath = sceneDocPath_;
     s.view = plot_->viewModel().target();
     s.hud = plot_->hudVisible();
+    s.density = density_->value();
+    s.lineWidth = width_->value();
+    s.streamlines = showLines_->isChecked();
     s.maximized = isMaximized();
     s.geometry = geometry();
     return s;
@@ -289,6 +354,9 @@ void MainWindow::restoreState(const WindowState &s) {
     plot_->setView(s.view);
     plot_->setHudVisible(s.hud);
     hudAction_->setChecked(s.hud);
+    density_->setValue(s.density);
+    width_->setValue(s.lineWidth);
+    showLines_->setChecked(s.streamlines);
     const int idx = presets_->findData(QFileInfo(s.scenePath).canonicalFilePath());
     presets_->setCurrentIndex(idx >= 0 ? idx : 0);
     if (!s.maximized)

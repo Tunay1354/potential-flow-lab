@@ -34,6 +34,12 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > Unlimited) belongs to the top-level window when it is made → `window/window_host` rebuilds the window. Checks on
 > the server: `--view x0,x1,y0,y1`, `--fps-meter`, `--benchmark FILE --seconds 1 --quit` (llvmpipe ≈ 50 fps: only his
 > PC measures speed).
+> **V2-05 notes:** streamlines = per-pixel multi-level ψ contours: `plot/stream_field` (CPU set-up in double + the
+> shader's float32 C++ twin `streamPixel` / `streamCoverage`), `cpp/shaders/streamlines.frag` (keep it in step with the
+> twin: the element texel layout, every formula), `plot/stream_gl` (GPU pass). GPU atan / log / exp / sin have ~1e-7
+> ABSOLUTE error → far forms use short series below 1e-2 (both sides). `test_stream` = twin vs double physics;
+> `test_gpu` = GPU picture vs twin (skips on the offscreen platform; on the server run it by hand: `DISPLAY=:99
+> QT_QPA_PLATFORM=xcb ../flowy-build/linux-dev/test_gpu`; on Windows it runs natively in ctest).
 
 ---------------------------------------------------------------------------------------------------------------
 ## 1. The project in one paragraph

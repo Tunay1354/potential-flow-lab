@@ -12,6 +12,7 @@
 
 #include "physics/field.h"
 #include "plot/frame_meter.h"
+#include "plot/stream_field.h"
 #include "plot/view.h"
 
 #include <QElapsedTimer>
@@ -42,6 +43,7 @@ struct GpuInfo {
 namespace plot {
 
 class FrameHud;
+class StreamRenderer;
 
 class PlotWidget : public QOpenGLWidget, protected QOpenGLExtraFunctions {
     Q_OBJECT
@@ -79,6 +81,12 @@ public:
     void setContinuous(bool on);               // redraw every frame even when nothing moves (benchmark)
     void setBeforeFrame(std::function<void()> fn) { beforeFrame_ = std::move(fn); }   // (benchmark: move the view)
 
+    // the streamlines (V2-05: multi-level ψ contours drawn per pixel, plot/stream_field.h)
+    void setStreamSettings(const StreamSettings &s);
+    const StreamSettings &streamSettings() const { return streamSettings_; }
+    void setStreamlinesShown(bool on);
+    bool streamlinesShown() const { return showStreamlines_; }
+
 signals:
     void gpuReady(const flowy::GpuInfo &info);
     void viewChanged();
@@ -114,7 +122,9 @@ private:
     void layoutAreas();                        // axis sizes → the data area → the view's pixel size
     AxisDraw axes_[2];                         // this frame's bottom and left axis
     AxisDraw axisDraw(bool vertical) const;
+    bool dataViewport(int &vx, int &vy, int &vw, int &vh) const;   // the data area in GL device pixels
     void drawGrid();
+    void drawStreamlines();
     void drawElements(QPainter &p);
     void drawWalls(QPainter &p, const Rect &r);
     void drawMarkers(QPainter &p);
@@ -135,6 +145,10 @@ private:
 
     GpuInfo gpu_;
     std::unique_ptr<QOpenGLShaderProgram> grid_;
+    std::unique_ptr<StreamRenderer> streams_;
+    StreamSettings streamSettings_;
+    bool showStreamlines_ = true;
+    QString streamWhy_;                 // why there are no streamlines (shown on the plot)
     std::unique_ptr<QOpenGLVertexArrayObject> vao_;
     FrameMeter meter_{1.0};
     QElapsedTimer clock_;

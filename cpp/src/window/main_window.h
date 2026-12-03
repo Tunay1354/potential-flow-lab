@@ -10,7 +10,9 @@
 
 #include <memory>
 
+class QCheckBox;
 class QComboBox;
+class QSlider;
 class QLabel;
 class QActionGroup;
 class QAction;
@@ -39,6 +41,8 @@ struct WindowState {
     QString scenePath;
     plot::Rect view;
     bool hud = false;
+    int density = 5, lineWidth = 2;           // slider positions (1.x)
+    bool streamlines = true;
     bool maximized = true;
     QRect geometry;
 };
@@ -74,6 +78,8 @@ private:
     void colourTitleBar();
     void showScene();
     void fillPresets();
+    QWidget *buildStreamControls(QWidget *parent);
+    void applySceneSettings(const model::SceneDocument &doc);
     void zoomLimit(bool closer);
 
     const Theme *theme_ = nullptr;
@@ -85,6 +91,9 @@ private:
     QLabel *live_ = nullptr;
     QLabel *status_ = nullptr;
     QComboBox *presets_ = nullptr;
+    QCheckBox *showLines_ = nullptr;
+    QSlider *density_ = nullptr, *width_ = nullptr;
+    QLabel *densityValue_ = nullptr, *widthValue_ = nullptr;
     plot::PlotWidget *plot_ = nullptr;
     QActionGroup *themeGroup_ = nullptr;
     QAction *hudAction_ = nullptr;

@@ -48,6 +48,8 @@ add_library(flowy_core STATIC
     src/plot/wall_geometry.h src/plot/wall_geometry.cpp
     src/plot/frame_meter.h src/plot/frame_meter.cpp
     src/plot/frame_hud.h src/plot/frame_hud.cpp
+    src/plot/stream_field.h src/plot/stream_field.cpp
+    src/plot/stream_gl.h src/plot/stream_gl.cpp
     src/plot/plot_widget.h src/plot/plot_widget.cpp
     src/window/main_window.h src/window/main_window.cpp
     src/window/window_host.h src/window/window_host.cpp
@@ -75,6 +77,10 @@ foreach(f IN LISTS FLOWY_FONTS)
 endforeach()
 qt_add_resources(flowy_core "fonts" PREFIX "/" BASE "${FLOWY_ROOT}/assets" FILES ${FLOWY_FONT_FILES})
 
+# the GPU programs (GLSL): ":/shaders/…"
+file(GLOB FLOWY_SHADERS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.vert" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.frag")
+qt_add_resources(flowy_core "shaders" PREFIX "/shaders" BASE "${CMAKE_CURRENT_SOURCE_DIR}/shaders" FILES ${FLOWY_SHADERS})
+
 # ---------------------------------------------------------------------------------------------- the program
 qt_add_executable(Flowy WIN32 src/main.cpp)
 target_link_libraries(Flowy PRIVATE flowy_core)
@@ -89,13 +95,19 @@ if(NOT _qtcore)
 endif()
 get_filename_component(FLOWY_QT_DLL_DIR "${_qtcore}" DIRECTORY)
 set(FLOWY_TEST_PLATFORM "offscreen" CACHE STRING "Qt platform for the tests (offscreen, windows, xcb …)")
+# flowy_test(name [NATIVE_ON_WINDOWS]): NATIVE_ON_WINDOWS = the test needs the real graphics card (Windows: the
+# native platform; elsewhere the offscreen platform, where it skips itself)
 function(flowy_test name)
     qt_add_executable(${name} tests/${name}.cpp)
     target_link_libraries(${name} PRIVATE flowy_core Qt6::Test)
     add_test(NAME ${name} COMMAND ${name} -v2)            # -v2: every step is printed (a hang shows where)
+    set(_platform "QT_QPA_PLATFORM=${FLOWY_TEST_PLATFORM};")
+    if(WIN32 AND "NATIVE_ON_WINDOWS" IN_LIST ARGN)
+        set(_platform "")
+    endif()
     set_tests_properties(${name} PROPERTIES
         TIMEOUT 120
-        ENVIRONMENT "QT_QPA_PLATFORM=${FLOWY_TEST_PLATFORM};QTEST_FUNCTION_TIMEOUT=60000")
+        ENVIRONMENT "${_platform}QTEST_FUNCTION_TIMEOUT=60000")
     if(WIN32)
         set_tests_properties(${name} PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${FLOWY_QT_DLL_DIR}")
     endif()
@@ -104,3 +116,5 @@ flowy_test(test_core)
 flowy_test(test_physics)
 flowy_test(test_scene_file)
 flowy_test(test_plot)
+flowy_test(test_stream)
+flowy_test(test_gpu NATIVE_ON_WINDOWS)

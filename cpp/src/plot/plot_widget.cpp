@@ -2,10 +2,13 @@
 
 #include "plot/frame_hud.h"
 #include "plot/grid.h"
+#include "plot/stream_field.h"
+#include "plot/stream_gl.h"
 #include "plot/ticks.h"
 #include "plot/wall_geometry.h"
 #include "theme/theme.h"
 
+#include <QFile>
 #include <QFontMetricsF>
 #include <QMouseEvent>
 #include <QOpenGLShaderProgram>
@@ -26,43 +29,13 @@ using physics::ElementType;
 
 namespace {
 
-// one triangle that covers the viewport (no vertex buffer: the corners come from gl_VertexID)
-const char *VERTEX = R"(#version 330 core
-void main() {
-    vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
-    gl_Position = vec4(p, 0.0, 1.0);
+bool buildProgram(QOpenGLShaderProgram &prog, const char *fragment, QString &error) {
+    const bool ok = prog.addShaderFromSourceCode(QOpenGLShader::Vertex, shaderSource("fullscreen.vert"))
+                    && prog.addShaderFromSourceCode(QOpenGLShader::Fragment, shaderSource(fragment)) && prog.link();
+    if (!ok)
+        error += QString::fromLatin1(fragment) + QStringLiteral(": ") + prog.log().trimmed() + QLatin1Char('\n');
+    return ok;
 }
-)";
-
-// The data grid per pixel: two levels × two axes of 1-pixel lines (antialiased like Qt's: a line covers a pixel by
-// how much of it lies inside), with the fading of pyqtgraph's GridItem (alpha from plot/grid.cpp). Everything is in
-// pixels relative to the data area: the shader never sees a big coordinate, so the grid is exact at any zoom / place.
-const char *GRID_FRAGMENT = R"(#version 330 core
-out vec4 frag;
-uniform vec2 u_origin;     // the data area's bottom-left corner in device pixels (window coordinates)
-uniform vec2 u_size;       // the data area in logical pixels
-uniform float u_dpr;       // device pixels per logical pixel
-uniform vec3 u_color;
-uniform vec2 u_first[2];   // [level]: a line's position (x, y), logical px from the top left
-uniform vec2 u_step[2];    // [level]: pixels between lines
-uniform vec2 u_alpha[2];   // [level]: line opacity
-float cover(float pos, float first, float step) {
-    if (step <= 0.0) return 0.0;
-    float d = mod(pos - first + 0.5 * step, step) - 0.5 * step;
-    return clamp(1.0 - abs(d) * u_dpr, 0.0, 1.0);
-}
-void main() {
-    vec2 dev = gl_FragCoord.xy - u_origin;
-    vec2 p = vec2(dev.x / u_dpr, u_size.y - dev.y / u_dpr);
-    float keep = 1.0;
-    for (int i = 0; i < 2; ++i) {
-        keep *= 1.0 - u_alpha[i].x * cover(p.x, u_first[i].x, u_step[i].x);
-        keep *= 1.0 - u_alpha[i].y * cover(p.y, u_first[i].y, u_step[i].y);
-    }
-    float a = 1.0 - keep;
-    frag = vec4(u_color * a, a);
-}
-)";
 
 constexpr double EDGE_ROOM_PX = 24.0;     // walls are cut this far outside the view (their ends never show)
 
@@ -117,6 +90,8 @@ PlotWidget::PlotWidget(QWidget *parent) : QOpenGLWidget(parent) {
 
 PlotWidget::~PlotWidget() {
     makeCurrent();
+    if (streams_)
+        streams_->release();
     vao_.reset();
     grid_.reset();
     doneCurrent();
@@ -334,10 +309,10 @@ void PlotWidget::initializeGL() {
     gpu_.renderer = str(GL_RENDERER);
     gpu_.version = str(GL_VERSION);
     grid_ = std::make_unique<QOpenGLShaderProgram>();
-    gpu_.ok = grid_->addShaderFromSourceCode(QOpenGLShader::Vertex, VERTEX)
-              && grid_->addShaderFromSourceCode(QOpenGLShader::Fragment, GRID_FRAGMENT) && grid_->link();
-    if (!gpu_.ok)
-        gpu_.error = grid_->log().trimmed();
+    gpu_.ok = buildProgram(*grid_, "grid.frag", gpu_.error);
+    streams_ = std::make_unique<StreamRenderer>();
+    gpu_.ok = streams_->init(gpu_.error) && gpu_.ok;
+    gpu_.error = gpu_.error.trimmed();
     vao_ = std::make_unique<QOpenGLVertexArrayObject>();
     vao_->create();
     emit gpuReady(gpu_);
@@ -359,6 +334,7 @@ void PlotWidget::paintGL() {
         glClearColor(float(bg.redF()), float(bg.greenF()), float(bg.blueF()), 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         drawGrid();
+        drawStreamlines();
         p.endNativePainting();
         paintOverlay(p);
         if (!gpu_.ok) {
@@ -393,17 +369,25 @@ void PlotWidget::paintOverlay(QPainter &p) {
         prepareFrame();
     drawElements(p);
     drawAxes(p, axes_[0], axes_[1]);
+    if (!streamWhy_.isEmpty()) {                       // why there are no streamlines (a scene with walls before V2-06)
+        p.save();
+        p.setFont(tickFont_);
+        const QRectF box = QFontMetricsF(tickFont_).boundingRect(streamWhy_).adjusted(-8, -5, 8, 5);
+        const QRectF at(data_.right() - box.width() - 10, data_.top() + 10, box.width(), box.height());
+        p.fillRect(at, theme_->color("panel_bg"));
+        p.setPen(theme_->color("text_muted"));
+        p.drawRect(at);
+        p.drawText(at, Qt::AlignCenter, streamWhy_);
+        p.restore();
+    }
 }
 
 void PlotWidget::drawGrid() {
     if (!gpu_.ok)
         return;
     const qreal dpr = devicePixelRatioF();
-    const int x0 = int(std::lround(data_.left() * dpr)), x1 = int(std::lround(data_.right() * dpr));
-    const int yTop = int(std::lround(data_.top() * dpr)), yBottom = int(std::lround(data_.bottom() * dpr));
-    const int hDev = int(std::lround(height() * dpr));
-    const int vx = x0, vy = hDev - yBottom, vw = x1 - x0, vh = yBottom - yTop;   // (GL: y up from the bottom)
-    if (vw <= 0 || vh <= 0)
+    int vx, vy, vw, vh;
+    if (!dataViewport(vx, vy, vw, vh))
         return;
     const GridSpec g = gridSpec(view_, width(), height());
     glViewport(vx, vy, vw, vh);
@@ -430,6 +414,42 @@ void PlotWidget::drawGrid() {
     }
     grid_->release();
     glDisable(GL_BLEND);
+}
+
+bool PlotWidget::dataViewport(int &vx, int &vy, int &vw, int &vh) const {
+    const qreal dpr = devicePixelRatioF();
+    const int x0 = int(std::lround(data_.left() * dpr)), x1 = int(std::lround(data_.right() * dpr));
+    const int yTop = int(std::lround(data_.top() * dpr)), yBottom = int(std::lround(data_.bottom() * dpr));
+    const int hDev = int(std::lround(height() * dpr));
+    vx = x0;
+    vy = hDev - yBottom;                                       // (GL: y up from the bottom)
+    vw = x1 - x0;
+    vh = yBottom - yTop;
+    return vw > 0 && vh > 0;
+}
+
+void PlotWidget::drawStreamlines() {
+    streamWhy_.clear();
+    if (!gpu_.ok || !showStreamlines_)
+        return;
+    const StreamFrame f = prepareStream(elements_, view_, streamSettings_);
+    streamWhy_ = QString::fromStdString(f.why);
+    int vx, vy, vw, vh;
+    if (!f.draw || !dataViewport(vx, vy, vw, vh))
+        return;
+    glViewport(vx, vy, vw, vh);
+    streams_->draw(f, vx, vy, float(data_.width()), float(data_.height()), float(devicePixelRatioF()),
+                   theme_->color("streamline"));
+}
+
+void PlotWidget::setStreamSettings(const StreamSettings &s) {
+    streamSettings_ = s;
+    update();
+}
+
+void PlotWidget::setStreamlinesShown(bool on) {
+    showStreamlines_ = on;
+    update();
 }
 
 void PlotWidget::drawElements(QPainter &p) {

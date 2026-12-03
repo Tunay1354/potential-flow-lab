@@ -1,0 +1,89 @@
+// stream_field.h — the streamlines of Flowy 2.0 as multi-level ψ contours (V2-05, the method of the approved
+// mock-up). No Qt here.
+//
+// A streamline is a line ψ = const. Every pixel of the plot evaluates ψ and the speed |w| from the formulas (the GPU
+// shader cpp/shaders/streamlines.frag) and is part of a line when ψ lies close to a multiple of the line spacing Δψ.
+// The spacing is chosen per pixel from the local speed so the lines stay ~SMIN pixels apart on screen whatever the
+// zoom: Δψ = q · 2^L (nested levels: every line of level L is also a line of level L − 1), the finer odd lines fade
+// in and out as the speed changes. Lines therefore never need to be traced, cached or computed in the background.
+//
+// Precision (float32 on the GPU): ψ = ψ_ref (double, CPU, at the view centre) + δ(p) (float32, per pixel, p = the
+// pixel's offset from the view centre). Elements far from the view use relative forms (log1p, p / d) so δ keeps its
+// digits even 10 000× zoomed in a million units from the origin. Everything is divided by a power of two N (≈ the
+// speed × pixel size of the view) so float32 never overflows; the level structure is unchanged by that.
+//
+// Branch cuts: a source's ψ = m θ / 2π jumps by m across a ray. The ray is laid along the free stream (inside a
+// half-body, along the axis of a Rankine oval / behind it, where no line crosses it), or towards the source's
+// partner of opposite sign; and the levels are built on q = the scene's "flux quantum" (all |m| are integer
+// multiples of q when they can be), so lines match across the ray whenever Δψ ≤ q. A sector flow's ray lies in its
+// solid part (or along the plate).
+//
+// streamPixel() is the shader written in C++ (float32, operation for operation): the tests check it against the
+// physics in double, the GPU picture against it, and V2-07 uses it as the CPU renderer.
+#pragma once
+
+#include "physics/field.h"
+#include "plot/view.h"
+
+#include <array>
+#include <string>
+#include <vector>
+
+namespace flowy::plot {
+
+inline constexpr int STREAM_LEVELS = 256;        // levels in the table (L = 0 … 255)
+inline constexpr int STREAM_MID_LEVEL = 128;     // the view's typical spacing sits here
+inline constexpr double STREAM_LINES_ACROSS = 26.0;   // 1.x BASE_LINES_ACROSS: spacings across the view at density 1
+inline constexpr double STREAM_SPACING_SCALE = 0.85;  // multi-level contours look as dense as 1.x's lines with this
+inline constexpr double STREAM_FAR = 4.0;        // an element farther than this × the view's half diagonal: relative forms
+inline constexpr double STREAM_SLOW_FLOOR = 0.012;    // slower than this × the view's 90 % speed: lines spread out
+
+enum StreamType : int { ST_UNIFORM = 0, ST_SOURCE = 1, ST_VORTEX = 2, ST_DOUBLET = 3, ST_SECTOR = 4 };
+
+struct StreamSettings {
+    double density = 1.0;        // 1 = 1.x's default number of lines, 2 = twice as many
+    double lineWidth = 1.4;      // logical pixels (1.x line_width)
+};
+
+struct StreamFrame {
+    bool draw = false;           // false: nothing to draw (no flow, or the scene needs wall images: V2-06)
+    std::string why;             // when not drawn and it matters: the reason (shown on the plot)
+    // per element: 4 texels × RGBA (the layout: prepareStream in stream_field.cpp)
+    std::vector<float> elements; // 16 floats per element
+    int count = 0;
+    std::array<float, STREAM_LEVELS> table{};    // fmod(ψ_ref / N, Δψ_L / N)
+    float q = 1.0f;              // the flux quantum: the levels are Δψ_L / N = q · 2^(L + base)
+    float base = 0.0f;           // (an integer: base = −k + …, N = 2^k)
+    float upp = 1.0f;            // data units per logical pixel
+    float sminPx = 20.0f;        // the level spacing on screen (logical px)
+    float slowFloor = 0.0f;      // speed floor (/ N)
+    float lineWidthPx = 1.4f;
+    bool masked = false;         // a sector: lines only inside its wedge
+    // for the tests
+    double psiRef = 0.0;         // ψ_ref / N (double)
+    double norm = 1.0;           // N
+    double quantum = 1.0;        // q in absolute units (Δψ_L = quantum · 2^k)
+    double cx = 0.0, cy = 0.0;   // the view centre
+};
+
+// one frame's set-up (CPU, double): ψ_ref, the elements in view-relative float32 form, the level table
+StreamFrame prepareStream(const physics::Scene &elements, const View &view, const StreamSettings &settings);
+
+// the scene's flux quantum q: all enabled sources' |m| are integer multiples of q (up to 1 / 64 of the largest)
+double fluxQuantum(const physics::Scene &elements);
+
+// where each source's ψ jumps (radians): along the free stream, else towards its nearest partner of opposite sign
+double sourceCutAngle(const physics::Scene &elements, size_t index);
+
+struct StreamPixel {
+    float psi = 0;               // δ / N  (ψ = (psiRef + psi) · N)
+    float wx = 0, wy = 0;        // w / N (complex velocity u − i v)
+    bool fluid = true;
+};
+
+// the shader's per-pixel work, in float32 like the GPU: p = offset from the view centre in data units
+StreamPixel streamPixel(const StreamFrame &f, float px, float py);
+// the line coverage (0 … 1) of the pixel whose centre is (x, y) logical px from the data area's top left
+float streamCoverage(const StreamFrame &f, float x, float y, float areaW, float areaH, float dpr);
+
+}  // namespace flowy::plot

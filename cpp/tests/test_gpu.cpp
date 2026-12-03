@@ -1,0 +1,123 @@
+// test_gpu.cpp — the GPU's streamline picture against the shader's C++ twin (plot/stream_field.cpp), pixel by pixel:
+// the two must stay in step (a slip in the shader — a wrong texel, a sign — shows here at once). Needs an OpenGL 3.3
+// context: on Windows the test runs on the real graphics card; where there is none (the offscreen test platform on
+// Linux) it is skipped. (On the server: DISPLAY=:99 QT_QPA_PLATFORM=xcb test_gpu, llvmpipe.)
+#include "plot/stream_field.h"
+#include "plot/stream_gl.h"
+#include "plot/view.h"
+
+#include <QGuiApplication>
+#include <QOffscreenSurface>
+#include <QOpenGLContext>
+#include <QOpenGLExtraFunctions>
+#include <QOpenGLFramebufferObject>
+#include <QtTest>
+
+#include <cmath>
+#include <cstdio>
+
+using namespace flowy;
+using namespace flowy::plot;
+using physics::Element;
+using physics::ElementType;
+
+namespace {
+Element make(ElementType t, std::initializer_list<std::pair<const char *, double>> values) {
+    Element e = Element::make(t);
+    for (const auto &[k, v] : values)
+        e.set(k, v);
+    return e;
+}
+}  // namespace
+
+class TestGpu : public QObject {
+    Q_OBJECT
+private:
+    QOpenGLContext ctx_;
+    QOffscreenSurface surface_;
+    bool ready_ = false;
+
+private slots:
+    void initTestCase() {
+        QSurfaceFormat fmt;
+        fmt.setVersion(3, 3);
+        fmt.setProfile(QSurfaceFormat::CoreProfile);
+        ctx_.setFormat(fmt);
+        surface_.setFormat(fmt);
+        surface_.create();
+        ready_ = ctx_.create() && ctx_.format().majorVersion() * 10 + ctx_.format().minorVersion() >= 33
+                 && ctx_.makeCurrent(&surface_);
+        if (ready_)
+            std::fprintf(stderr, "test_gpu: %s\n", reinterpret_cast<const char *>(
+                                                       ctx_.functions()->glGetString(GL_RENDERER)));
+    }
+
+    void gpuDrawsWhatTheTwinComputes() {
+        if (!ready_)
+            QSKIP("no OpenGL 3.3 here (offscreen test platform)");
+        using T = ElementType;
+        const physics::Scene lifting{make(T::Uniform, {{"V", 1.0}}), make(T::Doublet, {{"mu", 1.0}}),
+                                     make(T::Vortex, {{"Gamma", -2.0}})};
+        const physics::Scene half{make(T::Uniform, {{"V", 1.0}, {"alpha", 20.0}}), make(T::Source, {{"m", 2.0}})};
+        const physics::Scene spiral{make(T::Source, {{"m", 1.5}, {"x0", 0.3}}),
+                                    make(T::Vortex, {{"Gamma", 4.0}, {"x0", 0.3}})};
+        const physics::Scene wedge{make(T::Sector, {{"V", -0.7}, {"x0", 0.5}, {"theta1", 20.0}, {"theta2", 50.0}})};
+        const physics::Scene c270{make(T::Sector, {{"V", 1.0}, {"theta1", 0.0}, {"theta2", 270.0}})};
+        const physics::Scene plate{make(T::Sector, {{"V", 1.0}, {"theta1", 0.0}, {"theta2", 360.0}})};
+        const std::vector<std::pair<const char *, physics::Scene>> scenes{
+            {"lifting cylinder", lifting}, {"half body", half}, {"spiral", spiral},
+            {"wedge 30", wedge},           {"corner 270", c270}, {"plate", plate}};
+        const int W = 360, H = 220;
+        StreamRenderer renderer;
+        QString error;
+        QVERIFY2(renderer.init(error), qPrintable(error));
+        QOpenGLFramebufferObjectFormat ff;
+        ff.setInternalTextureFormat(GL_RGBA32F);
+        QOpenGLFramebufferObject fbo(W, H, ff);
+        QOpenGLExtraFunctions *gl = ctx_.extraFunctions();
+        for (const auto &[name, scene] : scenes) {
+            for (const Rect &view : {fitRange(scene), Rect{0.6, 0.62, 0.35, 0.362}, Rect{-300, 300, -180, 180},
+                                     Rect{1e5 - 4e-4, 1e5 + 4e-4, 3e4 - 2.4e-4, 3e4 + 2.4e-4}}) {
+                View v;
+                v.setPixelSize(W, H);
+                v.setTarget(view);
+                const StreamFrame f = prepareStream(scene, v, StreamSettings{});
+                if (!f.draw)
+                    continue;
+                fbo.bind();
+                gl->glViewport(0, 0, W, H);
+                gl->glClearColor(0, 0, 0, 0);
+                gl->glClear(GL_COLOR_BUFFER_BIT);
+                renderer.draw(f, 0, 0, float(W), float(H), 1.0f, QColor(255, 255, 255));
+                std::vector<float> rgba(size_t(W) * H * 4);
+                gl->glReadPixels(0, 0, W, H, GL_RGBA, GL_FLOAT, rgba.data());
+                fbo.release();
+                int bad = 0;
+                double sum = 0;
+                for (int row = 0; row < H; ++row)
+                    for (int x = 0; x < W; ++x) {
+                        const float gpu = rgba[(size_t(row) * W + x) * 4 + 3];
+                        const float cpu = streamCoverage(f, x + 0.5f, float(H - 1 - row) + 0.5f, float(W), float(H), 1.0f);
+                        const float d = std::abs(gpu - cpu);
+                        sum += d;
+                        bad += d > 0.25f ? 1 : 0;
+                    }
+                const double mean = sum / (W * H);
+                QVERIFY2(bad <= W * H / 200 && mean < 0.01,
+                         qPrintable(QStringLiteral("%1 [%2, %3]: %4 pixels differ, mean %5")
+                                        .arg(QString::fromLatin1(name)).arg(view.x0).arg(view.x1).arg(bad).arg(mean)));
+            }
+        }
+        renderer.release();
+    }
+};
+
+int main(int argc, char **argv) {
+    std::fprintf(stderr, "test_gpu: start\n");
+    QGuiApplication app(argc, argv);
+    TestGpu tc;
+    const int rc = QTest::qExec(&tc, argc, argv);
+    std::fprintf(stderr, "test_gpu: done (%d)\n", rc);
+    return rc;
+}
+#include "test_gpu.moc"
