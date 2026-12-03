@@ -27,6 +27,13 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > change to `app/theme.py`. **Golden tests** (V2-03 on): `python cpp/tools/make_golden.py` makes 1.x compute the
 > reference results (`cpp/tests/golden/*.json`); the C++ side compares in `dev::compareWith1x` (tests and Help →
 > Compare with 1.x). New physics in later packages: add its cases there, never compare by eye.
+> **V2-04 notes:** the plot is `cpp/src/plot/plot_widget` (QOpenGLWidget): raw GL (clear + grid shader) goes INSIDE
+> `QPainter::beginNativePainting()` / `endNativePainting()`, then QPainter draws symbols / walls / axes (4× MSAA).
+> `QWidget::grab()` paints the QPainter overlay UNDER the GL picture (it redirects the painter) → `--screenshot` uses
+> `QScreen::grabWindow`; offscreen tests paint `PlotWidget::paintOverlay` into a QImage. Swap interval (vsync /
+> Unlimited) belongs to the top-level window when it is made → `window/window_host` rebuilds the window. Checks on
+> the server: `--view x0,x1,y0,y1`, `--fps-meter`, `--benchmark FILE --seconds 1 --quit` (llvmpipe ≈ 50 fps: only his
+> PC measures speed).
 
 ---------------------------------------------------------------------------------------------------------------
 ## 1. The project in one paragraph

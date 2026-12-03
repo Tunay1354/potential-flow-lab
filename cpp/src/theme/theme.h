@@ -26,6 +26,14 @@ struct NumberEntry {
     double value;
 };
 
+// an element's symbol on the plot (1.x MARKERS): pyqtgraph symbol name, size in px, filled or a ring
+struct MarkerStyle {
+    const char *key;              // element type key ("source" …), "stagnation", "default"
+    const char *symbol;           // "o", "d", "s", "x", "stagnation"
+    double size;
+    bool filled;
+};
+
 // '#RRGGBB' or '#RRGGBBAA' (CSS order; Qt itself would read 8 digits as #AARRGGBB). Invalid → magenta.
 QColor parseColor(const QString &css);
 
@@ -48,7 +56,8 @@ private:
 };
 
 double fontSize(const char *key);                         // FONT["…_pt"] of app/theme.py
-double layoutValue(const char *key);                      // LAYOUT[…] (numbers only)
+double layoutValue(const char *key);                      // LAYOUT[…] (numbers; inside tuples "a.0.1")
+const MarkerStyle &markerStyle(const char *key);          // MARKERS[key], or MARKERS["default"]
 QStringList fontFamilies(const char *kind);               // "families", "mono", "heading"
 
 // Loads the fonts bundled in the program (assets/fonts, SIL OFL) once; returns the families that were added.

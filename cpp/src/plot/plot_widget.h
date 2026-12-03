@@ -1,0 +1,155 @@
+// plot_widget.h — Flowy 2.0's plot (V2-04: the engine without the flow yet).
+//
+// One OpenGL view that draws every frame from scratch, like a game: the paper and the data grid per pixel in a
+// shader, then the elements (symbols, walls with hatches, shaded solid regions, sector sides) and the axes with
+// QPainter on the same OpenGL surface. Nothing is cached or computed in the background, so a pan or zoom never shows
+// an empty or stale part: what is on screen is always the current view, at the screen's frame rate.
+//
+// The view is held in double (plot/view.h); the GPU only gets pixel offsets relative to it. A hand on the plot:
+// left / middle drag = pan, wheel = zoom about the mouse, right drag = zoom about the press point (1.x / pyqtgraph),
+// zoom limited to 10 000× closer / wider than Fit (zoomLimitReached tells the window once per arrival).
+#pragma once
+
+#include "physics/field.h"
+#include "plot/frame_meter.h"
+#include "plot/view.h"
+
+#include <QElapsedTimer>
+#include <QFont>
+#include <QOpenGLExtraFunctions>
+#include <QOpenGLWidget>
+#include <QPointF>
+
+#include <functional>
+#include <memory>
+#include <optional>
+#include <vector>
+
+class QOpenGLShaderProgram;
+class QOpenGLVertexArrayObject;
+class QPainter;
+
+namespace flowy {
+
+class Theme;
+
+struct GpuInfo {
+    QString vendor, renderer, version;
+    bool ok = false;               // false: no OpenGL 3.3 (the shader could not be built)
+    QString error;
+};
+
+namespace plot {
+
+class FrameHud;
+
+class PlotWidget : public QOpenGLWidget, protected QOpenGLExtraFunctions {
+    Q_OBJECT
+public:
+    explicit PlotWidget(QWidget *parent = nullptr);
+    ~PlotWidget() override;
+
+    void applyTheme(const Theme &theme);
+    void setElements(const physics::Scene &elements);   // the scene's zoom limits follow
+    const physics::Scene &elements() const { return elements_; }
+
+    // the view the program sets (a scene's saved view, Fit, the benchmark): the limits are widened round it
+    void setView(const Rect &r);
+    void fitView();
+    Rect view() const { return view_.shown(); }
+    const View &viewModel() const { return view_; }
+    double zoomVsFit() const;                  // Fit's size / the view's size (2 = twice as close as Fit)
+
+    // the user's hand (also used by the tests: pixels from the widget's top left)
+    void panByPixels(double dx, double dy);
+    bool zoomAt(double k, QPointF widgetPos);
+
+    QRectF dataRect() const { return data_; } // where the plane is drawn (logical px, inside the axes)
+    // the axes and the elements with any QPainter (the OpenGL frame uses it after the grid; the tests paint into an
+    // image); prepareFrame() lays out the axes for the current view first
+    void prepareFrame();
+    void paintOverlay(QPainter &p);
+    std::optional<QPointF> cursorData() const; // the mouse's position in data coordinates (over the data area)
+
+    const GpuInfo &gpuInfo() const { return gpu_; }
+    FrameMeter &meter() { return meter_; }
+    double now() const;                        // seconds on the frame meter's clock
+    void setHudVisible(bool on);
+    bool hudVisible() const;
+    void setContinuous(bool on);               // redraw every frame even when nothing moves (benchmark)
+    void setBeforeFrame(std::function<void()> fn) { beforeFrame_ = std::move(fn); }   // (benchmark: move the view)
+
+signals:
+    void gpuReady(const flowy::GpuInfo &info);
+    void viewChanged();
+    void cursorMoved();
+    void zoomLimitReached(bool closer);        // the user's zoom arrived at the inner (true) / outer limit
+
+protected:
+    void initializeGL() override;
+    void paintGL() override;
+    void resizeEvent(QResizeEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
+    void wheelEvent(QWheelEvent *e) override;
+    void leaveEvent(QEvent *e) override;
+
+private:
+    struct AxisText {
+        QRectF rect;
+        int flags;
+        QString text;
+    };
+    struct AxisTick {
+        QPointF a, b;
+        int alpha;
+    };
+    struct AxisDraw {
+        std::vector<AxisTick> ticks;
+        std::vector<AxisText> texts;
+        double textSize2 = 0;                  // the widest (left) / tallest (bottom) label drawn
+    };
+
+    void layoutAreas();                        // axis sizes → the data area → the view's pixel size
+    AxisDraw axes_[2];                         // this frame's bottom and left axis
+    AxisDraw axisDraw(bool vertical) const;
+    void drawGrid();
+    void drawElements(QPainter &p);
+    void drawWalls(QPainter &p, const Rect &r);
+    void drawMarkers(QPainter &p);
+    void drawAxes(QPainter &p, const AxisDraw &bottom, const AxisDraw &left);
+    QPointF toWidget(physics::cplx z) const;
+    void updateLimits(const Rect *include = nullptr);
+    void userZoomed();
+    void changed();                            // the view moved: redraw, tell the window
+
+    const Theme *theme_ = nullptr;
+    physics::Scene elements_;
+    std::pair<double, double> sceneLimits_{0.0, 1e300};
+    ZoomLimit atLimit_ = ZoomLimit::None;
+    View view_;
+    QRectF data_;
+    double textWidth_ = 30, textHeight_ = 18;   // the axes' label space (only grows: no jumping, see 1.x §7)
+    QFont tickFont_, labelFont_;
+
+    GpuInfo gpu_;
+    std::unique_ptr<QOpenGLShaderProgram> grid_;
+    std::unique_ptr<QOpenGLVertexArrayObject> vao_;
+    FrameMeter meter_{1.0};
+    QElapsedTimer clock_;
+    FrameHud *hud_ = nullptr;
+    bool hudOn_ = false;
+    bool continuous_ = false;
+    std::function<void()> beforeFrame_;
+
+    enum class Drag { None, Pan, Zoom };
+    Drag drag_ = Drag::None;
+    QPointF last_, pressPos_;
+    std::optional<QPointF> mouse_;
+};
+
+}  // namespace plot
+}  // namespace flowy
+
+Q_DECLARE_METATYPE(flowy::GpuInfo)

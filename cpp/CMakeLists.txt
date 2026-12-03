@@ -42,9 +42,17 @@ add_library(flowy_core STATIC
     src/system_info.h src/system_info.cpp
     src/theme/theme.h src/theme/theme.cpp src/theme/theme_data.inc
     src/chrome/header.h src/chrome/header.cpp
-    src/render/gl_test_view.h src/render/gl_test_view.cpp
+    src/plot/view.h src/plot/view.cpp
+    src/plot/ticks.h src/plot/ticks.cpp
+    src/plot/grid.h src/plot/grid.cpp
+    src/plot/wall_geometry.h src/plot/wall_geometry.cpp
+    src/plot/frame_meter.h src/plot/frame_meter.cpp
+    src/plot/frame_hud.h src/plot/frame_hud.cpp
+    src/plot/plot_widget.h src/plot/plot_widget.cpp
     src/window/main_window.h src/window/main_window.cpp
+    src/window/window_host.h src/window/window_host.cpp
     src/dev/compare_1x.h src/dev/compare_1x.cpp
+    src/dev/benchmark.h src/dev/benchmark.cpp
 )
 target_include_directories(flowy_core PUBLIC src)
 target_link_libraries(flowy_core PUBLIC flowy_model Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Svg)
@@ -95,3 +103,4 @@ endfunction()
 flowy_test(test_core)
 flowy_test(test_physics)
 flowy_test(test_scene_file)
+flowy_test(test_plot)

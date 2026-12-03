@@ -8,6 +8,10 @@ v203_physics.json — V2-03: for the presets and seeded random scenes without wa
                      and doublet-alignment parts, which come in V2-06 / V2-10).
 v203_files.json   — V2-03: every preset written back by 1.x (byte for byte), and malformed files with 1.x's
                      error message or warnings.
+v204_view.json    — V2-04: the axes' ticks and numbers (pyqtgraph's AxisItem, as 1.x's plot shows them) for many
+                     ranges / lengths; Fit and the zoom limits of presets and random scenes (canvas.fit_range,
+                     scene_zoom_limits); the wall drawing geometry (app/geometry.py: fluid polygon, visible wall
+                     pieces, sector shading and sides) for presets and random wall / sector scenes in several views.
 """
 from __future__ import annotations
 
@@ -272,10 +276,110 @@ def file_cases():
     return {"saved_with": "Flowy 1.0.0", "cases": out, "presets": presets}
 
 
+# ------------------------------------------------------------------------------------------------ view (V2-04)
+def _qt_app():
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
+
+
+def tick_cases(rng):
+    import pyqtgraph as pg
+    _qt_app()
+    axis = pg.AxisItem("bottom")
+    ranges = [(-4.0, 4.0, 976.0), (-2.6, 2.6, 546.0), (-4.485294117647059, 4.485294117647059, 978.0),
+              (-2.5, 2.5, 546.0), (0.0, 1.0, 300.0), (-1e-4, 1e-4, 900.0), (1e6, 1e6 + 1e-3, 1200.0),
+              (-123456.7, 98765.4, 640.0), (-0.0012, 0.0013, 410.0), (9999.0, 10001.0, 700.0),
+              (-3e-7, 5e-7, 1500.0), (2.5, 2.5000001, 800.0), (-1e9, 1e9, 1900.0), (17.3, 17.9, 120.0)]
+    for _ in range(140):
+        centre = rng.choice([0.0, rng.uniform(-10, 10), 10 ** rng.uniform(-3, 6) * rng.choice([-1, 1])])
+        width = 10 ** rng.uniform(-4.5, 5.5)
+        ranges.append((centre - width * rng.uniform(0.2, 0.8), centre + width * rng.uniform(0.2, 0.8),
+                       float(rng.randint(80, 2200))))
+    out = []
+    for lo, hi, size in ranges:
+        levels = []
+        for spacing, values in axis.tickValues(lo, hi, size):
+            levels.append({"spacing": spacing, "values": list(values),
+                           "strings": axis.tickStrings(values, 1.0, spacing)})
+        out.append({"min": lo, "max": hi, "size": size, "levels": levels})
+    return out
+
+
+def fit_cases(rng):
+    from types import SimpleNamespace
+    from app.canvas.canvas import PlotCanvas
+    scenes = []
+    for folder in sorted(os.listdir(os.path.join(ROOT, "presets"))):
+        for fn in sorted(os.listdir(os.path.join(ROOT, "presets", folder))):
+            doc = scene_file.load_scene(os.path.join(ROOT, "presets", folder, fn))
+            scenes.append((f"{folder}/{fn}", doc.elements))
+    scenes.append(("empty", []))
+    scenes.append(("all disabled", [el("source", False, m=1.0, x0=3.0, y0=1.0)]))
+    scenes.append(("far away", [el("vortex", Gamma=1.0, x0=1e6, y0=-2e5), el("source", m=1.0, x0=1e6 + 3, y0=-2e5)]))
+    for k in range(30):
+        scenes.append((f"random {k}", random_check_scene(rng)))
+    out = []
+    for name, els in scenes:
+        ns = SimpleNamespace(elements=els)
+        ns.fit_range = lambda ns=ns: PlotCanvas.fit_range(ns)
+        (x0, x1), (y0, y1) = PlotCanvas.fit_range(ns)
+        lo, hi = PlotCanvas.scene_zoom_limits(ns)
+        out.append({"name": name, "elements": [el_json(e) for e in els], "fit": [x0, x1, y0, y1],
+                    "limits": [lo, hi]})
+    return out
+
+
+def wall_cases(rng):
+    from app import geometry as g
+    scenes = []
+    for folder in sorted(os.listdir(os.path.join(ROOT, "presets"))):
+        for fn in sorted(os.listdir(os.path.join(ROOT, "presets", folder))):
+            doc = scene_file.load_scene(os.path.join(ROOT, "presets", folder, fn))
+            if any(e.IS_BOUNDARY or e.TYPE == "sector" for e in doc.elements):
+                scenes.append((f"{folder}/{fn}", doc.elements, doc.view or ((-4, 4), (-3, 3))))
+    for k in range(60):
+        els = []
+        for _ in range(rng.randint(1, 4)):
+            if rng.random() < 0.65:
+                els.append(el("wall", rng.random() > 0.1, xw=rng.uniform(-2, 2), yw=rng.uniform(-2, 2),
+                              theta_w=rng.choice([0.0, 90.0, 45.0, 180.0, rng.uniform(-360, 360)]),
+                              side=rng.randint(0, 1)))
+            else:
+                els += [e for e in random_sector(rng)]
+        scenes.append((f"random walls {k}", els, ((-4, 4), (-3, 3))))
+    out = []
+    for name, els, (xr, yr) in scenes:
+        cx, cy, w, h = (xr[0] + xr[1]) / 2, (yr[0] + yr[1]) / 2, xr[1] - xr[0], yr[1] - yr[0]
+        views = [(xr, yr), ((cx - 4 * w, cx + 4 * w), (cy - 4 * h, cy + 4 * h)),
+                 ((cx - w / 50 + 0.3, cx + w / 50 + 0.3), (cy - h / 50, cy + h / 50)),
+                 ((cx + 0.7 * w, cx + 1.9 * w), (cy - 0.4 * h, cy + 0.9 * h))]
+        walls = [e for e in els if e.enabled and e.IS_BOUNDARY]
+        sectors = [e for e in els if e.enabled and e.TYPE == "sector"]
+        for vx, vy in views:
+            seg = lambda s: None if s is None else [cjson(s[0]), cjson(s[1])]
+            case = {"name": name, "elements": [el_json(e) for e in els], "view": [vx[0], vx[1], vy[0], vy[1]],
+                    "fluid": [cjson(z) for z in g.fluid_polygon(walls, vx, vy)] if walls else [],
+                    "segments": [seg(g.visible_wall_segment(w, [o for o in walls if o is not w], vx, vy))
+                                 for w in walls],
+                    "shading": [], "sides": []}
+            for sec in sectors:
+                mode, poly = g.sector_shading(sec, vx, vy)
+                case["shading"].append({"mode": mode, "polygon": [cjson(z) for z in poly]})
+                case["sides"].append([{"segment": seg(sg), "normal": cjson(nm)} for sg, nm in g.sector_sides(sec, vx, vy)])
+            out.append(case)
+    return out
+
+
+def view_golden():
+    rng = random.Random(SEED + 4)
+    return {"ticks": tick_cases(rng), "fits": fit_cases(rng), "walls": wall_cases(rng)}
+
+
 def render() -> dict:
     """{file name: text} of every golden file."""
     out = {}
-    for fname, data in (("v203_physics.json", physics_golden()), ("v203_files.json", file_cases())):
+    for fname, data in (("v203_physics.json", physics_golden()), ("v203_files.json", file_cases()),
+                        ("v204_view.json", view_golden())):
         out[fname] = json.dumps(data, ensure_ascii=False, indent=0, allow_nan=False) + "\n"
     return out
 

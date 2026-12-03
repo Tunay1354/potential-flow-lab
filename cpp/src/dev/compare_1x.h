@@ -25,6 +25,6 @@ struct Report {
 };
 
 std::string repoDir();            // the repository folder this program was built from (UTF-8)
-Report compareWith1x();           // V2-03: fields, scene check, scene files
+Report compareWith1x();           // V2-03: fields, scene check, scene files; V2-04: axes, Fit, walls
 
 }  // namespace flowy::dev

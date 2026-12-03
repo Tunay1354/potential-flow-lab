@@ -72,6 +72,16 @@ double layoutValue(const char *key) {
     return 0.0;
 }
 
+const MarkerStyle &markerStyle(const char *key) {
+    for (const auto &m : MARKER_STYLES)
+        if (qstrcmp(m.key, key) == 0)
+            return m;
+    for (const auto &m : MARKER_STYLES)
+        if (qstrcmp(m.key, "default") == 0)
+            return m;
+    return MARKER_STYLES[0];
+}
+
 QStringList fontFamilies(const char *kind) {
     for (const auto &e : FONT_FAMILIES) {
         if (qstrcmp(e.key, kind) != 0)

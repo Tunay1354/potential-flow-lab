@@ -1,19 +1,23 @@
-// main_window.h — Flowy 2.0's window. At V2-02 it holds the wooden header with the menus and one card, the
-// "engine room": what the program runs on (Qt, compiler, graphics card, screen) and a live OpenGL view with its
-// frame rate. The real window (panels, plot, status bar) replaces the card from V2-13 on.
+// main_window.h — Flowy 2.0's window while it is built. V2-04: the wooden header with the menus and the "engine room"
+// card: what the program runs on, the new OpenGL plot (pan / zoom / Fit, grid, axes, the elements' symbols and walls),
+// a preset picker and the opened scene's elements with the scene check. The real window (panels, plot card, status
+// bar) replaces the card from V2-13 on.
 #pragma once
+
+#include "plot/view.h"
 
 #include <QMainWindow>
 
 #include <memory>
 
+class QComboBox;
 class QLabel;
 class QActionGroup;
+class QAction;
 class QTimer;
 
 namespace flowy {
 
-class GlTestView;
 class HeaderBar;
 class PaperArea;
 class Theme;
@@ -21,18 +25,47 @@ struct GpuInfo;
 namespace model {
 struct SceneDocument;
 }
+namespace plot {
+class PlotWidget;
+}
+namespace dev {
+class Benchmark;
+}
+
+// what a reopened window takes over (View → Frame rate needs a new window: see main.cpp)
+struct WindowState {
+    QString theme;
+    std::shared_ptr<model::SceneDocument> scene;
+    QString scenePath;
+    plot::Rect view;
+    bool hud = false;
+    bool maximized = true;
+    QRect geometry;
+};
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(const QString &themeName = QStringLiteral("light"), QWidget *parent = nullptr);
+    ~MainWindow() override;
     void applyTheme(const Theme &theme);
     const Theme &theme() const { return *theme_; }
-    GlTestView *glView() const { return glView_; }
-    QString infoText() const;          // the card's facts as plain text (tests, the log)
-    void openScene(const QString &path);           // File → Open (V2-03: listed, not drawn yet)
+    plot::PlotWidget *plot() const { return plot_; }
+    QString infoText() const;                      // the card's facts as plain text (tests, the log)
+    void openScene(const QString &path);           // File → Open, the preset picker, the command line
     const model::SceneDocument *scene() const { return sceneDoc_.get(); }
-    ~MainWindow() override;
+    QString liveText() const;                      // the line under the plot (fps, view, cursor)
+
+    void setMeterOn(bool on);                      // View → Frame rate meter (F3)
+    WindowState state() const;
+    void restoreState(const WindowState &s);
+
+    // the smoothness benchmark (dev/benchmark.h): results to `file` (empty: next to the program); a window with the
+    // table at the end unless quitAfter (then the program closes: command line)
+    void runBenchmark(const QString &file, double secondsPerRow, bool quitAfter);
+
+signals:
+    void reopenRequested(bool unlimited);          // View → Frame rate changed: main.cpp builds a new window
 
 private:
     void buildMenus();
@@ -40,6 +73,8 @@ private:
     void refreshLive();
     void colourTitleBar();
     void showScene();
+    void fillPresets();
+    void zoomLimit(bool closer);
 
     const Theme *theme_ = nullptr;
     PaperArea *paper_ = nullptr;
@@ -49,14 +84,17 @@ private:
     QLabel *info_ = nullptr;
     QLabel *live_ = nullptr;
     QLabel *status_ = nullptr;
-    GlTestView *glView_ = nullptr;
+    QComboBox *presets_ = nullptr;
+    plot::PlotWidget *plot_ = nullptr;
     QActionGroup *themeGroup_ = nullptr;
+    QAction *hudAction_ = nullptr;
     QTimer *liveTimer_ = nullptr;
     QString gpuLine_;
     QString compareLine_;
     QLabel *scene_ = nullptr;
-    std::unique_ptr<model::SceneDocument> sceneDoc_;
+    std::shared_ptr<model::SceneDocument> sceneDoc_;
     QString sceneDocPath_;
+    dev::Benchmark *bench_ = nullptr;
 };
 
 }  // namespace flowy

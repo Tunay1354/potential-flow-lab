@@ -3,6 +3,9 @@
 #include "model/json.h"
 #include "model/scene_file.h"
 #include "physics/validation.h"
+#include "plot/ticks.h"
+#include "plot/view.h"
+#include "plot/wall_geometry.h"
 #include "repo_dir.h"
 
 #include <algorithm>
@@ -69,6 +72,135 @@ std::string sci(double x) {
     char buf[32];
     std::snprintf(buf, sizeof buf, "%.1e", x);
     return buf;
+}
+
+bool close(double a, double b, double tol) {
+    return std::abs(a - b) <= tol || (std::isnan(a) && std::isnan(b));
+}
+
+bool samePoints(const std::vector<cplx> &mine, const json::Array &want, double tol) {
+    if (mine.size() != want.size())
+        return false;
+    for (size_t k = 0; k < mine.size(); ++k)
+        if (std::abs(mine[k] - cplxOf(want[k])) > tol)
+            return false;
+    return true;
+}
+
+bool sameSegment(const std::optional<plot::Segment> &mine, const Value &want, double tol) {
+    if (want.kind == Value::Kind::Null)
+        return !mine;
+    return mine && std::abs(mine->first - cplxOf((*want.array)[0])) <= tol
+           && std::abs(mine->second - cplxOf((*want.array)[1])) <= tol;
+}
+
+void compareView(const Value &view, Report &r) {
+    Comparison ticks;
+    ticks.what = "Axis ticks and numbers (154 ranges, pyqtgraph's rules)";
+    for (const Value &c : arr(view, "ticks")) {
+        const double lo = c.find("min")->number, hi = c.find("max")->number, size = c.find("size")->number;
+        const auto mine = plot::tickValues(lo, hi, size);
+        const auto &want = arr(c, "levels");
+        const std::string name = "[" + std::to_string(lo) + ", " + std::to_string(hi) + "] over "
+                                 + std::to_string(int(size)) + " px";
+        ++ticks.checked;
+        if (mine.size() != want.size()) {
+            fail(ticks, name + ": " + std::to_string(mine.size()) + " tick levels, 1.x " + std::to_string(want.size()));
+            continue;
+        }
+        for (size_t i = 0; i < mine.size(); ++i) {
+            const double sp = want[i].find("spacing")->number;
+            const auto &vals = arr(want[i], "values");
+            const auto &strs = arr(want[i], "strings");
+            ticks.checked += 1 + int(vals.size());
+            if (!close(mine[i].spacing, sp, 1e-12 * sp))
+                fail(ticks, name + ": spacing of level " + std::to_string(i));
+            if (mine[i].values.size() != vals.size()) {
+                fail(ticks, name + ": number of ticks in level " + std::to_string(i));
+                continue;
+            }
+            const auto texts = plot::tickStrings(mine[i].values, mine[i].spacing);
+            for (size_t k = 0; k < vals.size(); ++k)
+                if (!close(mine[i].values[k], vals[k].number, 1e-9 * sp) || texts[k] != strs[k].text)
+                    fail(ticks, name + ": tick \"" + texts[k] + "\" vs \"" + strs[k].text + "\"");
+        }
+    }
+    r.parts.push_back(ticks);
+
+    Comparison fits;
+    fits.what = "Fit view and zoom limits (presets, random scenes)";
+    for (const Value &c : arr(view, "fits")) {
+        Scene scene;
+        for (const Value &e : arr(c, "elements"))
+            scene.push_back(elementOf(e));
+        const plot::Rect f = plot::fitRange(scene);
+        const auto [lo, hi] = plot::sceneZoomLimits(scene);
+        const auto &want = arr(c, "fit");
+        const auto &lim = arr(c, "limits");
+        const double scale = std::max({std::abs(want[0].number), std::abs(want[1].number), std::abs(want[2].number),
+                                       std::abs(want[3].number), 1.0});
+        fits.checked += 6;
+        const double got[4] = {f.x0, f.x1, f.y0, f.y1};
+        for (int k = 0; k < 4; ++k)
+            if (!close(got[k], want[size_t(k)].number, 1e-13 * scale))
+                fail(fits, c.find("name")->text + ": Fit");
+        if (!close(lo, lim[0].number, 1e-13 * lim[0].number) || !close(hi, lim[1].number, 1e-13 * lim[1].number))
+            fail(fits, c.find("name")->text + ": zoom limits");
+    }
+    r.parts.push_back(fits);
+
+    Comparison walls;
+    walls.what = "Wall drawing: fluid region, visible wall pieces, sector shading and sides";
+    for (const Value &c : arr(view, "walls")) {
+        const std::string name = c.find("name")->text;
+        std::vector<Element> ws, secs;
+        for (const Value &e : arr(c, "elements")) {
+            const Element el = elementOf(e);
+            if (!el.enabled)
+                continue;
+            if (el.type == ElementType::Wall)
+                ws.push_back(el);
+            else if (el.type == ElementType::Sector)
+                secs.push_back(el);
+        }
+        const auto &v = arr(c, "view");
+        const plot::Rect rect{v[0].number, v[1].number, v[2].number, v[3].number};
+        const double tol = 1e-9 * std::max({rect.width(), rect.height(), std::abs(rect.x0), std::abs(rect.y0), 1.0});
+        ++walls.checked;
+        if (!samePoints(ws.empty() ? std::vector<cplx>{} : plot::fluidPolygon(ws, rect), arr(c, "fluid"), tol))
+            fail(walls, name + ": fluid polygon");
+        const auto &segs = arr(c, "segments");
+        for (size_t i = 0; i < ws.size() && i < segs.size(); ++i) {
+            std::vector<Element> others;
+            for (size_t j = 0; j < ws.size(); ++j)
+                if (j != i)
+                    others.push_back(ws[j]);
+            ++walls.checked;
+            if (!sameSegment(plot::visibleWallSegment(ws[i], others, rect), segs[i], tol))
+                fail(walls, name + ": visible piece of wall " + std::to_string(i + 1));
+        }
+        const auto &shading = arr(c, "shading");
+        const auto &sides = arr(c, "sides");
+        for (size_t i = 0; i < secs.size() && i < shading.size(); ++i) {
+            const plot::SectorShading sh = plot::sectorShading(secs[i], rect);
+            const char *mode = sh.mode == plot::ShadeMode::Cut ? "cut" : sh.mode == plot::ShadeMode::Fill ? "fill" : "none";
+            ++walls.checked;
+            if (shading[i].find("mode")->text != mode || !samePoints(sh.polygon, arr(shading[i], "polygon"), tol))
+                fail(walls, name + ": sector shading");
+            const auto mine = plot::sectorSides(secs[i], rect);
+            const auto &want = *sides[i].array;
+            ++walls.checked;
+            bool same = mine.size() == want.size();
+            for (size_t k = 0; same && k < mine.size(); ++k)
+                same = sameSegment(mine[k].first, *want[k].find("segment"), tol)
+                       && std::abs(mine[k].second - cplxOf(*want[k].find("normal"))) <= 1e-12;
+            if (!same)
+                fail(walls, name + ": sector sides");
+        }
+        if (ws.size() != segs.size() || secs.size() != shading.size())
+            fail(walls, name + ": number of walls / sectors");
+    }
+    r.parts.push_back(walls);
 }
 
 }  // namespace
@@ -235,6 +367,12 @@ Report compareWith1x() {
         }
     }
     r.parts.push_back(bad);
+
+    // ---- V2-04: the plot's axes, Fit / zoom limits, wall drawing geometry
+    Value view;
+    if (!readJson("v204_view.json", view, r.error))
+        return r;
+    compareView(view, r);
     return r;
 }
 

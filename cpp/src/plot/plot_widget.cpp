@@ -1,0 +1,645 @@
+#include "plot/plot_widget.h"
+
+#include "plot/frame_hud.h"
+#include "plot/grid.h"
+#include "plot/ticks.h"
+#include "plot/wall_geometry.h"
+#include "theme/theme.h"
+
+#include <QFontMetricsF>
+#include <QMouseEvent>
+#include <QOpenGLShaderProgram>
+#include <QOpenGLVertexArrayObject>
+#include <QPainter>
+#include <QPainterPath>
+#include <QWheelEvent>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace flowy::plot {
+
+using physics::cplx;
+using physics::Element;
+using physics::ElementType;
+
+namespace {
+
+// one triangle that covers the viewport (no vertex buffer: the corners come from gl_VertexID)
+const char *VERTEX = R"(#version 330 core
+void main() {
+    vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+    gl_Position = vec4(p, 0.0, 1.0);
+}
+)";
+
+// The data grid per pixel: two levels × two axes of 1-pixel lines (antialiased like Qt's: a line covers a pixel by
+// how much of it lies inside), with the fading of pyqtgraph's GridItem (alpha from plot/grid.cpp). Everything is in
+// pixels relative to the data area: the shader never sees a big coordinate, so the grid is exact at any zoom / place.
+const char *GRID_FRAGMENT = R"(#version 330 core
+out vec4 frag;
+uniform vec2 u_origin;     // the data area's bottom-left corner in device pixels (window coordinates)
+uniform vec2 u_size;       // the data area in logical pixels
+uniform float u_dpr;       // device pixels per logical pixel
+uniform vec3 u_color;
+uniform vec2 u_first[2];   // [level]: a line's position (x, y), logical px from the top left
+uniform vec2 u_step[2];    // [level]: pixels between lines
+uniform vec2 u_alpha[2];   // [level]: line opacity
+float cover(float pos, float first, float step) {
+    if (step <= 0.0) return 0.0;
+    float d = mod(pos - first + 0.5 * step, step) - 0.5 * step;
+    return clamp(1.0 - abs(d) * u_dpr, 0.0, 1.0);
+}
+void main() {
+    vec2 dev = gl_FragCoord.xy - u_origin;
+    vec2 p = vec2(dev.x / u_dpr, u_size.y - dev.y / u_dpr);
+    float keep = 1.0;
+    for (int i = 0; i < 2; ++i) {
+        keep *= 1.0 - u_alpha[i].x * cover(p.x, u_first[i].x, u_step[i].x);
+        keep *= 1.0 - u_alpha[i].y * cover(p.y, u_first[i].y, u_step[i].y);
+    }
+    float a = 1.0 - keep;
+    frag = vec4(u_color * a, a);
+}
+)";
+
+constexpr double EDGE_ROOM_PX = 24.0;     // walls are cut this far outside the view (their ends never show)
+
+// pyqtgraph's symbols (ScatterPlotItem.Symbols), unit size, centred
+QPainterPath symbolPath(const QString &name) {
+    QPainterPath p;
+    if (name == QLatin1String("o")) {
+        p.addEllipse(QRectF(-0.5, -0.5, 1, 1));
+    } else if (name == QLatin1String("s")) {
+        p.addRect(QRectF(-0.5, -0.5, 1, 1));
+    } else if (name == QLatin1String("d")) {
+        p.moveTo(0, -0.5);
+        p.lineTo(-0.4, 0);
+        p.lineTo(0, 0.5);
+        p.lineTo(0.4, 0);
+        p.closeSubpath();
+    } else {                                                     // "x": the "+" turned by 45°
+        const double c[][2] = {{-0.5, -0.1}, {-0.5, 0.1}, {-0.1, 0.1}, {-0.1, 0.5}, {0.1, 0.5}, {0.1, 0.1},
+                               {0.5, 0.1},   {0.5, -0.1}, {0.1, -0.1}, {0.1, -0.5}, {-0.1, -0.5}, {-0.1, -0.1}};
+        QPainterPath plus;
+        plus.moveTo(c[0][0], c[0][1]);
+        for (int k = 1; k < 12; ++k)
+            plus.lineTo(c[k][0], c[k][1]);
+        plus.closeSubpath();
+        QTransform t;
+        t.rotate(45);
+        p = t.map(plus);
+    }
+    return p;
+}
+
+QString keyOf(ElementType t) {
+    return QString::fromLatin1(physics::typeInfo(t).key);
+}
+
+}  // namespace
+
+PlotWidget::PlotWidget(QWidget *parent) : QOpenGLWidget(parent) {
+    qRegisterMetaType<flowy::GpuInfo>();
+    QSurfaceFormat fmt = format();
+    fmt.setSamples(4);                     // multisampling: smooth symbols, walls and text on the OpenGL surface
+    setFormat(fmt);
+    setMouseTracking(true);
+    setFocusPolicy(Qt::StrongFocus);
+    clock_.start();
+    hud_ = new FrameHud(this);
+    connect(this, &QOpenGLWidget::frameSwapped, this, [this] {
+        if (continuous_)
+            update();                      // next frame as soon as this one is on screen
+    });
+}
+
+PlotWidget::~PlotWidget() {
+    makeCurrent();
+    vao_.reset();
+    grid_.reset();
+    doneCurrent();
+}
+
+double PlotWidget::now() const {
+    return double(clock_.nsecsElapsed()) * 1e-9;
+}
+
+void PlotWidget::setHudVisible(bool on) {
+    hudOn_ = on;
+    hud_->setOn(on);
+}
+
+bool PlotWidget::hudVisible() const {
+    return hudOn_;                             // (asked for; the card itself shows once the window does)
+}
+
+void PlotWidget::setContinuous(bool on) {
+    continuous_ = on;
+    if (on)
+        update();
+}
+
+void PlotWidget::applyTheme(const Theme &theme) {
+    theme_ = &theme;
+    tickFont_ = makeFont("mono", fontSize("plot_label_size_pt") - 1);
+    labelFont_ = makeFont("mono", fontSize("plot_label_size_pt"));
+    hud_->applyTheme(theme);
+    layoutAreas();
+    update();
+}
+
+// ------------------------------------------------------------------------------------------------ scene and view
+void PlotWidget::setElements(const physics::Scene &elements) {
+    elements_ = elements;
+    sceneLimits_ = sceneZoomLimits(elements_);
+    updateLimits();
+    update();
+}
+
+void PlotWidget::updateLimits(const Rect *include) {
+    const auto [lo, hi] = widenedLimits(sceneLimits_, view_.shown(), include);
+    view_.setLimits(lo, hi);
+}
+
+void PlotWidget::setView(const Rect &r) {
+    updateLimits(&r);                      // (a view the program sets is never cut)
+    view_.setTarget(r);
+    atLimit_ = ZoomLimit::None;
+    changed();
+}
+
+void PlotWidget::fitView() {
+    setView(fitRange(elements_));
+}
+
+double PlotWidget::zoomVsFit() const {
+    View fit = view_;
+    fit.setTarget(fitRange(elements_));
+    return fit.unitsPerPixel() / view_.unitsPerPixel();
+}
+
+void PlotWidget::changed() {
+    update();
+    emit viewChanged();
+}
+
+void PlotWidget::panByPixels(double dx, double dy) {
+    view_.panPixels(dx, dy);
+    changed();
+}
+
+bool PlotWidget::zoomAt(double k, QPointF widgetPos) {
+    const double cx = view_.fromPx(widgetPos.x() - data_.left());
+    const double cy = view_.fromPy(widgetPos.y() - data_.top());
+    const bool moved = view_.zoomBy(k, cx, cy);
+    userZoomed();
+    if (moved)
+        changed();
+    return moved;
+}
+
+void PlotWidget::userZoomed() {
+    const ZoomLimit side = zoomLimitSide(view_.shown(), sceneLimits_);
+    if (side != ZoomLimit::None && side != atLimit_)        // (once per arrival, not at every wheel notch)
+        emit zoomLimitReached(side == ZoomLimit::In);
+    atLimit_ = side;
+    updateLimits();
+}
+
+std::optional<QPointF> PlotWidget::cursorData() const {
+    if (!mouse_ || !data_.contains(*mouse_))
+        return std::nullopt;
+    return QPointF(view_.fromPx(mouse_->x() - data_.left()), view_.fromPy(mouse_->y() - data_.top()));
+}
+
+QPointF PlotWidget::toWidget(cplx z) const {
+    return {data_.left() + view_.toPx(z.real()), data_.top() + view_.toPy(z.imag())};
+}
+
+// ------------------------------------------------------------------------------------------------ layout
+void PlotWidget::layoutAreas() {
+    // pyqtgraph's PlotItem: left axis = label space + 5 + the "y" label, bottom axis = label space + 2 + "x" label
+    // (a QGraphicsTextItem: the line plus a 4 px margin above and below, counted at 80 %); 1 px round the rest
+    const double labelH = (std::ceil(QFontMetricsF(labelFont_).height()) + 8.0) * 0.8;
+    const double left = std::round(1.0 + textWidth_ + 5.0 + labelH);
+    const double bottom = std::round(textHeight_ + 2.0 + labelH + 1.0);
+    data_ = QRectF(left, 1.0, std::max(10.0, width() - 1.0 - left), std::max(10.0, height() - bottom - 1.0));
+    view_.setPixelSize(data_.width(), data_.height());
+}
+
+void PlotWidget::resizeEvent(QResizeEvent *e) {
+    layoutAreas();
+    QOpenGLWidget::resizeEvent(e);
+    if (hud_->isVisible())
+        hud_->refresh();
+}
+
+PlotWidget::AxisDraw PlotWidget::axisDraw(bool vertical) const {
+    AxisDraw out;
+    const Rect r = view_.shown();
+    const double L = data_.left(), T = data_.top(), W = data_.width(), H = data_.height(), B = data_.bottom();
+    const double length = (vertical ? H : W) + 2.0;          // (the axis line runs 1 px past both ends)
+    const auto levels = vertical ? tickValues(r.y0, r.y1, length) : tickValues(r.x0, r.x1, length);
+    const QFontMetricsF fm(tickFont_);
+    std::vector<std::vector<std::optional<double>>> positions;
+    for (size_t i = 0; i < levels.size(); ++i) {
+        const double tickLength = 5.0 / (double(i) * 0.5 + 1.0);   // into the plot
+        const int alpha = int(255.0 / double(i + 1));
+        positions.emplace_back();
+        for (double v : levels[i].values) {
+            const double pos = vertical ? view_.toPy(v) : view_.toPx(v);
+            if (!(pos >= 0.0 && pos <= (vertical ? H : W))) {
+                positions.back().push_back(std::nullopt);
+                continue;
+            }
+            positions.back().push_back(pos);
+            if (vertical)
+                out.ticks.push_back({QPointF(L, T + pos), QPointF(L + tickLength, T + pos), alpha});
+            else
+                out.ticks.push_back({QPointF(L + pos, B), QPointF(L + pos, B - tickLength), alpha});
+        }
+    }
+    // the numbers: level by level while they are not too crowded (pyqtgraph's textFillLimits)
+    const double leftW = L - 1.0, bottomH = height() - 1.0 - B;
+    const QRectF bounds = vertical ? QRectF(L - leftW, T - 15.0, leftW + 5.0, H + 30.0)
+                                   : QRectF(L, B - 5.0, W, bottomH + 5.0);
+    std::vector<QRectF> textRects;
+    double lastTextSize2 = 0.0;
+    const std::pair<size_t, double> fillLimits[] = {{0, 0.8}, {2, 0.6}, {4, 0.4}, {6, 0.2}};
+    for (size_t i = 0; i < levels.size() && i < 3; ++i) {
+        const auto strings = tickStrings(levels[i].values, levels[i].spacing);
+        if (strings.empty())
+            continue;
+        std::vector<std::optional<QRectF>> rects;
+        for (size_t j = 0; j < strings.size(); ++j) {
+            if (!positions[i][j]) {
+                rects.push_back(std::nullopt);
+                continue;
+            }
+            QRectF br = fm.boundingRect(QRectF(0, 0, 100, 100), Qt::AlignCenter, QString::fromStdString(strings[j]));
+            br.setHeight(br.height() * 0.8);
+            rects.push_back(br);
+            textRects.push_back(br);
+        }
+        double textSize = 0.0, textSize2 = 0.0;
+        for (const QRectF &tr : textRects) {
+            textSize += vertical ? tr.height() : tr.width();
+            textSize2 = std::max(textSize2, vertical ? tr.width() : tr.height());
+        }
+        if (i > 0) {
+            const double ratio = textSize / length;
+            bool finished = false;
+            for (const auto &[nTexts, limit] : fillLimits)
+                if (out.texts.size() >= nTexts && ratio >= limit) {
+                    finished = true;
+                    break;
+                }
+            if (finished)
+                break;
+        }
+        lastTextSize2 = textSize2;
+        for (size_t j = 0; j < strings.size(); ++j) {
+            if (!rects[j])
+                continue;
+            const double x = *positions[i][j];
+            const double w = rects[j]->width(), h = rects[j]->height();
+            QRectF rect;
+            int flags;
+            if (vertical) {
+                rect = QRectF(L - 5.0 - w, T + x - h / 2.0, w, h);
+                flags = Qt::AlignRight | Qt::AlignVCenter;
+            } else {
+                rect = QRectF(L + x - w / 2.0, B + 2.0, w, h);
+                flags = Qt::AlignHCenter | Qt::AlignTop;
+            }
+            if ((bounds & rect) != rect)
+                continue;                                         // (would stick out of the axis)
+            out.texts.push_back({rect, flags | Qt::TextDontClip, QString::fromStdString(strings[j])});
+        }
+    }
+    out.textSize2 = lastTextSize2;
+    return out;
+}
+
+// ------------------------------------------------------------------------------------------------ drawing
+void PlotWidget::initializeGL() {
+    initializeOpenGLFunctions();
+    auto str = [this](GLenum e) {
+        const GLubyte *s = glGetString(e);
+        return s ? QString::fromLatin1(reinterpret_cast<const char *>(s)) : QString();
+    };
+    gpu_.vendor = str(GL_VENDOR);
+    gpu_.renderer = str(GL_RENDERER);
+    gpu_.version = str(GL_VERSION);
+    grid_ = std::make_unique<QOpenGLShaderProgram>();
+    gpu_.ok = grid_->addShaderFromSourceCode(QOpenGLShader::Vertex, VERTEX)
+              && grid_->addShaderFromSourceCode(QOpenGLShader::Fragment, GRID_FRAGMENT) && grid_->link();
+    if (!gpu_.ok)
+        gpu_.error = grid_->log().trimmed();
+    vao_ = std::make_unique<QOpenGLVertexArrayObject>();
+    vao_->create();
+    emit gpuReady(gpu_);
+}
+
+void PlotWidget::paintGL() {
+    const double t0 = now();
+    if (beforeFrame_)
+        beforeFrame_();
+    if (!theme_)
+        return;
+    prepareFrame();
+    {
+        QPainter p(this);
+        p.beginNativePainting();               // (raw OpenGL inside the painter: it restores its own state after)
+        const qreal dpr = devicePixelRatioF();
+        glViewport(0, 0, int(std::lround(width() * dpr)), int(std::lround(height() * dpr)));
+        const QColor bg = theme_->color("plot_bg");
+        glClearColor(float(bg.redF()), float(bg.greenF()), float(bg.blueF()), 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        drawGrid();
+        p.endNativePainting();
+        paintOverlay(p);
+        if (!gpu_.ok) {
+            p.setPen(theme_->color("danger"));
+            p.drawText(data_, Qt::AlignCenter | Qt::TextWordWrap,
+                       QStringLiteral("This graphics card has no OpenGL 3.3: the grid cannot be drawn.\n") + gpu_.error);
+        }
+    }
+    meter_.add(t0, now());
+}
+
+void PlotWidget::prepareFrame() {
+    // the axes first: a wider number than ever before widens the label space (only grows) → lay out again
+    AxisDraw bottom = axisDraw(false), left = axisDraw(true);
+    if (left.textSize2 > textWidth_ || bottom.textSize2 > textHeight_) {
+        textWidth_ = std::max(textWidth_, std::ceil(left.textSize2));
+        textHeight_ = std::max(textHeight_, std::ceil(bottom.textSize2));
+        layoutAreas();
+        bottom = axisDraw(false);
+        left = axisDraw(true);
+        if (hud_->isVisible())
+            hud_->refresh();
+    }
+    axes_[0] = std::move(bottom);
+    axes_[1] = std::move(left);
+}
+
+void PlotWidget::paintOverlay(QPainter &p) {
+    if (!theme_)
+        return;
+    if (axes_[0].ticks.empty() && axes_[1].ticks.empty())
+        prepareFrame();
+    drawElements(p);
+    drawAxes(p, axes_[0], axes_[1]);
+}
+
+void PlotWidget::drawGrid() {
+    if (!gpu_.ok)
+        return;
+    const qreal dpr = devicePixelRatioF();
+    const int x0 = int(std::lround(data_.left() * dpr)), x1 = int(std::lround(data_.right() * dpr));
+    const int yTop = int(std::lround(data_.top() * dpr)), yBottom = int(std::lround(data_.bottom() * dpr));
+    const int hDev = int(std::lround(height() * dpr));
+    const int vx = x0, vy = hDev - yBottom, vw = x1 - x0, vh = yBottom - yTop;   // (GL: y up from the bottom)
+    if (vw <= 0 || vh <= 0)
+        return;
+    const GridSpec g = gridSpec(view_, width(), height());
+    glViewport(vx, vy, vw, vh);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);                 // (premultiplied)
+    grid_->bind();
+    grid_->setUniformValue("u_origin", QVector2D(float(vx), float(vy)));
+    grid_->setUniformValue("u_size", QVector2D(float(data_.width()), float(data_.height())));
+    grid_->setUniformValue("u_dpr", float(dpr));
+    const QColor c = theme_->color("plot_axis");
+    grid_->setUniformValue("u_color", QVector3D(float(c.redF()), float(c.greenF()), float(c.blueF())));
+    QVector2D first[2], step[2], alpha[2];
+    for (int i = 0; i < 2; ++i) {
+        first[i] = QVector2D(float(g[i][0].firstPx), float(g[i][1].firstPx));
+        step[i] = QVector2D(float(g[i][0].stepPx), float(g[i][1].stepPx));
+        alpha[i] = QVector2D(float(g[i][0].alpha), float(g[i][1].alpha));
+    }
+    grid_->setUniformValueArray("u_first", first, 2);
+    grid_->setUniformValueArray("u_step", step, 2);
+    grid_->setUniformValueArray("u_alpha", alpha, 2);
+    {
+        QOpenGLVertexArrayObject::Binder bind(vao_.get());
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    grid_->release();
+    glDisable(GL_BLEND);
+}
+
+void PlotWidget::drawElements(QPainter &p) {
+    p.save();
+    p.setClipRect(data_);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const double room = EDGE_ROOM_PX * view_.unitsPerPixel();
+    Rect r = view_.shown();
+    r.x0 -= room;
+    r.x1 += room;
+    r.y0 -= room;
+    r.y1 += room;
+    drawWalls(p, r);
+    p.restore();
+}
+
+void PlotWidget::drawWalls(QPainter &p, const Rect &r) {
+    std::vector<Element> walls, sectors;
+    for (const Element &e : elements_) {
+        if (!e.enabled)
+            continue;
+        if (e.type == ElementType::Wall)
+            walls.push_back(e);
+        else if (e.type == ElementType::Sector)
+            sectors.push_back(e);
+    }
+    const bool light = !theme_->isDark();
+    auto toPolygon = [this](const Polygon &poly) {
+        QPolygonF out;
+        for (const cplx &z : poly)
+            out << toWidget(z);
+        return out;
+    };
+    // 1) the solid region, shaded once
+    auto shade = [&](ShadeMode mode, const Polygon &poly, const QColor &colour) {
+        if (mode == ShadeMode::None)
+            return;
+        QPainterPath path;
+        if (mode == ShadeMode::Cut) {                              // the region minus the fluid polygon
+            path.setFillRule(Qt::OddEvenFill);
+            path.addPolygon(toPolygon(rectPolygon(r)));
+        }
+        if (poly.size() >= 3)
+            path.addPolygon(toPolygon(poly));
+        else if (mode == ShadeMode::Fill)
+            return;
+        QColor fill = colour;
+        fill.setAlpha(light ? 38 : 55);
+        p.fillPath(path, fill);
+    };
+    if (!walls.empty())
+        shade(ShadeMode::Cut, fluidPolygon(walls, r), theme_->color("el_wall"));
+    for (const Element &s : sectors) {
+        const SectorShading sh = sectorShading(s, r);
+        shade(sh.mode, sh.polygon, theme_->color("el_sector"));
+    }
+    // 2) the symbols (under the walls, as in 1.x)
+    drawMarkers(p);
+    // 3) the lines: a wall where it borders the fluid, the sector sides; hatch marks on the solid side, a fixed
+    //    number per view diagonal (1.x: 70), anchored on the wall itself so they move with it when panning
+    const double spacing = std::hypot(view_.shown().width(), view_.shown().height()) / layoutValue("wall_hatch_count");
+    auto line = [&](const Segment &seg, cplx fluidNormal, cplx anchor, const QColor &colour, bool hatch) {
+        const auto [a, b] = seg;
+        p.setPen(QPen(colour, layoutValue("wall_width")));
+        p.drawLine(toWidget(a), toWidget(b));
+        const double length = std::abs(b - a);
+        if (!hatch || length <= 0 || !(spacing > 0))
+            return;
+        const cplx d = (b - a) / length;
+        const double left = (std::conj(d) * fluidNormal).imag() > 0 ? 1.0 : -1.0;     // fluid on the left of d?
+        const cplx tick = 0.6 * spacing * (-fluidNormal * std::exp(cplx(0, std::numbers::pi / 4 * left)));
+        const double ta = ((a - anchor) * std::conj(d)).real(), tb = ((b - anchor) * std::conj(d)).real();
+        const double k0 = std::ceil(std::min(ta, tb) / spacing - 0.5), k1 = std::floor(std::max(ta, tb) / spacing - 0.5);
+        if (!(k1 >= k0) || k1 - k0 > 5000)
+            return;
+        QVector<QLineF> marks;
+        for (double k = k0; k <= k1; k += 1.0) {
+            const cplx base = anchor + (k + 0.5) * spacing * d;
+            marks.push_back(QLineF(toWidget(base), toWidget(base + tick)));
+        }
+        p.setPen(QPen(colour, 1.2));
+        p.drawLines(marks);
+    };
+    for (size_t i = 0; i < walls.size(); ++i) {
+        std::vector<Element> others;
+        for (size_t j = 0; j < walls.size(); ++j)
+            if (j != i)
+                others.push_back(walls[j]);
+        if (auto seg = visibleWallSegment(walls[i], others, r))
+            line(*seg, physics::wallNormal(walls[i]), physics::wallPoint(walls[i]), theme_->color("el_wall"), true);
+    }
+    for (const Element &s : sectors) {
+        const bool plate = physics::sectorBetaDeg(s) >= 360.0 - 1e-9;
+        for (const auto &[seg, normal] : sectorSides(s, r))
+            line(seg, normal, s.z0(), theme_->color("el_sector"), !plate);
+    }
+}
+
+void PlotWidget::drawMarkers(QPainter &p) {
+    const QColor bg = theme_->color("plot_bg");
+    for (const Element &e : elements_) {
+        if (!e.enabled)
+            continue;
+        const auto pts = physics::markerPoints(e);
+        if (pts.empty())
+            continue;
+        const QString key = keyOf(e.type);
+        const MarkerStyle &style = markerStyle(key.toLatin1().constData());
+        const bool sink = e.type == ElementType::Source && e.v[physics::P::S_M] < 0;
+        const QString colourKey = sink ? QStringLiteral("el_sink") : QStringLiteral("el_") + key;
+        const QColor colour = theme_->has(colourKey) ? theme_->color(colourKey) : theme_->color("plot_axis");
+        const QPainterPath shape = symbolPath(QString::fromLatin1(style.symbol));
+        if (style.filled) {
+            p.setPen(QPen(bg, 1.5));
+            p.setBrush(colour);
+        } else {
+            p.setPen(QPen(colour, 2.0));
+            p.setBrush(Qt::NoBrush);
+        }
+        for (const cplx &z : pts) {
+            const QPointF c = toWidget(z);
+            if (!data_.adjusted(-style.size, -style.size, style.size, style.size).contains(c))
+                continue;
+            QTransform t;
+            t.translate(c.x(), c.y());
+            t.scale(style.size, style.size);
+            p.drawPath(t.map(shape));
+        }
+    }
+    p.setBrush(Qt::NoBrush);
+}
+
+void PlotWidget::drawAxes(QPainter &p, const AxisDraw &bottom, const AxisDraw &left) {
+    const QColor ink = theme_->color("plot_axis");
+    const double L = data_.left(), T = data_.top(), R = data_.right(), B = data_.bottom();
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, false);
+    p.setRenderHint(QPainter::TextAntialiasing, true);
+    // (aliased 1 px lines are drawn on the pixel right of / below the coordinate: + 0.5 puts them on its centre)
+    auto px = [](double v) { return v + 0.5; };
+    p.setPen(QPen(ink, 1));
+    p.drawLine(QPointF(px(L - 1), px(T - 1)), QPointF(px(L - 1), px(B + 1)));   // left axis line
+    p.drawLine(QPointF(px(L - 1), px(B + 1)), QPointF(px(R + 1), px(B + 1)));   // bottom axis line
+    for (const AxisDraw *axis : {&bottom, &left})
+        for (const AxisTick &t : axis->ticks) {
+            QColor c = ink;
+            c.setAlpha(t.alpha);
+            p.setPen(QPen(c, 1));
+            p.drawLine(QPointF(px(std::floor(t.a.x())), px(std::floor(t.a.y()))),
+                       QPointF(px(std::floor(t.b.x())), px(std::floor(t.b.y()))));
+        }
+    p.setPen(ink);
+    p.setFont(tickFont_);
+    for (const AxisDraw *axis : {&bottom, &left})
+        for (const AxisText &t : axis->texts)
+            p.drawText(t.rect, t.flags, t.text);
+    // the axis names: "x" centred under the bottom axis, "y" turned by 90° at the left edge
+    p.setFont(labelFont_);
+    const QFontMetricsF lf(labelFont_);
+    const double brH = std::ceil(lf.height()) + 8.0;
+    const double bottomH = height() - 1.0 - B;
+    const QString xs = QStringLiteral("x"), ys = QStringLiteral("y");
+    const double brWx = lf.horizontalAdvance(xs) + 8.0, brWy = lf.horizontalAdvance(ys) + 8.0;
+    const double lx = L + std::trunc(data_.width() / 2 - brWx / 2), ly = B + std::trunc(bottomH - brH + 5);
+    p.drawText(QRectF(lx + 4, ly + 4, brWx - 8, brH - 8), Qt::AlignLeft | Qt::AlignTop | Qt::TextDontClip, xs);
+    p.translate(1.0 - 5.0, T + std::trunc(data_.height() / 2 + brWy / 2));
+    p.rotate(-90);
+    p.drawText(QRectF(4, 4, brWy - 8, brH - 8), Qt::AlignLeft | Qt::AlignTop | Qt::TextDontClip, ys);
+    p.restore();
+}
+
+// ------------------------------------------------------------------------------------------------ the hand
+void PlotWidget::mousePressEvent(QMouseEvent *e) {
+    last_ = pressPos_ = e->position();
+    if (e->button() == Qt::LeftButton || e->button() == Qt::MiddleButton)
+        drag_ = Drag::Pan;
+    else if (e->button() == Qt::RightButton)
+        drag_ = Drag::Zoom;
+    e->accept();
+}
+
+void PlotWidget::mouseMoveEvent(QMouseEvent *e) {
+    const QPointF pos = e->position();
+    mouse_ = pos;
+    if (drag_ == Drag::Pan) {
+        panByPixels(pos.x() - last_.x(), pos.y() - last_.y());
+    } else if (drag_ == Drag::Zoom) {
+        // pyqtgraph with the aspect locked: 1.02 per pixel moved down (= out), about the point first pressed
+        zoomAt(std::pow(1.02, pos.y() - last_.y()), pressPos_);
+    }
+    last_ = pos;
+    emit cursorMoved();
+}
+
+void PlotWidget::mouseReleaseEvent(QMouseEvent *e) {
+    drag_ = Drag::None;
+    e->accept();
+}
+
+void PlotWidget::wheelEvent(QWheelEvent *e) {
+    const double delta = e->angleDelta().y() != 0 ? e->angleDelta().y() : e->angleDelta().x();
+    if (delta != 0)
+        zoomAt(std::pow(WHEEL_STEP, delta * WHEEL_SCALE), e->position());
+    e->accept();
+}
+
+void PlotWidget::leaveEvent(QEvent *e) {
+    mouse_.reset();
+    emit cursorMoved();
+    QOpenGLWidget::leaveEvent(e);
+}
+
+}  // namespace flowy::plot

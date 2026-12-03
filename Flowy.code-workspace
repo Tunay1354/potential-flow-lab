@@ -27,6 +27,28 @@
         "preLaunchTask": "Flowy 2.0: build"
       },
       {
+        "name": "Flowy 2.0: benchmark (screen refresh)",
+        "type": "cppvsdbg",
+        "request": "launch",
+        "program": "C:/flowy-build/windows-dev/Flowy.exe",
+        "args": ["--benchmark", "C:/flowy-build/benchmark-screen.json", "--fps", "screen"],
+        "cwd": "${workspaceFolder}",
+        "environment": [{ "name": "PATH", "value": "C:\\Qt\\6.12.1\\msvc2022_64\\bin;${env:PATH}" }],
+        "console": "internalConsole",
+        "preLaunchTask": "Flowy 2.0: build"
+      },
+      {
+        "name": "Flowy 2.0: benchmark (unlimited)",
+        "type": "cppvsdbg",
+        "request": "launch",
+        "program": "C:/flowy-build/windows-dev/Flowy.exe",
+        "args": ["--benchmark", "C:/flowy-build/benchmark-unlimited.json", "--fps", "unlimited"],
+        "cwd": "${workspaceFolder}",
+        "environment": [{ "name": "PATH", "value": "C:\\Qt\\6.12.1\\msvc2022_64\\bin;${env:PATH}" }],
+        "console": "internalConsole",
+        "preLaunchTask": "Flowy 2.0: build"
+      },
+      {
         "name": "Flowy 1.x (Python)",
         "type": "debugpy",
         "request": "launch",

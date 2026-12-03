@@ -127,6 +127,8 @@ inline const NumberEntry FONT_SIZES[] = {
 };
 
 inline const NumberEntry LAYOUT_NUMBERS[] = {
+    {"window_size.0", 1400.0},
+    {"window_size.1", 860.0},
     {"plank_height", 58.0},
     {"ruler_height", 38.0},
     {"logo_px", 36.0},
@@ -135,13 +137,34 @@ inline const NumberEntry LAYOUT_NUMBERS[] = {
     {"paper_grid_px", 24.0},
     {"toolbar_icon_px", 26.0},
     {"palette_width", 84.0},
+    {"palette_button.0", 68.0},
+    {"palette_button.1", 58.0},
     {"right_panel_width", 340.0},
     {"surface_panel_width", 330.0},
     {"elements_panel_min_height", 210.0},
+    {"plot_initial_range.x.0", -4.0},
+    {"plot_initial_range.x.1", 4.0},
+    {"plot_initial_range.y.0", -2.6},
+    {"plot_initial_range.y.1", 2.6},
     {"dividing_streamline_width", 2.4},
     {"arrow_size_px", 6.5},
     {"wall_width", 3.0},
     {"wall_hatch_count", 70.0},
+    {"selection_glow.0.0", 26.0},
+    {"selection_glow.0.1", 28.0},
+    {"selection_glow.1.0", 17.0},
+    {"selection_glow.1.1", 55.0},
+    {"selection_glow.2.0", 9.0},
+    {"selection_glow.2.1", 95.0},
     {"pick_radius_px", 10.0},
     {"stagnation_label_offset_px", 14.0},
+};
+
+inline const MarkerStyle MARKER_STYLES[] = {
+    {"source", "o", 11.0, true},
+    {"vortex", "o", 18.0, false},
+    {"doublet", "d", 13.0, true},
+    {"sector", "s", 9.0, true},
+    {"stagnation", "stagnation", 15.0, false},
+    {"default", "x", 10.0, true},
 };

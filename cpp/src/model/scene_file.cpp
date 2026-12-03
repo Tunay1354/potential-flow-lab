@@ -11,6 +11,7 @@
 #include <fstream>
 #include <functional>
 #include <sstream>
+#include <system_error>
 
 namespace flowy::model {
 
@@ -135,7 +136,7 @@ void saveScene(const std::filesystem::path &path, const SceneDocument &doc) {
         if (f)
             f.write(text.data(), std::streamsize(text.size()));
         if (!f) {
-            const std::string why = std::strerror(errno);
+            const std::string why = std::generic_category().message(errno);
             f.close();
             std::filesystem::remove(tmp, ec);
             throw SceneFileError("Could not save " + q(fileName(path)) + ": " + why);
@@ -311,7 +312,7 @@ SceneDocument loadScene(const std::filesystem::path &path) {
     const std::string name = fileName(path);
     std::ifstream f(path, std::ios::binary);
     if (!f)
-        throw SceneFileError("Could not open " + q(name) + ": " + std::strerror(errno));
+        throw SceneFileError("Could not open " + q(name) + ": " + std::generic_category().message(errno));
     std::stringstream buf;
     buf << f.rdbuf();
     std::string text = buf.str();

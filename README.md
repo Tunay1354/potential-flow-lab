@@ -24,19 +24,29 @@ MSVC 2022 64-bit** (resmi Qt installer, `C:\Qt`).
    kalır). "Flowy 1.x (Python)" seçeneği eski programı açar.
 4. VS Code'suz: repo klasöründe **`run-flowy2.bat`**'a çift tıkla (aynı derleme + açma).
 5. C++ testleri: Ctrl+Shift+P → "Tasks: Run Task" → **Flowy 2.0: tests**.
+6. Akıcılık ölçümü (V2-04'ten): Run and Debug'da **"Flowy 2.0: benchmark (screen refresh)"** veya **"(unlimited)"** →
+   ~2 dk kendi kendine pan / zoom yapar (fareye dokunma), sonuç penceresi + `C:\flowy-build\benchmark-*.json`.
+   Program içinde: **Help → Smoothness benchmark…**; hareket ederken **F3** = frame rate meter.
+
+Şu anki 2.0 penceresi (V2-04): ahşap header + menüler, "engine room" kartında OpenGL plot (sol sürükle = pan,
+tekerlek / sağ sürükle = zoom, **F** = Fit, zoom 10 000× limitli; grid, eksenler, elemanların sembolleri ve duvarlar —
+akış çizgileri V2-05'te), preset seçici, sahnenin elemanları + scene check, **View → Frame rate**: ekranın yenileme
+hızı (vsync) / Unlimited. Komut satırı: `Flowy [sahne.pflow] [--theme dark] [--fps unlimited] [--fps-meter]
+[--view x0,x1,y0,y1] [--benchmark DOSYA [--seconds S] [--quit]] [--screenshot DOSYA]`.
 
 | Klasör / dosya | İçerik |
 |---|---|
 | `cpp/CMakeLists.txt`, `cpp/CMakePresets.json` | C++ projesi; `windows-dev` (onun PC'si), `linux-dev` (sunucu), `windows-ci` |
-| `cpp/src/` | `main.cpp`, `app_info.h` (isim / sürüm), `theme/` (renkler, fontlar, boyutlar), `chrome/` (header), `render/` (OpenGL), `window/` |
+| `cpp/src/` | `main.cpp`, `app_info.h` (isim / sürüm), `theme/` (renkler, fontlar, boyutlar, eleman sembolleri), `chrome/` (header), `window/` (pencere; `window_host` = Frame rate değişince pencereyi yeniden kurar) |
+| `cpp/src/plot/` | plot motoru: `view` (görünüm double'da, Fit, zoom limitleri), `ticks` (pyqtgraph eksenleri), `grid` (shader'daki data grid), `wall_geometry` (1.x `app/geometry.py`), `frame_meter` + `frame_hud` (F3), `plot_widget` (OpenGL: her kare baştan) |
 | `cpp/src/physics/` | elemanlar, superposition, sahne kontrolü (Qt'siz; 1.x `physics/`'in C++ hali) |
 | `cpp/src/model/` | `.pflow` okuma / yazma (1.x ile byte byte aynı), JSON |
-| `cpp/src/dev/` | 2.0 bitene kadar: 1.x ile karşılaştırma (Help → Compare with 1.x) |
+| `cpp/src/dev/` | 2.0 bitene kadar: 1.x ile karşılaştırma (Help → Compare with 1.x), smoothness benchmark (Help → Smoothness benchmark) |
 | `cpp/tests/golden/`, `cpp/tools/make_golden.py` | 1.x'in hesapladığı referans sonuçlar (C++ testleri bunlarla karşılaştırır); `python cpp/tools/make_golden.py` yeniden üretir |
 | `cpp/tests/` | C++ testleri (Qt Test, `ctest`) |
 | `cpp/tools/gen_theme.py` | 1.x'in `app/theme.py`'sinden `cpp/src/theme/theme_data.inc`'i üretir (tema değişince çalıştır) |
 | `Flowy.code-workspace`, `run-flowy2.bat` | VS Code ayarları (F5) / VS Code'suz derle + aç |
-| `.github/workflows/v2-cpp.yml` | `v2`'ye her C++ push'unda Windows'ta derleme + test (GitHub'da yeşil / kırmızı) |
+| `.github/workflows/v2-cpp.yml` | `v2`'ye her C++ push'unda Windows'ta derleme (GitHub'da yeşil / kırmızı; testler sunucuda ve onun PC'sinde, V2-02a) |
 
 ## Kurulum (Windows, VS Code) — bir kez
 

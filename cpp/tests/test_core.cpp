@@ -3,7 +3,11 @@
 #include "app_info.h"
 #include "system_info.h"
 #include "theme/theme.h"
+#include "dev/compare_1x.h"
+#include "model/scene_file.h"
+#include "plot/plot_widget.h"
 #include "window/main_window.h"
+#include "window/window_host.h"
 
 #include <QFontDatabase>
 #include <QFontInfo>
@@ -77,6 +81,31 @@ private slots:
         QVERIFY(!w.theme().isDark());
         QVERIFY(w.infoText().contains(QStringLiteral("Qt")));
         QVERIFY(w.infoText().contains(QString::fromUtf8(app_info::APP_VERSION)));
+    }
+
+    void frameRateSettingMakesANewWindowWithTheSameScene() {
+        // View → Frame rate: a new window made with the other swap interval; scene, view, theme and meter stay
+        loadBundledFonts();
+        WindowHost::setFrameRate(false);
+        WindowHost host(QStringLiteral("dark"));
+        host.window()->openScene(QString::fromUtf8(dev::repoDir().c_str())
+                                 + QStringLiteral("/presets/4 Walls/02_source_in_corner.pflow"));
+        host.window()->plot()->setView({0.5, 1.5, 0.25, 0.75});
+        host.window()->plot()->setHudVisible(true);
+        const plot::Rect view = host.window()->plot()->viewModel().target();
+        host.reopen(true, false);                           // (false: the tests never write the settings)
+        QVERIFY(host.window() != nullptr);
+        QVERIFY(WindowHost::unlimitedNow());
+        QCOMPARE(host.window()->plot()->viewModel().target(), view);
+        QVERIFY(host.window()->scene() != nullptr);
+        QCOMPARE(int(host.window()->scene()->elements.size()), 3);
+        QCOMPARE(int(host.window()->plot()->elements().size()), 3);
+        QVERIFY(host.window()->theme().isDark());
+        QVERIFY(host.window()->plot()->hudVisible());
+        QVERIFY(host.window()->infoText().contains(QStringLiteral("unlimited")));
+        host.reopen(false, false);
+        QVERIFY(!WindowHost::unlimitedNow());
+        QVERIFY(host.window()->infoText().contains(QStringLiteral("screen refresh")));
     }
 };
 

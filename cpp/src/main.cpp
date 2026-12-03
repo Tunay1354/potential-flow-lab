@@ -1,13 +1,20 @@
-// main.cpp — Flowy 2.0 (C++). Run: Flowy [scene.pflow] [--theme light|dark] [--screenshot FILE [--after-ms N]]
+// main.cpp — Flowy 2.0 (C++). Run:
+//   Flowy [scene.pflow] [--theme light|dark] [--fps screen|unlimited]
+//         [--screenshot FILE [--after-ms N]]          a picture of the window, then quit (checks)
+//         [--benchmark FILE [--seconds S] [--quit]]   the smoothness benchmark (Help → Smoothness benchmark)
 #include "app_info.h"
 #include "system_info.h"
 #include "theme/theme.h"
+#include "plot/plot_widget.h"
 #include "window/main_window.h"
+#include "window/window_host.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
-#include <QSurfaceFormat>
+#include <QPixmap>
+#include <QScreen>
 #include <QTimer>
+
 
 #ifdef Q_OS_WIN
 // Laptops with two graphics cards: ask the driver for the strong one (NVIDIA Optimus / AMD PowerXpress). 1.x needed
@@ -19,14 +26,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #endif
 
 int main(int argc, char **argv) {
-    // OpenGL 3.3 core for every view; swap interval 1 = frames in step with the screen (vsync)
-    QSurfaceFormat fmt;
-    fmt.setRenderableType(QSurfaceFormat::OpenGL);
-    fmt.setVersion(3, 3);
-    fmt.setProfile(QSurfaceFormat::CoreProfile);
-    fmt.setSwapInterval(1);
-    QSurfaceFormat::setDefaultFormat(fmt);
-
+    flowy::WindowHost::setFrameRate(false);   // (before QApplication: the default for every surface)
     QApplication app(argc, argv);
     QApplication::setApplicationName(QString::fromUtf8(flowy::app_info::APP_NAME));
     QApplication::setApplicationVersion(QString::fromUtf8(flowy::app_info::APP_VERSION));
@@ -39,32 +39,67 @@ int main(int argc, char **argv) {
     args.addVersionOption();
     QCommandLineOption themeOpt(QStringLiteral("theme"), QStringLiteral("light or dark"), QStringLiteral("name"),
                                 QStringLiteral("light"));
+    QCommandLineOption fpsOpt(QStringLiteral("fps"),
+                              QStringLiteral("screen (vsync) or unlimited, for this run (default: View → Frame rate)"),
+                              QStringLiteral("mode"));
     QCommandLineOption shotOpt(QStringLiteral("screenshot"),
                                QStringLiteral("save a picture of the window to FILE and quit (checks)"),
                                QStringLiteral("file"));
     QCommandLineOption afterOpt(QStringLiteral("after-ms"), QStringLiteral("wait this long before the screenshot"),
                                 QStringLiteral("ms"), QStringLiteral("2500"));
-    args.addOptions({themeOpt, shotOpt, afterOpt});
+    QCommandLineOption benchOpt(QStringLiteral("benchmark"),
+                                QStringLiteral("run the smoothness benchmark, results to FILE (JSON)"),
+                                QStringLiteral("file"));
+    QCommandLineOption secondsOpt(QStringLiteral("seconds"), QStringLiteral("benchmark: seconds per row"),
+                                  QStringLiteral("s"), QStringLiteral("3"));
+    QCommandLineOption quitOpt(QStringLiteral("quit"), QStringLiteral("benchmark: quit at the end (no window)"));
+    QCommandLineOption viewOpt(QStringLiteral("view"), QStringLiteral("show this region: x0,x1,y0,y1 (checks)"),
+                               QStringLiteral("x0,x1,y0,y1"));
+    QCommandLineOption meterOpt(QStringLiteral("fps-meter"), QStringLiteral("start with the frame rate meter (F3) on"));
+    args.addOptions({themeOpt, fpsOpt, shotOpt, afterOpt, benchOpt, secondsOpt, quitOpt, viewOpt, meterOpt});
     args.addPositionalArgument(QStringLiteral("scene"), QStringLiteral("a .pflow scene to open"),
                                QStringLiteral("[scene.pflow]"));
     args.process(app);
 
+    bool unlimited = flowy::WindowHost::savedUnlimited();
+    if (args.isSet(fpsOpt))
+        unlimited = args.value(fpsOpt).compare(QStringLiteral("unlimited"), Qt::CaseInsensitive) == 0;
+    flowy::WindowHost::setFrameRate(unlimited);
+
     flowy::loadBundledFonts();
     QApplication::setFont(flowy::makeFont("families", flowy::fontSize("size_pt")));
 
-    flowy::MainWindow window(args.value(themeOpt));
+    flowy::WindowHost host(args.value(themeOpt));    // (View → Frame rate makes a new window: host.window())
     if (!args.positionalArguments().isEmpty())
-        window.openScene(args.positionalArguments().first());
+        host.window()->openScene(args.positionalArguments().first());
+    if (args.isSet(viewOpt)) {
+        const QStringList v = args.value(viewOpt).split(QLatin1Char(','));
+        if (v.size() == 4)
+            host.window()->plot()->setView({v[0].toDouble(), v[1].toDouble(), v[2].toDouble(), v[3].toDouble()});
+    }
+    if (args.isSet(meterOpt))
+        host.window()->setMeterOn(true);
     if (args.isSet(shotOpt)) {
-        window.resize(1536, 830);                          // the owner's screen (1920 × 1080 at 125 %)
-        window.show();
+        host.window()->resize(1536, 830);                  // the owner's screen (1920 × 1080 at 125 %)
+        host.window()->show();
         const QString file = args.value(shotOpt);
-        QTimer::singleShot(args.value(afterOpt).toInt(), &app, [&] {
-            window.grab().save(file);
+        QTimer::singleShot(args.value(afterOpt).toInt(), &app, [&, file] {
+            // what is on the screen (QWidget::grab() would paint the plot's overlay under its OpenGL picture)
+            QScreen *screen = host.window()->screen();
+            const QPixmap shot = screen ? screen->grabWindow(host.window()->winId()) : host.window()->grab();
+            shot.save(file);
             app.quit();
         });
     } else {
-        window.showMaximized();
+        host.window()->showMaximized();
+    }
+    if (args.isSet(benchOpt)) {
+        const QString file = args.value(benchOpt);
+        const double seconds = args.value(secondsOpt).toDouble();
+        const bool quit = args.isSet(quitOpt);
+        QTimer::singleShot(1500, &app, [&, file, seconds, quit] {   // (the graphics card is up by then)
+            host.window()->runBenchmark(file, seconds > 0 ? seconds : 3.0, quit);
+        });
     }
     return app.exec();
 }

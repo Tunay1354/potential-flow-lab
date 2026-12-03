@@ -1,5 +1,5 @@
 // system_info.h — what the program runs on: compiler, build type, Qt, processor threads, screen.
-// (The graphics card is only known once OpenGL is up: render/gl_test_view.h reports it.)
+// (The graphics card is only known once OpenGL is up: plot/plot_widget.h reports it.)
 #pragma once
 
 #include <QString>
