@@ -18,20 +18,40 @@ bool imagesNeeded(const Scene &elements) {
     return wall || (sector && flows > 1);
 }
 
-cplx complexVelocity(const Scene &elements, cplx z) {
+cplx complexVelocity(const ImageSystem &system, cplx z) {
     cplx w = 0.0;
-    for (const Element &e : elements)
-        if (e.enabled && !e.isBoundary())
-            w += complexVelocity(e, z);
+    for (const Flow &f : system.flows)
+        w += flowVelocity(f, z);
     return w;
 }
 
+cplx complexPotential(const ImageSystem &system, cplx z) {
+    cplx F = 0.0;
+    for (const Flow &f : system.flows)
+        F += flowPotential(f, z);
+    return F;
+}
+
+cplx complexVelocity(const Scene &elements, cplx z) {
+    if (!imagesNeeded(elements)) {               // (no images: the elements themselves, no image system made)
+        cplx w = 0.0;
+        for (const Element &e : elements)
+            if (e.enabled && !e.isBoundary())
+                w += complexVelocity(e, z);
+        return w;
+    }
+    return complexVelocity(buildImageSystem(elements), z);
+}
+
 cplx complexPotential(const Scene &elements, cplx z) {
-    cplx f = 0.0;
-    for (const Element &e : elements)
-        if (e.enabled && !e.isBoundary())
-            f += complexPotential(e, z);
-    return f;
+    if (!imagesNeeded(elements)) {
+        cplx f = 0.0;
+        for (const Element &e : elements)
+            if (e.enabled && !e.isBoundary())
+                f += complexPotential(e, z);
+        return f;
+    }
+    return complexPotential(buildImageSystem(elements), z);
 }
 
 std::optional<double> referenceSpeed(const Scene &elements) {

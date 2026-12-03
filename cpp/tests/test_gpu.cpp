@@ -64,9 +64,22 @@ private slots:
         const physics::Scene wedge{make(T::Sector, {{"V", -0.7}, {"x0", 0.5}, {"theta1", 20.0}, {"theta2", 50.0}})};
         const physics::Scene c270{make(T::Sector, {{"V", 1.0}, {"theta1", 0.0}, {"theta2", 270.0}})};
         const physics::Scene plate{make(T::Sector, {{"V", 1.0}, {"theta1", 0.0}, {"theta2", 360.0}})};
+        const physics::Scene corner60{make(T::Source, {{"m", 1.0}, {"x0", 1.0}, {"y0", 0.4}}),
+                                      make(T::Wall, {{"theta_w", 0.0}, {"side", 0}}),
+                                      make(T::Wall, {{"theta_w", 60.0}, {"side", 1}})};
+        const physics::Scene channel{make(T::Uniform, {{"V", 1.0}}), make(T::Vortex, {{"Gamma", 2.0}, {"x0", 0.3}, {"y0", 0.2}}),
+                                     make(T::Doublet, {{"mu", 0.3}, {"x0", -1.0}, {"y0", -0.3}}),
+                                     make(T::Wall, {{"yw", -1.0}, {"side", 0}}), make(T::Wall, {{"yw", 1.0}, {"side", 1}})};
+        const physics::Scene box{make(T::Doublet, {{"mu", 0.3}, {"x0", 0.2}}), make(T::Vortex, {{"Gamma", -2.0}}),
+                                 make(T::Source, {{"m", 1.0}, {"x0", -1.0}, {"y0", 0.5}}),
+                                 make(T::Source, {{"m", -1.0}, {"x0", 1.2}, {"y0", -0.4}}),
+                                 make(T::Wall, {{"yw", -1.05}, {"side", 0}}), make(T::Wall, {{"yw", 1.05}, {"side", 1}}),
+                                 make(T::Wall, {{"xw", -1.78}, {"theta_w", 90.0}, {"side", 1}}),
+                                 make(T::Wall, {{"xw", 1.78}, {"theta_w", 90.0}, {"side", 0}})};
         const std::vector<std::pair<const char *, physics::Scene>> scenes{
             {"lifting cylinder", lifting}, {"half body", half}, {"spiral", spiral},
-            {"wedge 30", wedge},           {"corner 270", c270}, {"plate", plate}};
+            {"wedge 30", wedge},           {"corner 270", c270}, {"plate", plate},
+            {"source in a 60° corner", corner60}, {"channel", channel}, {"box", box}};
         const int W = 360, H = 220;
         StreamRenderer renderer;
         QString error;
@@ -77,7 +90,9 @@ private slots:
         QOpenGLExtraFunctions *gl = ctx_.extraFunctions();
         for (const auto &[name, scene] : scenes) {
             for (const Rect &view : {fitRange(scene), Rect{0.6, 0.62, 0.35, 0.362}, Rect{-300, 300, -180, 180},
-                                     Rect{1e5 - 4e-4, 1e5 + 4e-4, 3e4 - 2.4e-4, 3e4 + 2.4e-4}}) {
+                                     Rect{1e5 - 4e-4, 1e5 + 4e-4, 3e4 - 2.4e-4, 3e4 + 2.4e-4},
+                                     Rect{0.9 - 2e-4, 0.9 + 2e-4, 0.6 - 1.2e-4, 0.6 + 1.2e-4},
+                                     Rect{1e5 - 2e-4, 1e5 + 2e-4, 0.3 - 1.2e-4, 0.3 + 1.2e-4}}) {
                 View v;
                 v.setPixelSize(W, H);
                 v.setTarget(view);
@@ -108,6 +123,47 @@ private slots:
                                         .arg(QString::fromLatin1(name)).arg(view.x0).arg(view.x1).arg(bad).arg(mean)));
             }
         }
+        renderer.release();
+    }
+
+    void dynamicResolutionDrawsTheSameLines() {
+        // half the resolution, stretched: the same lines, a little softer (compared with the sharp twin, loosely)
+        if (!ready_)
+            QSKIP("no OpenGL 3.3 here (offscreen test platform)");
+        using T = ElementType;
+        const physics::Scene half{make(T::Uniform, {{"V", 1.0}, {"alpha", 20.0}}), make(T::Source, {{"m", 2.0}})};
+        const int W = 360, H = 220;
+        StreamRenderer renderer;
+        QString error;
+        QVERIFY2(renderer.init(error), qPrintable(error));
+        QOpenGLFramebufferObjectFormat ff;
+        ff.setInternalTextureFormat(GL_RGBA32F);
+        QOpenGLFramebufferObject fbo(W, H, ff);
+        QOpenGLExtraFunctions *gl = ctx_.extraFunctions();
+        View v;
+        v.setPixelSize(W, H);
+        v.setTarget(fitRange(half));
+        StreamSettings st;
+        st.lineWidth = 2.6;                                   // (wide lines: softening matters less)
+        const StreamFrame f = prepareStream(half, v, st);
+        fbo.bind();
+        gl->glClearColor(0, 0, 0, 0);
+        gl->glClear(GL_COLOR_BUFFER_BIT);
+        renderer.drawScaled(f, 0, 0, W, H, float(W), float(H), 1.0f, QColor(255, 255, 255), 0.5f, fbo.handle());
+        std::vector<float> rgba(size_t(W) * H * 4);
+        gl->glReadPixels(0, 0, W, H, GL_RGBA, GL_FLOAT, rgba.data());
+        fbo.release();
+        double gpuInk = 0, cpuInk = 0, overlap = 0;
+        for (int row = 0; row < H; ++row)
+            for (int x = 0; x < W; ++x) {
+                const float g = rgba[(size_t(row) * W + x) * 4 + 3];
+                const float c = streamCoverage(f, x + 0.5f, float(H - 1 - row) + 0.5f, float(W), float(H), 1.0f);
+                gpuInk += g;
+                cpuInk += c;
+                overlap += std::min(g, c);
+            }
+        QVERIFY2(std::abs(gpuInk - cpuInk) < 0.25 * cpuInk && overlap > 0.5 * cpuInk,
+                 qPrintable(QStringLiteral("ink %1 vs %2, overlap %3").arg(gpuInk).arg(cpuInk).arg(overlap)));
         renderer.release();
     }
 };

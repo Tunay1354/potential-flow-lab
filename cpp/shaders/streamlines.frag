@@ -18,6 +18,7 @@ uniform float u_base;
 uniform float u_smin;        // logical px
 uniform float u_floor;       // slowest speed counted (normalised)
 uniform float u_width;       // line width, logical px
+uniform float u_minLine;     // at least this wide (device px): 0, or ~1.2 when drawn at a lowered resolution
 uniform vec3 u_color;
 
 const float PI = 3.14159265358979;
@@ -45,6 +46,29 @@ float expm1S(float x) {
 float sinS(float b) {
     if (abs(b) < 1e-2) { float b2 = b * b; return b * (1.0 - b2 / 6.0 * (1.0 - b2 / 20.0)); }
     return sin(b);
+}
+float sinhS(float y) {
+    if (abs(y) < 1e-2) return y * (1.0 + y * y / 6.0);
+    return 0.5 * (exp(y) - exp(-y));
+}
+vec2 csin(vec2 v) { return vec2(sinS(v.x) * cosh(v.y), cos(v.x) * sinhS(v.y)); }
+vec2 ccos(vec2 v) { return vec2(cos(v.x) * cosh(v.y), -sinS(v.x) * sinhS(v.y)); }
+vec2 cexpF(vec2 v) { float m = exp(v.x); return vec2(m * cos(v.y), m * sin(v.y)); }
+vec2 clogF(vec2 v) { return vec2(log(length(v)), atan2s(v.y, v.x)); }
+vec2 stableCotF(vec2 u) {                        // physics::stableCot in float (|q| <= 1: no overflow)
+    bool up = u.y > 0.0;
+    vec2 q = cexpF(up ? vec2(-2.0 * u.y, 2.0 * u.x) : vec2(2.0 * u.y, -2.0 * u.x));
+    vec2 a = up ? vec2(q.x + 1.0, q.y) : vec2(1.0 + q.x, q.y);
+    vec2 b = up ? vec2(q.x - 1.0, q.y) : vec2(1.0 - q.x, -q.y);
+    vec2 r = cdiv(a, b);
+    return vec2(-r.y, r.x);
+}
+vec2 stableLogSinF(vec2 u) {
+    bool up = u.y > 0.0;
+    vec2 q = cexpF(up ? vec2(-2.0 * u.y, 2.0 * u.x) : vec2(2.0 * u.y, -2.0 * u.x));
+    vec2 w = up ? vec2(q.x - 1.0, q.y) : vec2(1.0 - q.x, -q.y);
+    vec2 l = clogF(vec2(0.5 * w.y, -0.5 * w.x));
+    return up ? vec2(u.y + l.x, -u.x + l.y) : vec2(-u.y + l.x, u.x + l.y);
 }
 vec4 tex(int i, int k) { return texelFetch(u_elems, ivec2(4 * i + k, 0), 0); }
 
@@ -110,6 +134,35 @@ void main() {
             float mag = sgn * exp(logNV + (n - 1.0) * logr);
             w = cmul(rot, vec2(mag * cos((n - 1.0) * th), mag * sin((n - 1.0) * th)));
             if (th < -1e-6 || th > beta + 1e-6) fluid = false;
+        } else if (type >= 5 && type <= 7) {               // one copy of a channel's row (closed form)
+            vec4 t2 = tex(i, 2);
+            vec2 coef = t1.xy, sc = t1.zw;
+            bool doublet = type == 7;
+            vec2 cotu;
+            if (far) {                                     // (rows: relative to the view centre)
+                vec2 K = t2.xy;
+                vec2 v = cmul(sc, p);
+                vec2 sv = csin(v), cv = ccos(v);
+                vec2 den = cmul(K, sv) + cv;
+                cotu = cdiv(cmul(K, cv) - sv, den);
+                if (doublet) {
+                    vec2 g = cdiv(cmul(vec2(1.0, 0.0) + cmul(K, K), sv), den);
+                    psi = -cmul(coef, g).y;
+                } else {
+                    vec2 sh = csin(0.5 * v);
+                    vec2 E = -2.0 * cmul(sh, sh) + cmul(K, sv);
+                    vec2 lg = vec2(0.5 * log1pS(2.0 * E.x + E.x * E.x + E.y * E.y), atanNear1(E.y, 1.0 + E.x));
+                    psi = cmul(coef, lg).y;
+                }
+            } else {
+                vec2 u = cmul(sc, z);
+                cotu = stableCotF(u);
+                psi = doublet ? cmul(coef, cotu).y : cmul(coef, stableLogSinF(u)).y;
+            }
+            vec2 cs = cmul(coef, sc);
+            w = doublet ? -cmul(cs, vec2(1.0, 0.0) + cmul(cotu, cotu)) : cmul(cs, cotu);
+        } else if (type == 8) {                            // a wall: no lines on its solid side
+            if (t0.z + p.x * t1.x + p.y * t1.y < 0.0) fluid = false;
         }
         psiSum += psi;
         wSum += w;
@@ -126,7 +179,7 @@ void main() {
     float r1 = v - s1 * floor(v / s1);
     float dEven = min(r1, s1 - r1), dOdd = abs(r1 - 0.5 * s1);
     float toPx = u_dpr / (max(speed, 1e-30) * u_upp);
-    float lw = u_width * u_dpr;
+    float lw = max(u_width * u_dpr, u_minLine);
     float covE = clamp(0.5 * lw + 0.5 - dEven * toPx, 0.0, 1.0);
     float g = clamp((frac - 0.35) / 0.65, 0.0, 1.0);
     float fade = 1.0 - g * g * (3.0 - 2.0 * g);

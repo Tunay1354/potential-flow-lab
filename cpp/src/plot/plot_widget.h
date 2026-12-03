@@ -27,6 +27,8 @@
 #include <vector>
 
 class QOpenGLShaderProgram;
+class QOpenGLTimerQuery;
+class QTimer;
 class QOpenGLVertexArrayObject;
 class QPainter;
 
@@ -44,6 +46,10 @@ namespace plot {
 
 class FrameHud;
 class StreamRenderer;
+
+inline constexpr double RES_BUDGET_SHARE = 0.55;   // the streamlines may take this share of a frame at the screen's rate
+inline constexpr double RES_MIN_SCALE = 0.35;      // never fewer pixels than this (per side)
+inline constexpr int RES_STILL_MS = 150;            // standing still this long: one frame at full resolution
 
 class PlotWidget : public QOpenGLWidget, protected QOpenGLExtraFunctions {
     Q_OBJECT
@@ -87,6 +93,11 @@ public:
     void setStreamlinesShown(bool on);
     bool streamlinesShown() const { return showStreamlines_; }
 
+    // dynamic resolution: the share of the data area's pixels the streamlines were drawn at in the last frame (1 =
+    // all), and the GPU time of the last measured streamline pass (ms; −1 = not measured)
+    double resolutionScale() const { return lastScale_; }
+    double streamPassMs() const { return lastPassMs_; }
+
 signals:
     void gpuReady(const flowy::GpuInfo &info);
     void viewChanged();
@@ -125,6 +136,7 @@ private:
     bool dataViewport(int &vx, int &vy, int &vw, int &vh) const;   // the data area in GL device pixels
     void drawGrid();
     void drawStreamlines();
+    void readStreamTimer();
     void drawElements(QPainter &p);
     void drawWalls(QPainter &p, const Rect &r);
     void drawMarkers(QPainter &p);
@@ -136,6 +148,7 @@ private:
 
     const Theme *theme_ = nullptr;
     physics::Scene elements_;
+    physics::ImageSystem images_;               // the elements' wall images (worked out when the scene changes)
     std::pair<double, double> sceneLimits_{0.0, 1e300};
     ZoomLimit atLimit_ = ZoomLimit::None;
     View view_;
@@ -146,6 +159,13 @@ private:
     GpuInfo gpu_;
     std::unique_ptr<QOpenGLShaderProgram> grid_;
     std::unique_ptr<StreamRenderer> streams_;
+    std::unique_ptr<QOpenGLTimerQuery> timer_;
+    bool timerBusy_ = false;
+    float timerScale_ = 1.0f;
+    double resScale_ = 1.0, lastScale_ = 1.0, lastPassMs_ = -1.0;
+    double forcedScale_ = 0.0;                 // > 0: always this scale (FLOWY_RES_SCALE, checks on the server)
+    bool sharpFrame_ = false;
+    QTimer *stillTimer_ = nullptr;
     StreamSettings streamSettings_;
     bool showStreamlines_ = true;
     QString streamWhy_;                 // why there are no streamlines (shown on the plot)

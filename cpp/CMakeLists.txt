@@ -23,6 +23,7 @@ endif()
 # ---------------------------------------------------------------------------------------------- physics (no Qt)
 add_library(flowy_physics STATIC
     src/physics/element.h src/physics/element.cpp
+    src/physics/images.h src/physics/images.cpp
     src/physics/field.h src/physics/field.cpp
     src/physics/validation.h src/physics/validation.cpp
 )

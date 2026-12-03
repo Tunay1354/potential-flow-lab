@@ -354,7 +354,8 @@ std::vector<cplx> markerPoints(const Element &e) {
 std::optional<cplx> freestreamVelocity(const Element &e) {
     if (e.type != ElementType::Uniform)
         return std::nullopt;
-    return std::conj(e.v[P::U_V] * std::exp(cplx(0, -radians(e.v[P::U_ALPHA]))));
+    // (V as a complex number, as NumPy multiplies: the sign of a zero imaginary part matches 1.x, e.g. "α = -0°")
+    return std::conj(cplx(e.v[P::U_V], 0.0) * std::exp(cplx(0, -radians(e.v[P::U_ALPHA]))));
 }
 
 }  // namespace flowy::physics

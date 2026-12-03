@@ -203,6 +203,48 @@ void compareView(const Value &view, Report &r) {
     r.parts.push_back(walls);
 }
 
+void compareImages(const Value &data, Report &r) {
+    Comparison sys;
+    sys.what = "Wall images: the image system (terms, closed, rows, messages)";
+    Comparison vals;
+    vals.what = "Wall images: velocity w and potential F at fluid points (80 scenes)";
+    double worst = 0.0;
+    for (const Value &c : arr(data, "cases")) {
+        const std::string name = c.find("name")->text;
+        Scene scene;
+        for (const Value &e : arr(c, "elements"))
+            scene.push_back(elementOf(e));
+        const ImageSystem s = buildImageSystem(scene);
+        const Value &want = *c.find("system");
+        ++sys.checked;
+        bool same = int(s.flows.size()) == int(want.find("flows")->number) && s.nImages == int(want.find("images")->number)
+                    && s.closed == want.find("closed")->b && s.periodic == want.find("periodic")->b
+                    && s.issues.size() == arr(want, "issues").size();
+        for (size_t k = 0; same && k < s.issues.size(); ++k)
+            same = s.issues[k].message == arr(want, "issues")[k].find("message")->text
+                   && severityName(s.issues[k].severity) == arr(want, "issues")[k].find("severity")->text;
+        if (!same)
+            fail(sys, name + ": " + std::to_string(s.flows.size()) + " terms, " + std::to_string(s.nImages)
+                          + " images" + (s.issues.empty() ? std::string() : ", \"" + s.issues[0].message + "\""));
+        const auto &pts = arr(c, "points");
+        for (size_t k = 0; k < pts.size(); ++k) {
+            const cplx z = cplxOf(pts[k]);
+            const double tw = arr(c, "w_terms")[k].number + 1e-300, tf = arr(c, "F_terms")[k].number + 1e-300;
+            const double dw = std::abs(complexVelocity(s, z) - cplxOf(arr(c, "w")[k])) / tw;
+            const double df = std::abs(complexPotential(s, z) - cplxOf(arr(c, "F")[k])) / tf;
+            worst = std::max({worst, dw, df});
+            vals.checked += 2;
+            if (!(dw <= 1e-11))
+                fail(vals, name + ": w at point " + std::to_string(k) + " differs by " + sci(dw));
+            if (!(df <= 1e-11))
+                fail(vals, name + ": F at point " + std::to_string(k) + " differs by " + sci(df));
+        }
+    }
+    vals.note = "largest difference " + sci(worst) + " of the terms' size";
+    r.parts.push_back(sys);
+    r.parts.push_back(vals);
+}
+
 }  // namespace
 
 std::string repoDir() {
@@ -373,6 +415,12 @@ Report compareWith1x() {
     if (!readJson("v204_view.json", view, r.error))
         return r;
     compareView(view, r);
+
+    // ---- V2-06: the method of images
+    Value images;
+    if (!readJson("v206_images.json", images, r.error))
+        return r;
+    compareImages(images, r);
     return r;
 }
 

@@ -8,6 +8,10 @@ v203_physics.json — V2-03: for the presets and seeded random scenes without wa
                      and doublet-alignment parts, which come in V2-06 / V2-10).
 v203_files.json   — V2-03: every preset written back by 1.x (byte for byte), and malformed files with 1.x's
                      error message or warnings.
+v206_images.json  — V2-06: the method of images: w(z) and F(z) at fluid points of scenes with walls (one wall,
+                     corners π/k, channels with 0 / 1 / 2 walls across, sectors with other elements, three walls
+                     at random), with the image system's summary (images, closed, rows) and its messages.
+                     (v203_physics' scene checks include the image-system messages since V2-06.)
 v204_view.json    — V2-04: the axes' ticks and numbers (pyqtgraph's AxisItem, as 1.x's plot shows them) for many
                      ranges / lengths; Fit and the zoom limits of presets and random scenes (canvas.fit_range,
                      scene_zoom_limits); the wall drawing geometry (app/geometry.py: fluid polygon, visible wall
@@ -115,13 +119,9 @@ def field_case(name, elements, view, rng, n=48):
 
 
 def issues_without_later_parts(elements):
-    """check_scene minus what V2-03 does not port yet: the image system (V2-06), doublet alignment (V2-10)."""
+    """check_scene minus what is not ported yet: the doublet alignment (V2-10)."""
     got = [(i.index, i.severity, i.message) for i in check_scene(elements)]
-    later = []
-    act = [e for e in elements if e.enabled]
-    if any(e.IS_BOUNDARY for e in act) or any(e.implied_walls() is not None for e in act if not e.IS_BOUNDARY):
-        later += [(None, i.severity, i.message) for i in build_image_system(elements).issues]
-    later += [(i.index, i.severity, i.message) for i in _doublet_alignment(elements)]
+    later = [(i.index, i.severity, i.message) for i in _doublet_alignment(elements)]
     for item in later:
         if item in got:
             got.remove(item)
@@ -276,6 +276,123 @@ def file_cases():
     return {"saved_with": "Flowy 1.0.0", "cases": out, "presets": presets}
 
 
+# ------------------------------------------------------------------------------------------------ images (V2-06)
+def image_case(name, elements, view, rng, n=48):
+    from physics.images import resolve
+    (x0, x1), (y0, y1) = view
+    sing = field.singular_points(elements)
+    scale = max(x1 - x0, y1 - y0)
+    pts = []
+    for _ in range(4000):
+        if len(pts) >= n:
+            break
+        z = complex(rng.uniform(x0, x1), rng.uniform(y0, y1))
+        if bool(field.fluid_mask(elements, np.array([z]))[0]) and all(abs(z - p) > 1e-3 * scale for p in sing):
+            pts.append(z)
+    flows = resolve(elements)
+    system = flows.system
+    z = np.array(pts, dtype=complex)
+    with np.errstate(all="ignore"):
+        w = field.complex_velocity(elements, z) if pts else np.zeros(0, complex)
+        F = field.complex_potential(elements, z) if pts else np.zeros(0, complex)
+        w_terms = sum((np.abs(f.complex_velocity(z)) for f in flows), np.zeros(len(pts)))
+        F_terms = sum((np.abs(f.complex_potential(z)) for f in flows), np.zeros(len(pts)))
+    return {
+        "name": name,
+        "elements": [el_json(e) for e in elements],
+        "points": [cjson(p) for p in pts],
+        "w": [cjson(c) for c in w],
+        "F": [cjson(c) for c in F],
+        "w_terms": [float(t) for t in w_terms],
+        "F_terms": [float(t) for t in F_terms],
+        "system": {"flows": len(system.flows), "images": system.n_images, "closed": system.closed,
+                   "periodic": system.periodic,
+                   "issues": [{"severity": i.severity, "message": i.message} for i in system.issues]},
+    }
+
+
+def random_inside(rng, kind, region):
+    """A random source / vortex / doublet at a point where region(z) is True."""
+    for _ in range(1000):
+        z = complex(rng.uniform(-3, 3), rng.uniform(-2.5, 2.5))
+        if region(z):
+            break
+    if kind == "source":
+        return el(kind, m=rng.choice([1.0, -1.0, 2.0, -0.5, rng.uniform(-3, 3)]), x0=z.real, y0=z.imag)
+    if kind == "vortex":
+        return el(kind, Gamma=rng.uniform(-6, 6), x0=z.real, y0=z.imag)
+    return el(kind, mu=rng.uniform(-2, 2), x0=z.real, y0=z.imag, delta=rng.uniform(-180, 180))
+
+
+def random_image_scene(rng, k):
+    """Wall arrangements the method of images handles, with random elements in the fluid."""
+    W = lambda **kw: el("wall", **kw)  # noqa: E731
+    shape = k % 6
+    if shape == 0:                                     # one wall at a random angle
+        t = rng.uniform(-180, 180)
+        walls = [W(xw=rng.uniform(-1, 1), yw=rng.uniform(-1, 1), theta_w=t, side=rng.randint(0, 1))]
+    elif shape == 1:                                   # a corner of 180°/k at a random place and angle
+        kk = rng.choice([2, 3, 4, 6])
+        t = rng.uniform(-90, 90)
+        x, y = rng.uniform(-1, 1), rng.uniform(-1, 1)
+        walls = [W(xw=x, yw=y, theta_w=t, side=0), W(xw=x, yw=y, theta_w=t + 180.0 / kk, side=1)]
+    elif shape == 2:                                   # a channel
+        t = rng.choice([0.0, 90.0, rng.uniform(-90, 90)])
+        h = rng.uniform(1.0, 3.0)
+        n = complex(-math.sin(math.radians(t)), math.cos(math.radians(t)))
+        walls = [W(xw=(-h / 2 * n).real, yw=(-h / 2 * n).imag, theta_w=t, side=0),
+                 W(xw=(h / 2 * n).real, yw=(h / 2 * n).imag, theta_w=t, side=1)]
+    elif shape in (3, 4):                              # a channel closed at one end / a rectangle
+        h, L = rng.uniform(1.0, 2.5), rng.uniform(1.5, 4.0)
+        walls = [W(xw=0.0, yw=-h / 2, theta_w=0.0, side=0), W(xw=0.0, yw=h / 2, theta_w=0.0, side=1),
+                 W(xw=-L / 2, yw=0.0, theta_w=90.0, side=1)]
+        if shape == 4:
+            walls.append(W(xw=L / 2, yw=0.0, theta_w=90.0, side=0))
+    else:                                              # three walls at random: the truncated series
+        walls = [W(xw=rng.uniform(-2, 2), yw=rng.uniform(-2, 2), theta_w=rng.uniform(-180, 180),
+                   side=rng.randint(0, 1)) for _ in range(3)]
+    region = lambda z: all(w.signed_distance(z) > 0.2 for w in walls)  # noqa: E731
+    els = list(walls)
+    kinds = [rng.choice(["source", "vortex", "doublet"]) for _ in range(rng.randint(1, 3))]
+    if shape == 4 and "source" in kinds:              # a closed box: Σm = 0 (else an error, still computed)
+        kinds.append("source")
+    for kind in kinds:
+        els.append(random_inside(rng, kind, region))
+    if shape == 4:
+        srcs = [e for e in els if e.TYPE == "source"]
+        if srcs and rng.random() < 0.8:
+            srcs[-1].m = -sum(e.m for e in srcs[:-1])
+    if shape in (0, 2) and rng.random() < 0.6:        # a free stream along the wall(s) (sometimes not: an error)
+        a = walls[0].theta_w + (0.0 if rng.random() < 0.85 else 30.0)
+        els.append(el("uniform", V=rng.uniform(0.3, 2.0), alpha=a))
+    return els
+
+
+def images_golden():
+    rng = random.Random(SEED + 6)
+    cases = []
+    for folder in sorted(os.listdir(os.path.join(ROOT, "presets"))):
+        for fn in sorted(os.listdir(os.path.join(ROOT, "presets", folder))):
+            doc = scene_file.load_scene(os.path.join(ROOT, "presets", folder, fn))
+            if needs_images(doc.elements):
+                cases.append(image_case(f"{folder}/{fn}", doc.elements, doc.view or ((-4, 4), (-3, 3)), rng))
+    for k in range(60):
+        cases.append(image_case(f"random walls {k}", random_image_scene(rng, k), ((-4, 4), (-3, 3)), rng))
+    for k in range(12):                                # a sector of 180°/k with other elements
+        beta = rng.choice([90.0, 60.0, 45.0, 180.0, 30.0])
+        t1 = rng.uniform(-90, 90)
+        sec = el("sector", V=rng.uniform(0.3, 2), x0=0.0, y0=0.0, theta1=t1, theta2=t1 + beta)
+        mid = math.radians(t1 + beta / 2)
+        z = 1.3 * complex(math.cos(mid), math.sin(mid))
+        other = el(rng.choice(["source", "vortex"]), x0=z.real, y0=z.imag)
+        cases.append(image_case(f"sector + element {k}", [sec, other], ((-3, 3), (-3, 3)), rng))
+    boxed = [el("doublet", mu=0.3, x0=0.2, y0=0.0, delta=0.0), el("vortex", Gamma=-2.0, x0=0.0, y0=0.0),
+             el("wall", xw=0.0, yw=-1.05, theta_w=0.0, side=0), el("wall", xw=0.0, yw=1.05, theta_w=0.0, side=1),
+             el("wall", xw=-1.78, yw=0.0, theta_w=90.0, side=1), el("wall", xw=1.78, yw=0.0, theta_w=90.0, side=0)]
+    cases.append(image_case("lifting cylinder boxed in by 4 walls", boxed, ((-2.2, 2.2), (-1.4, 1.4)), rng))
+    return {"cases": cases}
+
+
 # ------------------------------------------------------------------------------------------------ view (V2-04)
 def _qt_app():
     from PySide6.QtWidgets import QApplication
@@ -379,7 +496,7 @@ def render() -> dict:
     """{file name: text} of every golden file."""
     out = {}
     for fname, data in (("v203_physics.json", physics_golden()), ("v203_files.json", file_cases()),
-                        ("v204_view.json", view_golden())):
+                        ("v204_view.json", view_golden()), ("v206_images.json", images_golden())):
         out[fname] = json.dumps(data, ensure_ascii=False, indent=0, allow_nan=False) + "\n"
     return out
 

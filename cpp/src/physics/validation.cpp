@@ -119,7 +119,12 @@ std::vector<SceneIssue> checkScene(const Scene &elements) {
     if (walls.size() >= 2 && !fluidExists(walls))
         out.push_back({std::nullopt, {Severity::Error, "The walls leave no fluid region (check their fluid sides)."}});
 
-    // 4) image system checks: V2-06.   5) doublet alignment: V2-10.
+    // 4) image system (uniform flow parallel to the walls, exact / truncated images, one sector only …)
+    if (!walls.empty() || !domains.empty())
+        for (const Issue &iss : buildImageSystem(elements).issues)
+            out.push_back({std::nullopt, iss});
+
+    // 5) doublet alignment: V2-10.
 
     // 6) coincident singular points (allowed, e.g. doublet + vortex at a cylinder centre)
     for (auto [i, j] : coincidentSingularities(elements))

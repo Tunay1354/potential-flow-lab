@@ -1,11 +1,15 @@
 #include "plot/stream_gl.h"
 
 #include <QFile>
+#include <QOpenGLFramebufferObject>
 #include <QOpenGLContext>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLVertexArrayObject>
 #include <QVector2D>
 #include <QVector3D>
+
+#include <algorithm>
+#include <cmath>
 
 namespace flowy::plot {
 
@@ -26,6 +30,12 @@ bool StreamRenderer::init(QString &error) {
                     && prog_->link();
     if (!ok)
         error += QStringLiteral("streamlines.frag: ") + prog_->log().trimmed() + QLatin1Char('\n');
+    upscale_ = std::make_unique<QOpenGLShaderProgram>();
+    const bool up = upscale_->addShaderFromSourceCode(QOpenGLShader::Vertex, shaderSource("fullscreen.vert"))
+                    && upscale_->addShaderFromSourceCode(QOpenGLShader::Fragment, shaderSource("upscale.frag"))
+                    && upscale_->link();
+    if (!up)
+        error += QStringLiteral("upscale.frag: ") + upscale_->log().trimmed() + QLatin1Char('\n');
     vao_ = std::make_unique<QOpenGLVertexArrayObject>();
     vao_->create();
     gl_->glGenTextures(1, &elemTex_);
@@ -38,7 +48,7 @@ bool StreamRenderer::init(QString &error) {
         gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
     gl_->glBindTexture(GL_TEXTURE_2D, 0);
-    return ok;
+    return ok && up;
 }
 
 void StreamRenderer::release() {
@@ -46,13 +56,15 @@ void StreamRenderer::release() {
         gl_->glDeleteTextures(1, &elemTex_);
         gl_->glDeleteTextures(1, &tableTex_);
     }
+    small_.reset();
     vao_.reset();
     prog_.reset();
+    upscale_.reset();
     gl_ = nullptr;
 }
 
 void StreamRenderer::draw(const StreamFrame &f, int vx, int vy, float areaW, float areaH, float dpr,
-                          const QColor &colour) {
+                          const QColor &colour, float minLinePx) {
     if (!gl_ || !prog_ || !prog_->isLinked() || !f.draw)
         return;
     gl_->glActiveTexture(GL_TEXTURE0);
@@ -77,6 +89,7 @@ void StreamRenderer::draw(const StreamFrame &f, int vx, int vy, float areaW, flo
     prog_->setUniformValue("u_smin", f.sminPx);
     prog_->setUniformValue("u_floor", f.slowFloor);
     prog_->setUniformValue("u_width", f.lineWidthPx);
+    prog_->setUniformValue("u_minLine", minLinePx);
     prog_->setUniformValue("u_color", QVector3D(float(colour.redF()), float(colour.greenF()), float(colour.blueF())));
     {
         QOpenGLVertexArrayObject::Binder bind(vao_.get());
@@ -88,6 +101,58 @@ void StreamRenderer::draw(const StreamFrame &f, int vx, int vy, float areaW, flo
     gl_->glBindTexture(GL_TEXTURE_2D, 0);
     gl_->glActiveTexture(GL_TEXTURE0);
     gl_->glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+void StreamRenderer::drawScaled(const StreamFrame &f, int vx, int vy, int vw, int vh, float areaW, float areaH,
+                                float dpr, const QColor &colour, float scale, GLuint target) {
+    if (scale >= 0.999f || !upscale_ || !upscale_->isLinked()) {
+        gl_->glViewport(vx, vy, vw, vh);
+        draw(f, vx, vy, areaW, areaH, dpr, colour);
+        return;
+    }
+    const int sw = std::max(1, int(std::ceil(vw * scale))), sh = std::max(1, int(std::ceil(vh * scale)));
+    // one picture of the full size, kept while the plot's size stays: the lines go into its lower-left sw × sh
+    // (a new picture per scale would stall the GPU every frame)
+    if (!small_ || small_->width() != vw || small_->height() != vh) {
+        QOpenGLFramebufferObjectFormat ff;
+        ff.setInternalTextureFormat(GL_RGBA8);
+        small_ = std::make_unique<QOpenGLFramebufferObject>(vw, vh, ff);
+        gl_->glBindTexture(GL_TEXTURE_2D, small_->texture());
+        gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        gl_->glBindTexture(GL_TEXTURE_2D, 0);
+    }
+    // 1) the lines into the small picture (its pixels: scale × the device pixels, the same view)
+    small_->bind();
+    gl_->glViewport(0, 0, sw, sh);
+    gl_->glEnable(GL_SCISSOR_TEST);
+    gl_->glScissor(0, 0, std::min(vw, sw + 1), std::min(vh, sh + 1));   // (+1: the stretched edge samples clean)
+    gl_->glClearColor(0, 0, 0, 0);
+    gl_->glClear(GL_COLOR_BUFFER_BIT);
+    gl_->glDisable(GL_SCISSOR_TEST);
+    // (lines at least 1.2 small pixels wide: thinner ones would come out pale once stretched)
+    draw(f, 0, 0, areaW, areaH, dpr * float(sw) / float(vw), colour, 1.2f);
+    // 2) stretched over the data area, blended over the grid
+    gl_->glBindFramebuffer(GL_FRAMEBUFFER, target);
+    gl_->glViewport(vx, vy, vw, vh);
+    gl_->glEnable(GL_BLEND);
+    gl_->glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    upscale_->bind();
+    upscale_->setUniformValue("u_tex", 0);
+    upscale_->setUniformValue("u_origin", QVector2D(float(vx), float(vy)));
+    upscale_->setUniformValue("u_size", QVector2D(float(vw), float(vh)));
+    upscale_->setUniformValue("u_part", QVector2D(float(sw) / float(vw), float(sh) / float(vh)));
+    gl_->glActiveTexture(GL_TEXTURE0);
+    gl_->glBindTexture(GL_TEXTURE_2D, small_->texture());
+    {
+        QOpenGLVertexArrayObject::Binder bind(vao_.get());
+        gl_->glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+    gl_->glBindTexture(GL_TEXTURE_2D, 0);
+    upscale_->release();
+    gl_->glDisable(GL_BLEND);
 }
 
 }  // namespace flowy::plot

@@ -55201,6 +55201,11 @@ false
 "index": 5,
 "severity": "error",
 "message": "Vortex is outside the wedge of the sector (wedge) flow (outside the fluid)."
+},
+{
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
 }
 ]
 },
@@ -55263,6 +55268,11 @@ false
 "index": 0,
 "severity": "error",
 "message": "Doublet lies on the wall (θ_w = 45°); move it into the fluid."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = -0°) is not parallel to the wall (θ_w = 45°): V·n = 0 cannot hold far away."
 }
 ]
 },
@@ -55326,6 +55336,11 @@ false
 "index": 5,
 "severity": "error",
 "message": "Source / sink is outside the wedge of the sector (wedge) flow (outside the fluid)."
+},
+{
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
 }
 ]
 },
@@ -55432,6 +55447,11 @@ false
 "index": 1,
 "severity": "error",
 "message": "Doublet is behind the wall (θ_w = 273.4°), outside the fluid."
+},
+{
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
 }
 ]
 },
@@ -55487,7 +55507,13 @@ false
 "side": 1
 }
 ],
-"issues": []
+"issues": [
+{
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
+}
+]
 },
 {
 "name": "random check 7",
@@ -55566,6 +55592,11 @@ false
 "message": "Source / sink lies on a wall of the sector (wedge) flow; move it inside the wedge."
 },
 {
+"index": null,
+"severity": "error",
+"message": "Other elements cannot be added to a sector flow with β = 270° > 180°: its walls cannot be represented with images, so V·n = 0 would not hold."
+},
+{
 "index": 2,
 "severity": "info",
 "message": "Source / sink is at the same point as [1] Sector (wedge) flow. This is allowed (e.g. doublet + vortex of a lifting cylinder); the point itself is not plotted."
@@ -55621,7 +55652,13 @@ false
 "theta2": 270.0
 }
 ],
-"issues": []
+"issues": [
+{
+"index": null,
+"severity": "error",
+"message": "Only one sector (wedge) flow can be used at a time: each one defines its own fluid region."
+}
+]
 },
 {
 "name": "random check 12",
@@ -55687,6 +55724,11 @@ false
 "index": 1,
 "severity": "warning",
 "message": "m = 0: this element has no effect."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = 30°) is not parallel to the wall (θ_w = 45°): V·n = 0 cannot hold far away."
 }
 ]
 },
@@ -55744,6 +55786,11 @@ false
 "index": 2,
 "severity": "warning",
 "message": "V = 0: this element has no effect."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Only one sector (wedge) flow can be used at a time: each one defines its own fluid region."
 }
 ]
 },
@@ -55882,6 +55929,11 @@ false
 "message": "Source / sink lies on a wall of the sector (wedge) flow; move it inside the wedge."
 },
 {
+"index": null,
+"severity": "error",
+"message": "Other elements cannot be added to a sector flow with β = 270° > 180°: its walls cannot be represented with images, so V·n = 0 would not hold."
+},
+{
 "index": 2,
 "severity": "info",
 "message": "Source / sink is at the same point as [1] Sector (wedge) flow. This is allowed (e.g. doublet + vortex of a lifting cylinder); the point itself is not plotted."
@@ -55981,6 +56033,11 @@ false
 "index": 1,
 "severity": "error",
 "message": "Source / sink lies on a wall of the sector (wedge) flow; move it inside the wedge."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = 90°) is not parallel to the wall (θ_w = 0°): V·n = 0 cannot hold far away."
 }
 ]
 },
@@ -56016,7 +56073,23 @@ false
 "alpha": 0.0
 }
 ],
-"issues": []
+"issues": [
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = 90°) is not parallel to the wall (θ_w = -187.5°): V·n = 0 cannot hold far away."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = 90°) is not parallel to the wall (θ_w = 0°): V·n = 0 cannot hold far away."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = -0°) is not parallel to the wall (θ_w = -187.5°): V·n = 0 cannot hold far away."
+}
+]
 },
 {
 "name": "random check 22",
@@ -56071,6 +56144,11 @@ false
 "index": 4,
 "severity": "error",
 "message": "Vortex is outside the wedge of the sector (wedge) flow (outside the fluid)."
+},
+{
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
 }
 ]
 },
@@ -56111,6 +56189,11 @@ false
 "index": 0,
 "severity": "warning",
 "message": "V∞ = 0: this element has no effect."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = 30°) is not parallel to the wall (θ_w = 0°): V·n = 0 cannot hold far away."
 }
 ]
 },
@@ -56194,6 +56277,11 @@ false
 "index": 4,
 "severity": "error",
 "message": "Doublet is outside the wedge of the sector (wedge) flow (outside the fluid)."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Only one sector (wedge) flow can be used at a time: each one defines its own fluid region."
 }
 ]
 },
@@ -56324,6 +56412,11 @@ false
 "index": 0,
 "severity": "error",
 "message": "Vortex is outside the wedge of the sector (wedge) flow (outside the fluid)."
+},
+{
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
 }
 ]
 },
@@ -56384,6 +56477,11 @@ false
 "index": 2,
 "severity": "error",
 "message": "Doublet is behind the wall (θ_w = 90°), outside the fluid."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = -0°) is not parallel to the wall (θ_w = 90°): V·n = 0 cannot hold far away."
 }
 ]
 },
@@ -56448,6 +56546,11 @@ false
 "index": 2,
 "severity": "warning",
 "message": "V = 0: this element has no effect."
+},
+{
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
 }
 ]
 },
@@ -56555,6 +56658,11 @@ false
 "index": 0,
 "severity": "warning",
 "message": "V = 0: this element has no effect."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Other elements cannot be added to a sector flow with β = 270° > 180°: its walls cannot be represented with images, so V·n = 0 would not hold."
 }
 ]
 },
@@ -56589,6 +56697,11 @@ false
 "index": 1,
 "severity": "error",
 "message": "Vortex lies on a wall of the sector (wedge) flow; move it inside the wedge."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = -0°) is not parallel to the wall (θ_w = 90°): V·n = 0 cannot hold far away."
 }
 ]
 },
@@ -56678,6 +56791,11 @@ false
 "index": 2,
 "severity": "error",
 "message": "Doublet is behind the wall (θ_w = 180°), outside the fluid."
+},
+{
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
 }
 ]
 },
@@ -56740,7 +56858,13 @@ false
 "y0": 0.0
 }
 ],
-"issues": []
+"issues": [
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = -0°) is not parallel to the wall (θ_w = 90°): V·n = 0 cannot hold far away."
+}
+]
 },
 {
 "name": "random check 43",
@@ -56797,6 +56921,11 @@ false
 "index": 2,
 "severity": "error",
 "message": "Source / sink lies on a wall of the sector (wedge) flow; move it inside the wedge."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Only one sector (wedge) flow can be used at a time: each one defines its own fluid region."
 },
 {
 "index": 2,
@@ -57002,6 +57131,11 @@ false
 "index": 3,
 "severity": "error",
 "message": "Vortex is behind the wall (θ_w = 45°), outside the fluid."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = 90°) is not parallel to the wall (θ_w = 45°): V·n = 0 cannot hold far away."
 }
 ]
 },
@@ -57097,6 +57231,11 @@ false
 "index": 2,
 "severity": "error",
 "message": "Sector (wedge) flow is behind the wall (θ_w = 45°), outside the fluid."
+},
+{
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
 }
 ]
 },
@@ -57230,7 +57369,23 @@ false
 "alpha": 90.0
 }
 ],
-"issues": []
+"issues": [
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = -0°) is not parallel to the wall (θ_w = 45°): V·n = 0 cannot hold far away."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = -0°) is not parallel to the wall (θ_w = 90°): V·n = 0 cannot hold far away."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = 90°) is not parallel to the wall (θ_w = 45°): V·n = 0 cannot hold far away."
+}
+]
 },
 {
 "name": "random check 57",
@@ -57292,6 +57447,11 @@ false
 "index": 1,
 "severity": "error",
 "message": "Source / sink is outside the wedge of the sector (wedge) flow (outside the fluid)."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = 90°) is not parallel to the wall (θ_w = 135°): V·n = 0 cannot hold far away."
 }
 ]
 },
@@ -57339,6 +57499,11 @@ false
 "index": 2,
 "severity": "error",
 "message": "Vortex is behind the wall (θ_w = 90°), outside the fluid."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = -0°) is not parallel to the wall (θ_w = 90°): V·n = 0 cannot hold far away."
 }
 ]
 },
@@ -57421,6 +57586,11 @@ false
 "index": 4,
 "severity": "error",
 "message": "Doublet is outside the wedge of the sector (wedge) flow (outside the fluid)."
+},
+{
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
 }
 ]
 },
@@ -57623,6 +57793,16 @@ false
 "index": 3,
 "severity": "error",
 "message": "Source / sink is behind the wall (θ_w = 311.2°), outside the fluid."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = 90°) is not parallel to the wall (θ_w = 353.5°): V·n = 0 cannot hold far away."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = 90°) is not parallel to the wall (θ_w = 311.2°): V·n = 0 cannot hold far away."
 }
 ]
 },
@@ -57670,6 +57850,11 @@ false
 "index": 2,
 "severity": "error",
 "message": "Source / sink lies on a wall of the sector (wedge) flow; move it inside the wedge."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Only one sector (wedge) flow can be used at a time: each one defines its own fluid region."
 },
 {
 "index": 2,
@@ -57882,6 +58067,11 @@ false
 "message": "Vortex lies on a wall of the sector (wedge) flow; move it inside the wedge."
 },
 {
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
+},
+{
 "index": 3,
 "severity": "info",
 "message": "Vortex is at the same point as [2] Sector (wedge) flow. This is allowed (e.g. doublet + vortex of a lifting cylinder); the point itself is not plotted."
@@ -57951,6 +58141,11 @@ false
 "index": 1,
 "severity": "error",
 "message": "Vortex is outside the wedge of the sector (wedge) flow (outside the fluid)."
+},
+{
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
 }
 ]
 },
@@ -58002,6 +58197,11 @@ false
 "index": 3,
 "severity": "error",
 "message": "Sector (wedge) flow is behind the wall (θ_w = 70.78°), outside the fluid."
+},
+{
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
 }
 ]
 },
@@ -58062,6 +58262,11 @@ false
 "index": 3,
 "severity": "error",
 "message": "Doublet is behind the wall (θ_w = 180°), outside the fluid."
+},
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = 30°) is not parallel to the wall (θ_w = 180°): V·n = 0 cannot hold far away."
 },
 {
 "index": 3,
@@ -58140,6 +58345,11 @@ false
 "index": 5,
 "severity": "error",
 "message": "Vortex is outside the wedge of the sector (wedge) flow (outside the fluid)."
+},
+{
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
 }
 ]
 },
@@ -58176,7 +58386,13 @@ false
 "alpha": 90.0
 }
 ],
-"issues": []
+"issues": [
+{
+"index": null,
+"severity": "error",
+"message": "Uniform flow (α = 90°) is not parallel to the wall (θ_w = 45°): V·n = 0 cannot hold far away."
+}
+]
 },
 {
 "name": "random check 77",
@@ -58213,7 +58429,13 @@ false
 "side": 1
 }
 ],
-"issues": []
+"issues": [
+{
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
+}
+]
 },
 {
 "name": "random check 78",
@@ -58309,6 +58531,11 @@ false
 "message": "Vortex lies on a wall of the sector (wedge) flow; move it inside the wedge."
 },
 {
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
+},
+{
 "index": 3,
 "severity": "info",
 "message": "Vortex is at the same point as [2] Doublet. This is allowed (e.g. doublet + vortex of a lifting cylinder); the point itself is not plotted."
@@ -58395,6 +58622,11 @@ false
 "index": 5,
 "severity": "error",
 "message": "Source / sink is outside the wedge of the sector (wedge) flow (outside the fluid)."
+},
+{
+"index": null,
+"severity": "error",
+"message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
 },
 {
 "index": 5,

@@ -40,6 +40,12 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > ABSOLUTE error → far forms use short series below 1e-2 (both sides). `test_stream` = twin vs double physics;
 > `test_gpu` = GPU picture vs twin (skips on the offscreen platform; on the server run it by hand: `DISPLAY=:99
 > QT_QPA_PLATFORM=xcb ../flowy-build/linux-dev/test_gpu`; on Windows it runs natively in ctest).
+> **V2-06 notes:** `physics/images` = 1.x images.py exactly (golden `v206_images.json`); the plot builds the image
+> system once per scene (`PlotWidget::images_`). Shader types 5–7 = one copy of a channel row (relative forms with
+> K = cot(u_c) when the view < 0.05 × the period), 8 = a wall mask. Dynamic resolution = GPU timer query of the
+> streamline pass (`readStreamTimer`, budget 55 % of a frame); llvmpipe's timer does not measure the real work, so on
+> the server force it with `FLOWY_RES_SCALE=0.5`. NumPy multiplies a real by a complex as complex × complex: the sign
+> of a zero imaginary part can differ from C++'s real × complex (it showed as "α = -0°" in a message).
 
 ---------------------------------------------------------------------------------------------------------------
 ## 1. The project in one paragraph

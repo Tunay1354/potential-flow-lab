@@ -71,6 +71,12 @@ QString FrameHud::textNow() const {
     rows << QStringLiteral("<span style='color:%1'>draw %2 · %3</span>")
                 .arg(muted, paint ? QStringLiteral("%1 ms").arg(*paint, 0, 'f', 2) : QStringLiteral("—"),
                      vsync ? QStringLiteral("screen refresh") : QStringLiteral("unlimited"));
+    // the streamlines on the graphics card: their time, and the resolution while it is lowered (dynamic resolution)
+    QString lines = plot_->streamPassMs() >= 0 ? QStringLiteral("lines %1 ms on the GPU").arg(plot_->streamPassMs(), 0, 'f', 2)
+                                                : QStringLiteral("lines —");
+    if (plot_->resolutionScale() < 0.999)
+        lines += QStringLiteral(" · <b>resolution %1 %</b>").arg(qRound(100 * plot_->resolutionScale()));
+    rows << QStringLiteral("<span style='color:%1'>%2</span>").arg(muted, lines);
     return rows.join(QStringLiteral("<br>"));
 }
 

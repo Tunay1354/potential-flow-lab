@@ -57,6 +57,8 @@ private:
     int motion_ = 0;
     bool running_ = false, settling_ = false;
     double t0_ = 0.0, phaseEnd_ = 0.0;
+    double scaleSum_ = 0.0;               // dynamic resolution over the row (average scale)
+    int scaleCount_ = 0;
     plot::Rect start_;
     QJsonObject result_;
     QList<QJsonObject> rows_;

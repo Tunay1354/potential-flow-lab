@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <numbers>
 #include <random>
+#include <tuple>
 
 using namespace flowy;
 using namespace flowy::plot;
@@ -29,21 +30,27 @@ Element make(ElementType t, std::initializer_list<std::pair<const char *, double
     return e;
 }
 
-// ψ in double on the same branch as the shader (sources: the cut along sourceCutAngle)
+// ψ in double on the same branch as the shader (sources: the cut along sourceCutAngle; rows: principal log sin)
 double psiTrue(const physics::Scene &s, cplx z) {
+    const physics::ImageSystem sys = physics::buildImageSystem(s);
+    physics::Scene plain;
+    for (const physics::Flow &f : sys.flows)
+        if (!f.periodic)
+            plain.push_back(f.e);
     double psi = 0.0;
-    for (size_t i = 0; i < s.size(); ++i) {
-        const Element &e = s[i];
-        if (!e.enabled || e.type == ElementType::Wall)
-            continue;
+    for (size_t i = 0; i < plain.size(); ++i) {
+        const Element &e = plain[i];
         if (e.type == ElementType::Source) {
-            const double cut = sourceCutAngle(s, i);
+            const double cut = sourceCutAngle(plain, i);
             const cplx rot = std::exp(cplx(0, -(cut - std::numbers::pi)));
             psi += e.v[physics::P::S_M] / (2 * std::numbers::pi) * std::arg((z - e.z0()) * rot);
         } else {
             psi += physics::complexPotential(e, z).imag();
         }
     }
+    for (const physics::Flow &f : sys.flows)
+        if (f.periodic)
+            psi += physics::flowPotential(f, z).imag();
     return psi;
 }
 
@@ -75,6 +82,34 @@ std::vector<Case> cases() {
         out.push_back({name + " · far away (1e5), 10 000× in", sc,
                        {1e5 - 4e-4, 1e5 + 4e-4, 3e4 - 2.4e-4, 3e4 + 2.4e-4}});
     }
+    // with walls (method of images): one wall, corners, a channel, a rectangle, a sector with an element
+    const Element floor = make(T::Wall, {{"yw", -1.0}});
+    const physics::Scene nearWall{make(T::Uniform, {{"V", 1.0}}), make(T::Source, {{"m", 1.0}, {"y0", 0.2}}), floor};
+    const physics::Scene vortexWall{make(T::Vortex, {{"Gamma", 3.0}, {"x0", 0.4}, {"y0", -0.3}}), floor};
+    const physics::Scene corner60{make(T::Source, {{"m", 1.0}, {"x0", 1.0}, {"y0", 0.4}}),
+                                  make(T::Wall, {{"theta_w", 0.0}, {"side", 0}}),
+                                  make(T::Wall, {{"theta_w", 60.0}, {"side", 1}})};
+    const physics::Scene channel{make(T::Uniform, {{"V", 1.0}}), make(T::Vortex, {{"Gamma", 2.0}, {"x0", 0.3}, {"y0", 0.2}}),
+                                 make(T::Doublet, {{"mu", 0.3}, {"x0", -1.0}, {"y0", -0.3}}),
+                                 make(T::Wall, {{"yw", -1.0}, {"side", 0}}), make(T::Wall, {{"yw", 1.0}, {"side", 1}})};
+    const physics::Scene box{make(T::Doublet, {{"mu", 0.3}, {"x0", 0.2}}), make(T::Vortex, {{"Gamma", -2.0}}),
+                             make(T::Source, {{"m", 1.0}, {"x0", -1.0}, {"y0", 0.5}}),
+                             make(T::Source, {{"m", -1.0}, {"x0", 1.2}, {"y0", -0.4}}),
+                             make(T::Wall, {{"yw", -1.05}, {"side", 0}}), make(T::Wall, {{"yw", 1.05}, {"side", 1}}),
+                             make(T::Wall, {{"xw", -1.78}, {"theta_w", 90.0}, {"side", 1}}),
+                             make(T::Wall, {{"xw", 1.78}, {"theta_w", 90.0}, {"side", 0}})};
+    const physics::Scene sector45{make(T::Sector, {{"V", 1.0}, {"theta1", 0.0}, {"theta2", 45.0}}),
+                                  make(T::Source, {{"m", 0.5}, {"x0", 1.0}, {"y0", 0.3}})};
+    for (const auto &[name, sc, at] : std::vector<std::tuple<std::string, physics::Scene, cplx>>{
+             {"source near a wall", nearWall, {0.37, -0.6}}, {"vortex near a wall", vortexWall, {-0.5, 0.4}},
+             {"source in a 60° corner", corner60, {1.3, 0.3}}, {"channel", channel, {0.6, 0.55}},
+             {"box with a source and a sink", box, {0.9, 0.6}}, {"source in a 45° sector", sector45, {1.5, 0.4}}}) {
+        out.push_back({name + " · Fit", sc, fitRange(sc)});
+        out.push_back({name + " · 1000× in", sc, {at.real() - 2e-3, at.real() + 2e-3, at.imag() - 1.2e-3, at.imag() + 1.2e-3}});
+        out.push_back({name + " · 10 000× in", sc, {at.real() - 2e-4, at.real() + 2e-4, at.imag() - 1.2e-4, at.imag() + 1.2e-4}});
+        out.push_back({name + " · 30× out", sc, {-120, 120, -72, 72}});
+    }
+    out.push_back({"channel · 10 000× in, 1e5 along it", channel, {1e5 - 2e-4, 1e5 + 2e-4, 0.3 - 1.2e-4, 0.3 + 1.2e-4}});
     return out;
 }
 
@@ -159,7 +194,7 @@ private slots:
             QVERIFY2(worstSpeed < 1e-3, qPrintable(QStringLiteral("%1: speed off by %2")
                                                        .arg(QString::fromStdString(c.name)).arg(worstSpeed)));
         }
-        QVERIFY(checked > 8000);
+        QVERIFY(checked > 12000);
     }
 
     void sectorMaskAndNoFlow() {
@@ -174,8 +209,11 @@ private slots:
         QVERIFY(!streamPixel(f, 1.0f, -1.0f).fluid);
         QVERIFY(!prepareStream({}, v, {}).draw);
         QVERIFY(!prepareStream({make(T::Uniform, {{"V", 0.0}})}, v, {}).draw);
+        // a wall: lines only on its fluid side
         const StreamFrame walls = prepareStream({make(T::Uniform, {}), make(T::Wall, {{"yw", -1.0}})}, v, {});
-        QVERIFY(!walls.draw && !walls.why.empty());                              // (images: V2-06)
+        QVERIFY(walls.draw && walls.masked);
+        QVERIFY(streamPixel(walls, 0.0f, 0.5f).fluid);
+        QVERIFY(!streamPixel(walls, 0.0f, -1.5f).fluid);
     }
 
     void linesAreEvenlySpacedAndSeamless() {

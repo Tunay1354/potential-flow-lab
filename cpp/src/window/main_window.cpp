@@ -219,8 +219,7 @@ void MainWindow::showScene() {
     if (!sceneDoc_) {
         scene_->setText(QStringLiteral("<b>SCENE</b><br><span style='color:%1'>Pick a preset above or File → Open… a "
                                        ".pflow scene: its elements are drawn on the plot (symbols and walls) and "
-                                       "listed here with the scene check, computed by the C++ physics. The flow "
-                                       "itself comes with V2-05.</span>")
+                                       "listed here with the scene check, computed by the C++ physics.</span>")
                             .arg(theme_->value("text_muted")));
         return;
     }
@@ -247,10 +246,13 @@ void MainWindow::showScene() {
                          iss.index ? QStringLiteral(" [%1]").arg(*iss.index + 1) : QString(),
                          QString::fromStdString(iss.issue.message).toHtmlEscaped());
     }
-    if (physics::imagesNeeded(d.elements))
-        html += QStringLiteral("<br><span style='color:%1'>This scene needs wall images (V2-06): the C++ sum is "
-                               "not complete for it yet.</span>")
-                    .arg(theme_->value("text_muted"));
+    if (physics::imagesNeeded(d.elements)) {             // the method of images (V2-06)
+        const physics::ImageSystem sys = physics::buildImageSystem(d.elements);
+        const QString what = sys.periodic ? QStringLiteral("rows of images summed in closed form (a channel)")
+                                          : QStringLiteral("%1 image%2").arg(sys.nImages).arg(sys.nImages == 1 ? "" : "s");
+        html += QStringLiteral("<br><b>WALL IMAGES</b><br>%1, %2<br>")
+                    .arg(what, sys.exact() ? QStringLiteral("exact") : QStringLiteral("only approximate"));
+    }
     if (!d.warnings.empty()) {
         html += QStringLiteral("<br><b>FILE</b><br>");
         for (const auto &w : d.warnings)

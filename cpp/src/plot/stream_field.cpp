@@ -13,11 +13,7 @@ using physics::ElementType;
 namespace {
 
 constexpr double PI = std::numbers::pi;
-constexpr int SAMPLES = 33;                       // 33 × 33 samples of the view: fluid share, typical speed
-
-bool flows(const Element &e) {
-    return e.enabled && e.type != ElementType::Wall;
-}
+constexpr int SAMPLES = 33;                       // 33 × 33 samples of the view: fluid share; every other: speed
 
 }  // namespace
 
@@ -69,18 +65,20 @@ double sourceCutAngle(const physics::Scene &elements, size_t index) {
 }
 
 StreamFrame prepareStream(const physics::Scene &elements, const View &view, const StreamSettings &settings) {
+    return prepareStream(elements, physics::buildImageSystem(elements), view, settings);
+}
+
+StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSystem &system, const View &view,
+                          const StreamSettings &settings) {
     StreamFrame f;
-    if (std::none_of(elements.begin(), elements.end(), flows))
+    if (system.flows.empty())
         return f;
-    if (physics::imagesNeeded(elements)) {
-        f.why = "Streamlines with walls (method of images) come with V2-06.";
-        return f;
-    }
     const Rect r = view.shown();
     const double upp = view.unitsPerPixel();
     const double W = view.pixelWidth(), H = view.pixelHeight();
     const cplx c(r.cx(), r.cy());
-    // the view: fluid share (line spacing as 1.x: lines across the fluid part) and the typical speed
+    // the view: fluid share (line spacing as 1.x: lines across the fluid part) and the typical speed (fewer samples:
+    // with wall images every sample sums many terms)
     std::vector<double> speeds;
     int fluid = 0;
     for (int i = 0; i < SAMPLES; ++i)
@@ -89,7 +87,9 @@ StreamFrame prepareStream(const physics::Scene &elements, const View &view, cons
             if (!physics::inFluid(elements, z))
                 continue;
             ++fluid;
-            const double s = std::abs(physics::complexVelocity(elements, z));
+            if (i % 2 || j % 2)
+                continue;
+            const double s = std::abs(physics::complexVelocity(system, z));
             if (std::isfinite(s))
                 speeds.push_back(s);
         }
@@ -104,7 +104,16 @@ StreamFrame prepareStream(const physics::Scene &elements, const View &view, cons
     const double share = std::max(double(fluid) / (SAMPLES * SAMPLES), 0.02);
     const double smin = std::sqrt(W * H * share) / (STREAM_LINES_ACROSS * std::max(settings.density, 0.05))
                         * STREAM_SPACING_SCALE;
-    const double quantum = fluxQuantum(elements);
+    // the plain terms (elements and their images) as a scene: the sources' cuts and the flux quantum
+    physics::Scene plain;
+    for (const physics::Flow &fl : system.flows)
+        if (!fl.periodic)
+            plain.push_back(fl.e);
+    physics::Scene withRows = plain;
+    for (const physics::Flow &fl : system.flows)
+        if (fl.periodic)
+            withRows.push_back(fl.e);
+    const double quantum = fluxQuantum(withRows);
     // Δψ_L / N = quantum · 2^(L + base); the view's typical spacing (smin px at the 90 % speed) near L = MID
     const int base = int(std::lround(std::log2(smin * p90 * upp / N / quantum))) - STREAM_MID_LEVEL;
 
@@ -118,13 +127,16 @@ StreamFrame prepareStream(const physics::Scene &elements, const View &view, cons
     f.lineWidthPx = float(settings.lineWidth);
     f.cx = c.real();
     f.cy = c.imag();
-    const double far = STREAM_FAR * 0.5 * std::hypot(r.width(), r.height());
+    const double halfDiag = 0.5 * std::hypot(r.width(), r.height());
+    const double far = STREAM_FAR * halfDiag;
 
     double psiRef = 0.0;
-    for (size_t i = 0; i < elements.size(); ++i) {
-        const Element &e = elements[i];
-        if (!flows(e))
-            continue;
+    auto push = [&f](const std::array<float, 16> &t) {
+        f.elements.insert(f.elements.end(), t.begin(), t.end());
+        ++f.count;
+    };
+    for (size_t i = 0; i < plain.size(); ++i) {
+        const Element &e = plain[i];
         std::array<float, 16> t{};
         const cplx d = c - e.z0();
         const bool isFar = std::abs(d) > far;
@@ -143,7 +155,7 @@ StreamFrame prepareStream(const physics::Scene &elements, const View &view, cons
         }
         case ElementType::Source: {
             const double s = e.v[physics::P::S_M] / (2.0 * PI) / N;
-            const double cut = sourceCutAngle(elements, i);
+            const double cut = sourceCutAngle(plain, i);
             const cplx rot = std::exp(cplx(0, -(cut - PI)));       // ψ jumps along the direction `cut`
             const double thc = std::arg(d * rot);
             t[0] = float(ST_SOURCE);
@@ -198,10 +210,58 @@ StreamFrame prepareStream(const physics::Scene &elements, const View &view, cons
             break;
         }
         case ElementType::Wall:
-            break;
+            continue;
         }
-        f.elements.insert(f.elements.end(), t.begin(), t.end());
-        ++f.count;
+        push(t);
+    }
+    // rows (a channel): every copy of every row is one term; relative forms when the view is small next to the
+    // period (deep zoom keeps its digits), direct ones otherwise (zoomed out the digits are not needed)
+    for (const physics::Flow &fl : system.flows) {
+        if (!fl.periodic)
+            continue;
+        const Element &e = fl.e;
+        const cplx s = PI / fl.period;
+        const bool rel = halfDiag < STREAM_ROW_RELATIVE * std::abs(fl.period);
+        cplx coef;                                   // source / vortex: F = coef · log sin u; doublet: F = coef · cot u
+        if (e.type == ElementType::Source)
+            coef = e.v[physics::P::S_M] / (2.0 * PI) / N;
+        else if (e.type == ElementType::Vortex)
+            coef = cplx(0, -e.v[physics::P::VX_GAMMA] / (2.0 * PI)) / N;
+        else
+            coef = e.v[physics::P::D_MU] * std::exp(cplx(0, physics::radians(e.v[physics::P::D_DELTA]))) * s / N;
+        for (int kc = -fl.count; kc <= fl.count; ++kc) {
+            const cplx z0 = e.z0() + double(kc) * fl.shift;
+            const cplx d = c - z0;
+            const cplx uc = s * d;
+            std::array<float, 16> t{};
+            t[0] = float(e.type == ElementType::Source ? ST_ROW_SOURCE
+                         : e.type == ElementType::Vortex ? ST_ROW_VORTEX : ST_ROW_DOUBLET);
+            t[1] = rel ? 1.0f : 0.0f;
+            t[2] = float(d.real());
+            t[3] = float(d.imag());
+            t[4] = float(coef.real());
+            t[5] = float(coef.imag());
+            t[6] = float(s.real());
+            t[7] = float(s.imag());
+            if (rel) {
+                const cplx K = physics::stableCot(uc);
+                t[8] = float(K.real());
+                t[9] = float(K.imag());
+                psiRef += (e.type == ElementType::Doublet ? coef * K : coef * physics::stableLogSin(uc)).imag();
+            }
+            push(t);
+        }
+    }
+    // the walls (and a sector's sides that act as walls): no lines on their solid side
+    for (const Element &w : system.walls) {
+        std::array<float, 16> t{};
+        const cplx n = physics::wallNormal(w);
+        t[0] = float(ST_WALL);
+        t[2] = float(physics::signedDistance(w, c));
+        t[4] = float(n.real());
+        t[5] = float(n.imag());
+        push(t);
+        f.masked = true;
     }
     f.psiRef = psiRef;
     for (int L = 0; L < STREAM_LEVELS; ++L)
@@ -250,6 +310,32 @@ float sinS(float b) {
         return b * (1.0f - b2 / 6.0f * (1.0f - b2 / 20.0f));
     }
     return std::sin(b);
+}
+float sinhS(float y) {
+    if (std::abs(y) < 1e-2f)
+        return y * (1.0f + y * y / 6.0f);
+    return 0.5f * (std::exp(y) - std::exp(-y));
+}
+v2 sub(v2 a, v2 b) { return {a.x - b.x, a.y - b.y}; }
+v2 scl(v2 a, float k) { return {a.x * k, a.y * k}; }
+v2 csin(v2 v) { return {sinS(v.x) * std::cosh(v.y), std::cos(v.x) * sinhS(v.y)}; }
+v2 ccos(v2 v) { return {std::cos(v.x) * std::cosh(v.y), -sinS(v.x) * sinhS(v.y)}; }
+v2 cexpF(v2 v) { const float m = std::exp(v.x); return {m * std::cos(v.y), m * std::sin(v.y)}; }
+v2 clogF(v2 v) { return {std::log(len(v)), atan2s(v.y, v.x)}; }
+v2 stableCotF(v2 u) {                            // physics::stableCot in float (|q| <= 1: no overflow)
+    const bool up = u.y > 0.0f;
+    const v2 q = cexpF(up ? v2{-2.0f * u.y, 2.0f * u.x} : v2{2.0f * u.y, -2.0f * u.x});
+    const v2 a = up ? v2{q.x + 1.0f, q.y} : v2{1.0f + q.x, q.y};
+    const v2 b = up ? v2{q.x - 1.0f, q.y} : v2{1.0f - q.x, -q.y};
+    const v2 r = dvd(a, b);
+    return {-r.y, r.x};                          // i · r
+}
+v2 stableLogSinF(v2 u) {
+    const bool up = u.y > 0.0f;
+    const v2 q = cexpF(up ? v2{-2.0f * u.y, 2.0f * u.x} : v2{2.0f * u.y, -2.0f * u.x});
+    const v2 w = up ? v2{q.x - 1.0f, q.y} : v2{1.0f - q.x, -q.y};
+    const v2 l = clogF(v2{0.5f * w.y, -0.5f * w.x});          // log(w / 2i)
+    return up ? v2{u.y + l.x, -u.x + l.y} : v2{-u.y + l.x, u.x + l.y};
 }
 constexpr float PIF = 3.14159265358979f;
 
@@ -323,6 +409,35 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
             const float mag = sgn * std::exp(logNV + (n - 1.0f) * logr);
             w = mul(rot, v2{mag * std::cos((n - 1.0f) * th), mag * std::sin((n - 1.0f) * th)});
             if (th < -1e-6f || th > beta + 1e-6f)
+                out.fluid = false;
+        } else if (type >= ST_ROW_SOURCE && type <= ST_ROW_DOUBLET) {
+            const v2 coef{t[4], t[5]}, sc{t[6], t[7]};
+            const bool doublet = type == ST_ROW_DOUBLET;
+            v2 cotu;
+            if (far) {                                   // (rows: the flag means "relative to the view centre")
+                const v2 K{t[8], t[9]};
+                const v2 v = mul(sc, p);
+                const v2 sv = csin(v), cv = ccos(v);
+                const v2 den = add(mul(K, sv), cv);       // K sin v + cos v
+                cotu = dvd(sub(mul(K, cv), sv), den);     // cot(u_c + v)
+                if (doublet) {                            // cot u − K = −(1 + K²) sin v / den
+                    const v2 g = dvd(mul(add(v2{1.0f, 0.0f}, mul(K, K)), sv), den);
+                    psi = -mul(coef, g).y;
+                } else {                                  // log sin u − log sin u_c = log(1 + cos v − 1 + K sin v)
+                    const v2 sh = csin(scl(v, 0.5f));
+                    const v2 E = add(scl(mul(sh, sh), -2.0f), mul(K, sv));
+                    const v2 lg{0.5f * log1pS(2.0f * E.x + E.x * E.x + E.y * E.y), atanNear1(E.y, 1.0f + E.x)};
+                    psi = mul(coef, lg).y;
+                }
+            } else {
+                const v2 u = mul(sc, z);
+                cotu = stableCotF(u);
+                psi = doublet ? mul(coef, cotu).y : mul(coef, stableLogSinF(u)).y;
+            }
+            const v2 cs = mul(coef, sc);
+            w = doublet ? scl(mul(cs, add(v2{1.0f, 0.0f}, mul(cotu, cotu))), -1.0f) : mul(cs, cotu);
+        } else if (type == ST_WALL) {
+            if (t[2] + p.x * t[4] + p.y * t[5] < 0.0f)   // the signed distance from the wall
                 out.fluid = false;
         }
         out.psi += psi;

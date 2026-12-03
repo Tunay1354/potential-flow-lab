@@ -179,8 +179,12 @@ void Benchmark::frame() {
             return;
         settling_ = false;
         t0_ = now;
+        scaleSum_ = 0.0;
+        scaleCount_ = 0;
     }
     const double t = now - t0_;
+    scaleSum_ += plot_->resolutionScale();
+    ++scaleCount_;
     if (t >= seconds_) {
         endRow(now);
         return;
@@ -218,7 +222,8 @@ void Benchmark::endRow(double t1) {
                                 {"low_1", num(s.low1)},
                                 {"worst_ms", num(s.worstMs)},
                                 {"below_45", num(s.below45)},
-                                {"draw_ms", num(paint)}});
+                                {"draw_ms", num(paint)},
+                                {"resolution", scaleCount_ ? scaleSum_ / scaleCount_ : 1.0}});
     if (++motion_ >= motions_.size()) {
         motion_ = 0;
         ++scene_;
@@ -247,13 +252,14 @@ QString Benchmark::resultText() const {
                       .arg(result_.value("machine").toObject().value("gpu").toString(),
                            result_.value("machine").toObject().value("screen").toString(),
                            result_.value("machine").toObject().value("frame_rate").toString());
-    out += QStringLiteral("%1 %2 %3 %4 %5 %6\n")
+    out += QStringLiteral("%1 %2 %3 %4 %5 %6 %7\n")
                .arg(QStringLiteral("scene · motion"), -52)
                .arg(QStringLiteral("fps"), 6)
                .arg(QStringLiteral("1% low"), 7)
                .arg(QStringLiteral("worst"), 8)
                .arg(QStringLiteral("<45fps"), 7)
-               .arg(QStringLiteral("draw"), 7);
+               .arg(QStringLiteral("draw"), 7)
+               .arg(QStringLiteral("res."), 5);
     int good = 0, all = 0;
     double minLow = 1e300;
     for (const QJsonValue &v : result_.value("rows").toArray()) {
@@ -262,14 +268,15 @@ QString Benchmark::resultText() const {
         ++all;
         good += low >= 45.0 ? 1 : 0;
         minLow = std::min(minLow, low);
-        out += QStringLiteral("%1 %2 %3 %4 %5 %6\n")
+        out += QStringLiteral("%1 %2 %3 %4 %5 %6 %7\n")
                    .arg((r.value("scene").toString() + QStringLiteral(" · ") + r.value("motion").toString()).left(52),
                         -52)
                    .arg(r.value("fps").toDouble(), 6, 'f', 0)
                    .arg(r.value("low_1").toDouble(), 7, 'f', 0)
                    .arg(QStringLiteral("%1 ms").arg(r.value("worst_ms").toDouble(), 0, 'f', 1), 8)
                    .arg(QStringLiteral("%1 %").arg(r.value("below_45").toDouble(), 0, 'f', 1), 7)
-                   .arg(QStringLiteral("%1 ms").arg(r.value("draw_ms").toDouble(), 0, 'f', 2), 7);
+                   .arg(QStringLiteral("%1 ms").arg(r.value("draw_ms").toDouble(), 0, 'f', 2), 7)
+                   .arg(QStringLiteral("%1%").arg(qRound(100 * r.value("resolution").toDouble())), 5);
     }
     out += QStringLiteral("\n%1 / %2 rows with a 1 % low of at least 45 fps (lowest: %3)")
                .arg(good)

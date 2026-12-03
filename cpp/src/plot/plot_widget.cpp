@@ -12,7 +12,10 @@
 #include <QFontMetricsF>
 #include <QMouseEvent>
 #include <QOpenGLShaderProgram>
+#include <QOpenGLTimerQuery>
 #include <QOpenGLVertexArrayObject>
+#include <QScreen>
+#include <QTimer>
 #include <QPainter>
 #include <QPainterPath>
 #include <QWheelEvent>
@@ -82,6 +85,15 @@ PlotWidget::PlotWidget(QWidget *parent) : QOpenGLWidget(parent) {
     setFocusPolicy(Qt::StrongFocus);
     clock_.start();
     hud_ = new FrameHud(this);
+    forcedScale_ = qEnvironmentVariableIsSet("FLOWY_RES_SCALE")
+                       ? std::clamp(qEnvironmentVariable("FLOWY_RES_SCALE").toDouble(), 0.1, 1.0) : 0.0;
+    stillTimer_ = new QTimer(this);                 // the plot stood still after lower-resolution frames: one sharp one
+    stillTimer_->setSingleShot(true);
+    stillTimer_->setInterval(RES_STILL_MS);
+    connect(stillTimer_, &QTimer::timeout, this, [this] {
+        sharpFrame_ = true;
+        update();
+    });
     connect(this, &QOpenGLWidget::frameSwapped, this, [this] {
         if (continuous_)
             update();                      // next frame as soon as this one is on screen
@@ -92,6 +104,7 @@ PlotWidget::~PlotWidget() {
     makeCurrent();
     if (streams_)
         streams_->release();
+    timer_.reset();
     vao_.reset();
     grid_.reset();
     doneCurrent();
@@ -128,6 +141,7 @@ void PlotWidget::applyTheme(const Theme &theme) {
 // ------------------------------------------------------------------------------------------------ scene and view
 void PlotWidget::setElements(const physics::Scene &elements) {
     elements_ = elements;
+    images_ = physics::buildImageSystem(elements_);   // (once per scene: the streamlines of every frame use it)
     sceneLimits_ = sceneZoomLimits(elements_);
     updateLimits();
     update();
@@ -312,6 +326,9 @@ void PlotWidget::initializeGL() {
     gpu_.ok = buildProgram(*grid_, "grid.frag", gpu_.error);
     streams_ = std::make_unique<StreamRenderer>();
     gpu_.ok = streams_->init(gpu_.error) && gpu_.ok;
+    timer_ = std::make_unique<QOpenGLTimerQuery>();           // (GPU time of the streamline pass)
+    if (!timer_->create())
+        timer_.reset();
     gpu_.error = gpu_.error.trimmed();
     vao_ = std::make_unique<QOpenGLVertexArrayObject>();
     vao_->create();
@@ -432,14 +449,51 @@ void PlotWidget::drawStreamlines() {
     streamWhy_.clear();
     if (!gpu_.ok || !showStreamlines_)
         return;
-    const StreamFrame f = prepareStream(elements_, view_, streamSettings_);
+    const StreamFrame f = prepareStream(elements_, images_, view_, streamSettings_);
     streamWhy_ = QString::fromStdString(f.why);
     int vx, vy, vw, vh;
     if (!f.draw || !dataViewport(vx, vy, vw, vh))
         return;
-    glViewport(vx, vy, vw, vh);
-    streams_->draw(f, vx, vy, float(data_.width()), float(data_.height()), float(devicePixelRatioF()),
-                   theme_->color("streamline"));
+    // dynamic resolution: the GPU time of the last measured streamline pass decides this frame's scale; a still
+    // plot gets one sharp frame (stillTimer_)
+    readStreamTimer();
+    float scale = sharpFrame_ ? 1.0f : float(resScale_);
+    if (forcedScale_ > 0)                                    // (FLOWY_RES_SCALE: a fixed scale, for checks)
+        scale = float(forcedScale_);
+    sharpFrame_ = false;
+    lastScale_ = scale;
+    if (scale < 1.0f)
+        stillTimer_->start();
+    const bool timing = timer_ && !timerBusy_;
+    if (timing)
+        timer_->begin();
+    streams_->drawScaled(f, vx, vy, vw, vh, float(data_.width()), float(data_.height()), float(devicePixelRatioF()),
+                         theme_->color("streamline"), scale, defaultFramebufferObject());
+    if (timing) {
+        timer_->end();
+        timerBusy_ = true;
+        timerScale_ = scale;
+    }
+}
+
+void PlotWidget::readStreamTimer() {
+    if (!timer_ || !timerBusy_ || !timer_->isResultAvailable())
+        return;
+    timerBusy_ = false;
+    const double ms = double(timer_->waitForResult()) * 1e-6;
+    lastPassMs_ = ms;
+    // the budget: a share of one frame at the screen's rate (and never below 45 fps)
+    const QScreen *s = screen();
+    const double hz = std::max(45.0, s ? s->refreshRate() : 60.0);
+    const double budget = RES_BUDGET_SHARE * 1000.0 / hz;
+    const double full = ms / std::max(0.05, double(timerScale_) * timerScale_);   // (the cost goes with the pixels)
+    double want = std::sqrt(budget / std::max(full, 1e-6));
+    want = std::clamp(want, RES_MIN_SCALE, 1.0);
+    // down at once, up slowly (no flicker between two sizes)
+    resScale_ = want < resScale_ ? want : std::min(want, resScale_ * 1.08);
+    resScale_ = std::round(resScale_ * 32.0) / 32.0;              // (steps of 1/32: a steady size between frames)
+    if (resScale_ > 0.97)
+        resScale_ = 1.0;
 }
 
 void PlotWidget::setStreamSettings(const StreamSettings &s) {

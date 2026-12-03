@@ -38,7 +38,13 @@ inline constexpr double STREAM_SPACING_SCALE = 0.85;  // multi-level contours lo
 inline constexpr double STREAM_FAR = 4.0;        // an element farther than this × the view's half diagonal: relative forms
 inline constexpr double STREAM_SLOW_FLOOR = 0.012;    // slower than this × the view's 90 % speed: lines spread out
 
-enum StreamType : int { ST_UNIFORM = 0, ST_SOURCE = 1, ST_VORTEX = 2, ST_DOUBLET = 3, ST_SECTOR = 4 };
+inline constexpr double STREAM_ROW_RELATIVE = 0.05;  // a view smaller than this × a row's period: relative forms
+
+enum StreamType : int {
+    ST_UNIFORM = 0, ST_SOURCE = 1, ST_VORTEX = 2, ST_DOUBLET = 3, ST_SECTOR = 4,
+    ST_ROW_SOURCE = 5, ST_ROW_VORTEX = 6, ST_ROW_DOUBLET = 7,   // one copy of a channel's row (closed form)
+    ST_WALL = 8                                                  // no velocity: lines only on its fluid side
+};
 
 struct StreamSettings {
     double density = 1.0;        // 1 = 1.x's default number of lines, 2 = twice as many
@@ -66,8 +72,11 @@ struct StreamFrame {
     double cx = 0.0, cy = 0.0;   // the view centre
 };
 
-// one frame's set-up (CPU, double): ψ_ref, the elements in view-relative float32 form, the level table
+// one frame's set-up (CPU, double): ψ_ref, the elements and their wall images in view-relative float32 form, the
+// walls, the level table. (The plot works the image system out once per scene and passes it.)
 StreamFrame prepareStream(const physics::Scene &elements, const View &view, const StreamSettings &settings);
+StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSystem &system, const View &view,
+                          const StreamSettings &settings);
 
 // the scene's flux quantum q: all enabled sources' |m| are integer multiples of q (up to 1 / 64 of the largest)
 double fluxQuantum(const physics::Scene &elements);
