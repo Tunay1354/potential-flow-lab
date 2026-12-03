@@ -110,6 +110,42 @@ double radians(double deg) {
     return deg * (PI / 180.0);             // as math.radians
 }
 
+cplx unitDeg(double deg) {
+    // e^{i deg°} with the symmetries of the circle kept exactly: multiples of 90° give exactly 0 / ±1 (a wall at 90°
+    // reflects (1, 1) to exactly (−1, 1): deep in a symmetric corner the flow is ~1e-16 and that rounding tilted the
+    // lines, V2-06b); 30° gives sin = 0.5 exactly; other angles come from the 0 … 45° part so mirrored angles match
+    double r = std::fmod(deg, 360.0);
+    if (r < 0)
+        r += 360.0;
+    if (r >= 360.0)
+        r = 0.0;
+    const int quadrant = int(r / 90.0);
+    const double rem = r - 90.0 * quadrant;               // [0, 90), exact
+    double c, s;
+    const bool upper = rem > 45.0;
+    const double a = upper ? 90.0 - rem : rem;            // [0, 45], exact
+    if (a == 0.0) {
+        c = 1.0;
+        s = 0.0;
+    } else if (a == 30.0) {
+        c = std::sqrt(3.0) / 2.0;
+        s = 0.5;
+    } else if (a == 45.0) {
+        c = s = std::sqrt(0.5);
+    } else {
+        c = std::cos(a * (PI / 180.0));
+        s = std::sin(a * (PI / 180.0));
+    }
+    if (upper)
+        std::swap(c, s);
+    switch (quadrant) {                                   // × i^quadrant
+    case 1: return {-s, c};
+    case 2: return {-c, -s};
+    case 3: return {s, -c};
+    default: return {c, s};
+    }
+}
+
 double normalizeAngle(double deg) {
     double a = std::fmod(deg, 360.0);
     if (a <= -180.0)
@@ -195,8 +231,7 @@ cplx wallPoint(const Element &w) {
 }
 
 cplx wallDirection(const Element &w) {
-    const double t = radians(w.v[P::W_THETA]);
-    return {std::cos(t), std::sin(t)};
+    return unitDeg(w.v[P::W_THETA]);
 }
 
 cplx wallNormal(const Element &w) {
@@ -245,7 +280,7 @@ double signedDistance(const Element &e, cplx z) {
         double dist = 0;
         bool first = true;
         for (double ang : {e.v[P::SEC_T1], e.v[P::SEC_T2]}) {
-            const cplx d(std::cos(radians(ang)), std::sin(radians(ang)));
+            const cplx d = unitDeg(ang);
             const cplx q = rel * std::conj(d);
             const double dk = q.real() >= 0 ? std::abs(q.imag()) : std::abs(rel);
             dist = first ? dk : std::min(dist, dk);
@@ -293,7 +328,7 @@ cplx complexVelocity(const Element &e, cplx z) {
     case ElementType::Vortex:
         return cplx(0, -e.v[P::VX_GAMMA] / (2.0 * PI)) / (z - e.z0());
     case ElementType::Doublet: {
-        const cplx c = e.v[P::D_MU] * std::exp(cplx(0, radians(e.v[P::D_DELTA])));
+        const cplx c = e.v[P::D_MU] * unitDeg(e.v[P::D_DELTA]);
         const cplx d = z - e.z0();
         return -c / (d * d);
     }
@@ -319,7 +354,7 @@ cplx complexPotential(const Element &e, cplx z) {
     case ElementType::Vortex:
         return cplx(0, -e.v[P::VX_GAMMA] / (2.0 * PI)) * std::log(z - e.z0());
     case ElementType::Doublet:
-        return e.v[P::D_MU] * std::exp(cplx(0, radians(e.v[P::D_DELTA]))) / (z - e.z0());
+        return e.v[P::D_MU] * unitDeg(e.v[P::D_DELTA]) / (z - e.z0());
     case ElementType::Sector: {
         const double r = std::abs((z - e.z0()) * sectorRot(e));
         const double th = sectorLocalAngle(e, z);

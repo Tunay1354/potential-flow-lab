@@ -40,8 +40,12 @@ inline constexpr int STREAM_LEVELS = 256;        // levels in the table (L = 0 �
 inline constexpr int STREAM_MID_LEVEL = 128;     // the view's typical spacing sits here
 inline constexpr double STREAM_LINES_ACROSS = 26.0;   // 1.x BASE_LINES_ACROSS: spacings across the view at density 1
 inline constexpr double STREAM_SPACING_SCALE = 0.85;  // multi-level contours look as dense as 1.x's lines with this
-inline constexpr double STREAM_FAR = 4.0;        // an element farther than this × the view's half diagonal: relative forms
-inline constexpr double STREAM_SLOW_FLOOR = 0.012;    // slower than this × the view's 90 % speed: lines spread out
+inline constexpr double STREAM_FAR = 4.0;        // a sector farther than this × the view's half diagonal: relative form
+inline constexpr double STREAM_SERIES_RATIO = 0.625;  // sources / vortices / doublets farther than 1.6 × the half diagonal:
+                                                      // in the far series (when it needs at most STREAM_TAYLOR_MAX terms)
+inline constexpr double STREAM_SERIES_TOL = 1e-3;     // the series' truncation error: below this × the finest spacing
+inline constexpr double STREAM_SLOW_FLOOR = 0.000244140625;   // 2^-12: slower than this × the view's 90 % speed: lines spread out
+                                                      // (V2-06b: was 1.2 %, which left slow corners nearly empty)
 
 inline constexpr double STREAM_ROW_RELATIVE = 0.05;  // a view smaller than this × a row's period: relative forms
 
@@ -51,7 +55,7 @@ enum StreamType : int {
     ST_WALL = 8,                                                 // no velocity: lines only on its fluid side
     ST_TAYLOR = 9      // all far sources / vortices / doublets as one series about the view centre (+ its records)
 };
-inline constexpr int STREAM_TAYLOR_MAX = 32;          // terms of the far series at most (8 per record)
+inline constexpr int STREAM_TAYLOR_MAX = 64;          // terms of the far series at most (8 per record)
 
 struct StreamSettings {
     double density = 1.0;        // 1 = 1.x's default number of lines, 2 = twice as many
@@ -73,7 +77,10 @@ struct StreamFrame {
     float lineWidthPx = 1.4f;
     bool masked = false;         // a sector: lines only inside its wedge
     // for the tests
-    double psiRef = 0.0;         // ψ_ref / N (double)
+    double psiRef = 0.0;         // ψ_ref / N = psiRef + psiRefLo (double-double)
+    double psiRefLo = 0.0;
+    int kN = 0;                  // N = 2^kN
+    double jumpUnit = 1.0;       // q / N: a source's ψ jumps across its cut by (m / q) of these
     double norm = 1.0;           // N
     double quantum = 1.0;        // q in absolute units (Δψ_L = quantum · 2^k)
     double cx = 0.0, cy = 0.0;   // the view centre
@@ -94,6 +101,7 @@ double sourceCutAngle(const physics::Scene &elements, size_t index);
 struct StreamPixel {
     float psi = 0;               // δ / N  (ψ = (psiRef + psi) · N)
     float wx = 0, wy = 0;        // w / N (complex velocity u − i v)
+    float jumps = 0;             // sources' cuts crossed: ψ is (jumps × q) / N higher (added modulo the spacing)
     bool fluid = true;
 };
 

@@ -117,7 +117,7 @@ std::vector<std::pair<Segment, cplx>> sectorSides(const Element &sector, const R
     const double t1 = sector.v[physics::P::SEC_T1], beta = physics::sectorBetaDeg(sector);
     const std::pair<double, cplx> sides[2] = {{t1, cplx(0, 1)}, {t1 + beta, cplx(0, -1)}};
     for (const auto &[ang, turn] : sides) {
-        const cplx d(std::cos(physics::radians(ang)), std::sin(physics::radians(ang)));
+        const cplx d = physics::unitDeg(ang);
         if (auto seg = rayInRect(sector.z0(), d, r))
             out.emplace_back(*seg, turn * d);
         if (beta >= 360.0 - 1e-9)

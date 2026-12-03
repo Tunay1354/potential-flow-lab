@@ -51,6 +51,14 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > (8 per record; the loop skips them). Reason: in a slow wall corner the images' terms nearly cancel and summing them
 > per pixel in float32 was noisier than the line spacing. Any new far form: add it to the series, never as a separate
 > float32 term that may cancel. A source whose cut can cross the view stays separate.
+> **V2-06b notes:** ψ_ref and the series' coefficients are double-double (`physics/ddouble.h`: + − × ÷ only, atan2 / log /
+> exp / sincos / stable cot & log sin to ~1e-31): in a symmetric corner (w ∝ z³) the line spacing reaches ~1e-20 of ψ. The
+> series takes every source / vortex / doublet AND channel-row copy farther than 1.6 × the half diagonal (J ≤ 64; rows:
+> cot's Taylor recursion). Shader and twin use their own atanF / logF / expF / sinCosF (no GPU built-ins in ψ / w: cards
+> differ by ~1e-6). Cut crossings are counted (`jumps`) and added modulo the spacing exactly. `physics::unitDeg` makes
+> multiples of 90° exact (images of a 90° corner exact). Slow floor 2⁻¹²; lines fade below a quarter of it. Check any
+> change with a twin-vs-dd-truth pixel sweep (test_stream `slowCornersMatchTheExactLinesPixelByPixel`; a wider sweep
+> lived in the session scratchpad: all presets + synthetic corners × Fit … 10 000×, 39 M pixels, 0 differ).
 
 ---------------------------------------------------------------------------------------------------------------
 ## 1. The project in one paragraph

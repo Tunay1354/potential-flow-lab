@@ -41,7 +41,7 @@ check + wall images, **View → Frame rate**: ekranın yenileme hızı (vsync) /
 | `cpp/src/` | `main.cpp`, `app_info.h` (isim / sürüm), `theme/` (renkler, fontlar, boyutlar, eleman sembolleri), `chrome/` (header), `window/` (pencere; `window_host` = Frame rate değişince pencereyi yeniden kurar) |
 | `cpp/src/plot/` | plot motoru: `view` (görünüm double'da, Fit, zoom limitleri), `ticks` (pyqtgraph eksenleri), `grid` (shader'daki data grid), `wall_geometry` (1.x `app/geometry.py`), `frame_meter` + `frame_hud` (F3), `stream_field` (streamline'ların CPU tarafı + shader'ın C++ ikizi), `stream_gl` (streamline'ları GPU'da çizen geçiş), `plot_widget` (OpenGL: her kare baştan) |
 | `cpp/shaders/` | GPU programları (GLSL): `fullscreen.vert`, `grid.frag`, `streamlines.frag`, `upscale.frag` (dynamic resolution) — programın içine gömülür |
-| `cpp/src/physics/` | elemanlar, method of images (`images`: köşeler, kanallar kapalı formda), superposition, sahne kontrolü (Qt'siz; 1.x `physics/`'in C++ hali) |
+| `cpp/src/physics/` | elemanlar, method of images (`images`: köşeler, kanallar kapalı formda), superposition, sahne kontrolü (Qt'siz; 1.x `physics/`'in C++ hali); `ddouble` (double-double: ~32 basamak, streamline'ların referans değerleri) |
 | `cpp/src/model/` | `.pflow` okuma / yazma (1.x ile byte byte aynı), JSON |
 | `cpp/src/dev/` | 2.0 bitene kadar: 1.x ile karşılaştırma (Help → Compare with 1.x), smoothness benchmark (Help → Smoothness benchmark) |
 | `cpp/tests/golden/`, `cpp/tools/make_golden.py` | 1.x'in hesapladığı referans sonuçlar (C++ testleri bunlarla karşılaştırır); `python cpp/tools/make_golden.py` yeniden üretir |

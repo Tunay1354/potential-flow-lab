@@ -109,6 +109,8 @@ private slots:
                                      Rect{1e5 - 2e-4, 1e5 + 2e-4, 0.3 - 1.2e-4, 0.3 + 1.2e-4}})
                 runs.emplace_back(name, scene, view);
         runs.insert(runs.end(), extra.begin(), extra.end());
+        int worstBad = 0;
+        double worstMean = 0.0;
         for (const auto &[name, scene, view] : runs) {
             {
                 View v;
@@ -138,11 +140,16 @@ private slots:
                         bad += d > 0.25f ? 1 : 0;
                     }
                 const double mean = sum / (W * H);
-                QVERIFY2(bad <= W * H / 200 && mean < 0.01,
+                worstBad = std::max(worstBad, bad);
+                worstMean = std::max(worstMean, mean);
+                // (the shader and the twin do the same arithmetic — V2-06b: no built-in atan / log / sin — so only an
+                // ulp here and there may differ, e.g. a card fusing a × b + c)
+                QVERIFY2(bad <= W * H / 2000 && mean < 1e-3,
                          qPrintable(QStringLiteral("%1 [%2, %3]: %4 pixels differ, mean %5")
                                         .arg(QString::fromLatin1(name)).arg(view.x0).arg(view.x1).arg(bad).arg(mean)));
             }
         }
+        std::fprintf(stderr, "test_gpu: worst view %d pixels differ by > 0.25, mean difference %.2e\n", worstBad, worstMean);
         renderer.release();
     }
 

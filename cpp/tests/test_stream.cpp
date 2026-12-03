@@ -1,7 +1,9 @@
 // test_stream.cpp — V2-05, the streamlines as multi-level ψ contours: the per-pixel work in float32 (the shader's
-// twin streamPixel) against the physics in double, in ordinary views, far zoomed in a long way from the origin and far
-// zoomed out; the flux quantum and the branch cuts (no seam where lines cross a source's ray); the line coverage.
+// twin streamPixel) against the physics in double-double, in ordinary views, far zoomed in a long way from the origin
+// and far zoomed out; the flux quantum and the branch cuts (no seam where lines cross a source's ray); the line
+// coverage, pixel by pixel, in slow wall corners (V2-06a / V2-06b: his screenshots); the double-double functions.
 #include "model/scene_file.h"
+#include "physics/ddouble.h"
 #include "plot/stream_field.h"
 #include "plot/view.h"
 
@@ -30,29 +32,130 @@ Element make(ElementType t, std::initializer_list<std::pair<const char *, double
     return e;
 }
 
-// ψ in double on the same branch as the shader (sources: the cut along sourceCutAngle; rows: principal log sin)
-double psiTrue(const physics::Scene &s, cplx z) {
-    const physics::ImageSystem sys = physics::buildImageSystem(s);
+using physics::cdd;
+using physics::dd;
+
+// ψ(z) / N in double-double on the same branches as the plot (sources: the cut along sourceCutAngle; rows: the
+// stable log sin / cot), the plain terms of the image system given
+struct Truth {
+    physics::ImageSystem sys;
     physics::Scene plain;
-    for (const physics::Flow &f : sys.flows)
-        if (!f.periodic)
-            plain.push_back(f.e);
-    double psi = 0.0;
-    for (size_t i = 0; i < plain.size(); ++i) {
-        const Element &e = plain[i];
-        if (e.type == ElementType::Source) {
-            const double cut = sourceCutAngle(plain, i);
-            const cplx rot = std::exp(cplx(0, -(cut - std::numbers::pi)));
-            psi += e.v[physics::P::S_M] / (2 * std::numbers::pi) * std::arg((z - e.z0()) * rot);
-        } else {
-            psi += physics::complexPotential(e, z).imag();
-        }
+    std::vector<double> cuts;
+    explicit Truth(const physics::Scene &s) : sys(physics::buildImageSystem(s)) {
+        for (const physics::Flow &f : sys.flows)
+            if (!f.periodic)
+                plain.push_back(f.e);
+        for (size_t i = 0; i < plain.size(); ++i)
+            cuts.push_back(plain[i].type == ElementType::Source ? sourceCutAngle(plain, i) : 0.0);
     }
-    for (const physics::Flow &f : sys.flows)
-        if (f.periodic)
-            psi += physics::flowPotential(f, z).imag();
-    return psi;
-}
+    dd psi(cplx z, double N) const {
+        constexpr double PI = std::numbers::pi;
+        const dd twoPi = physics::ldexp(physics::DD_PI, 1);
+        dd psi{};
+        for (size_t i = 0; i < plain.size(); ++i) {
+            const Element &e = plain[i];
+            const cdd d = cdd(z) - cdd(e.z0());
+            if (e.type == ElementType::Source) {
+                dd th = physics::arg(d) + (physics::DD_PI - dd(cuts[i]));
+                while (th > physics::DD_PI)
+                    th -= twoPi;
+                while (!(th > -physics::DD_PI))
+                    th += twoPi;
+                psi += dd(e.v[physics::P::S_M] / (2 * PI) / N) * th;
+            } else if (e.type == ElementType::Vortex) {
+                psi += dd(-e.v[physics::P::VX_GAMMA] / (2 * PI) / N) * physics::logAbs(d);
+            } else if (e.type == ElementType::Doublet) {
+                const cplx A = e.v[physics::P::D_MU] * physics::unitDeg(e.v[physics::P::D_DELTA]) / N;
+                psi += (cdd(A) / d).im;
+            } else if (e.type == ElementType::Uniform) {
+                psi += (cdd(physics::complexVelocity(e, z) / N) * cdd(z)).im;
+            } else if (e.type == ElementType::Sector) {
+                psi += dd(physics::complexPotential(e, z).imag() / N);
+            }
+        }
+        for (const physics::Flow &f : sys.flows) {
+            if (!f.periodic)
+                continue;
+            const Element &e = f.e;
+            const cplx s = PI / f.period;
+            const bool doublet = e.type == ElementType::Doublet;
+            cplx coef;
+            if (e.type == ElementType::Source)
+                coef = e.v[physics::P::S_M] / (2 * PI) / N;
+            else if (e.type == ElementType::Vortex)
+                coef = cplx(0, -e.v[physics::P::VX_GAMMA] / (2 * PI)) / N;
+            else
+                coef = e.v[physics::P::D_MU] * physics::unitDeg(e.v[physics::P::D_DELTA]) * s / N;
+            for (int k = -f.count; k <= f.count; ++k) {
+                const cdd u = cdd(s) * (cdd(z) - cdd(e.z0() + double(k) * f.shift));
+                psi += (cdd(coef) * (doublet ? physics::stableCot(u) : physics::stableLogSin(u))).im;
+            }
+        }
+        return psi;
+    }
+    // w(z) / N in double-double (deep in a slow corner the speed is far below a double's rounding of the sum)
+    cplx velocity(cplx z, double N) const {
+        constexpr double PI = std::numbers::pi;
+        cdd w{};
+        for (const Element &e : plain) {
+            const cdd d = cdd(z) - cdd(e.z0());
+            if (e.type == ElementType::Source)
+                w += cdd(dd(e.v[physics::P::S_M] / (2 * PI) / N)) / d;
+            else if (e.type == ElementType::Vortex)
+                w += cdd(dd(0.0), dd(-e.v[physics::P::VX_GAMMA] / (2 * PI) / N)) / d;
+            else if (e.type == ElementType::Doublet)
+                w += -(cdd(e.v[physics::P::D_MU] * physics::unitDeg(e.v[physics::P::D_DELTA]) / N) / (d * d));
+            else if (e.type == ElementType::Uniform || e.type == ElementType::Sector)
+                w += cdd(physics::complexVelocity(e, z) / N);
+        }
+        for (const physics::Flow &f : sys.flows) {
+            if (!f.periodic)
+                continue;
+            const Element &e = f.e;
+            const cplx s = PI / f.period;
+            cplx coef;
+            if (e.type == ElementType::Source)
+                coef = e.v[physics::P::S_M] / (2 * PI) / N;
+            else if (e.type == ElementType::Vortex)
+                coef = cplx(0, -e.v[physics::P::VX_GAMMA] / (2 * PI)) / N;
+            else
+                coef = e.v[physics::P::D_MU] * physics::unitDeg(e.v[physics::P::D_DELTA]) * s / N;
+            for (int k = -f.count; k <= f.count; ++k) {
+                const cdd K = physics::stableCot(cdd(s) * (cdd(z) - cdd(e.z0() + double(k) * f.shift)));
+                const cdd cs = cdd(coef) * cdd(s);
+                w += e.type == ElementType::Doublet ? -(cs * (cdd(dd(1.0)) + K * K)) : cs * K;
+            }
+        }
+        return physics::toComplex(w);
+    }
+    // the line coverage of a pixel from the exact ψ and speed, with the plot's levels (streamCoverage in double)
+    double coverage(const StreamFrame &f, const physics::Scene &scene, float x, float y, float areaW, float areaH,
+                    float dpr) const {
+        const double px = (x - 0.5 * areaW) * f.upp, py = (0.5 * areaH - y) * f.upp;
+        const cplx z(f.cx + px, f.cy + py);
+        if (!physics::inFluid(scene, z))
+            return 0.0;
+        const double N = f.norm;
+        // (in double where that is enough; in dd where the terms cancel below 1e-9 of their size)
+        double scale = 0.0;
+        for (const Element &e : plain)
+            scale += std::abs(physics::complexVelocity(e, z));
+        const double wd = std::abs(physics::complexVelocity(sys, z));
+        const double speed = wd > 1e-9 * scale ? wd / N : std::abs(velocity(z, N));
+        const double sp = std::max(speed, double(f.slowFloor));
+        const double lev = std::log2(f.sminPx * f.upp * sp / f.q) - f.base;
+        const double l0 = std::floor(lev), frac = lev - l0;
+        const int m1 = std::clamp(int(l0) + 1, 0, STREAM_LEVELS - 1);
+        const double s1 = f.quantum * std::ldexp(1.0, m1 + int(f.base));
+        const double v = physics::fmod(psi(z, N), s1);
+        const double dEven = std::min(v, s1 - v), dOdd = std::abs(v - 0.5 * s1);
+        const double toPx = dpr / (std::max(speed, 1e-300) * f.upp), lw = f.lineWidthPx * dpr;
+        const double covE = std::clamp(0.5 * lw + 0.5 - dEven * toPx, 0.0, 1.0);
+        const double g = std::clamp((frac - 0.35) / 0.65, 0.0, 1.0);
+        const double covO = std::clamp(0.5 * lw + 0.5 - dOdd * toPx, 0.0, 1.0) * (1.0 - g * g * (3.0 - 2.0 * g));
+        return std::max(covE, covO) * std::clamp(2.0 * speed / f.slowFloor - 0.5, 0.0, 1.0);
+    }
+};
 
 struct Case {
     std::string name;
@@ -170,6 +273,8 @@ private slots:
                 continue;
             }
             const double N = f.norm;
+            const Truth truth(c.scene);
+            const dd ref(f.psiRef, f.psiRefLo);
             std::uniform_real_distribution<double> ux(0.5, 999.5), uy(0.5, 599.5);
             double worstPsi = 0, worstSpeed = 0;
             for (int k = 0; k < 400; ++k) {
@@ -189,16 +294,12 @@ private slots:
                 const double speed = std::abs(w);
                 // the line spacing at this pixel (what an error is measured against)
                 const double spacing = f.sminPx * double(f.upp) * std::max(speed, double(f.slowFloor) * N);
-                double dpsi = (f.psiRef + double(s.psi)) * N - psiTrue(c.scene, z);
-                // (a source's ψ may differ by its strength across the cut: the same lines)
-                for (const Element &e : c.scene)
-                    if (e.enabled && e.type == ElementType::Source) {
-                        const double m = e.v[physics::P::S_M];
-                        while (dpsi > 0.5 * std::abs(m))
-                            dpsi -= std::abs(m);
-                        while (dpsi < -0.5 * std::abs(m))
-                            dpsi += std::abs(m);
-                    }
+                // ψ / N of the twin (ψ_ref + δ + the cuts crossed) − the truth, in dd; modulo the quantum (a source's ψ
+                // may differ by its strength across the cut: the same lines)
+                dd diff = ref + dd(double(s.psi)) + dd(double(s.jumps)) * dd(f.jumpUnit) - truth.psi(z, N);
+                const double qn = f.quantum / N;
+                diff = diff - dd(qn) * dd(std::nearbyint(diff.value() / qn));
+                const double dpsi = diff.value() * N;
                 const double ePsi = std::abs(dpsi) / spacing;
                 const double eSpeed = std::abs(std::hypot(s.wx, s.wy) * N - speed) / speed;
                 worstPsi = std::max(worstPsi, ePsi);
@@ -212,6 +313,137 @@ private slots:
         }
         QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QStringLiteral("\n"))));
         QVERIFY(checked > 12000);
+    }
+
+    void slowCornersMatchTheExactLinesPixelByPixel() {
+        // V2-06a / V2-06b, his screenshots: zoomed into slow wall corners the image terms nearly cancel (a source on the
+        // diagonal of a 90° corner: w ∝ z³) — every pixel's line coverage must be the exact one (ψ and the speed in
+        // double-double / double, the same levels), from Fit to 10 000×, also while panning (each view a little moved)
+        using T = ElementType;
+        auto wall = [](double x, double y, double th, int side) {
+            return make(T::Wall, {{"xw", x}, {"yw", y}, {"theta_w", th}, {"side", double(side)}});
+        };
+        const physics::Scene corner90{make(T::Source, {{"m", 2.0}, {"x0", 1.0}, {"y0", 1.0}}), wall(0, 0, 0, 0), wall(0, 0, 90, 1)};
+        const physics::Scene vortex60{make(T::Vortex, {{"Gamma", 2.0}, {"x0", 1.6}, {"y0", 0.6}}), wall(0, 0, 0, 0), wall(0, 0, 60, 1)};
+        const physics::Scene bisector30{make(T::Source, {{"m", 1.0}, {"x0", std::cos(std::numbers::pi / 12)},
+                                                         {"y0", std::sin(std::numbers::pi / 12)}}),
+                                        wall(0, 0, 0, 0), wall(0, 0, 30, 1)};
+        const physics::Scene square{make(T::Source, {{"m", 1.0}, {"x0", 0.5}, {"y0", 0.5}}),
+                                    make(T::Source, {{"m", -1.0}, {"x0", -0.5}, {"y0", -0.5}}),
+                                    wall(0, -1, 0, 0), wall(0, 1, 0, 1), wall(-1, 0, 90, 1), wall(1, 0, 90, 0)};
+        auto around = [](cplx c, double w, double h) { return Rect{c.real() - w / 2, c.real() + w / 2, c.imag() - h / 2, c.imag() + h / 2}; };
+        std::vector<Case> views{
+            {"source in a 90° corner · his view at 16×", corner90, around({0.0953358, 0.125957}, 0.656073, 0.311)},
+            {"source in a 90° corner · his view at 3379×", corner90, around({0.000865073, 0.0004549}, 0.0031254, 0.0015)},
+            {"source in a 90° corner · 10 000×", corner90, around({0.00031, 0.00027}, 0.001, 0.0006)},
+            {"vortex in a 60° corner · 330×", vortex60, around({0.0022, 0.0038}, 0.03, 0.014)},
+            {"source on a 30° corner's bisector · 1000×", bisector30, around({0.0031, 0.0007}, 0.005, 0.003)},
+            {"symmetric box · its corner at 16×", square, around({-0.8838, -0.8987}, 0.2, 0.12)},
+            {"symmetric box · its corner at 3000×", square, around({-0.9994, -0.9995}, 0.0011, 0.0007)}};
+        for (const Case &c : views) {
+            for (int step = 0; step < 3; ++step) {               // (panned by a third of a pixel each time)
+                const int W = 480, H = 228;
+                View v;
+                v.setPixelSize(W, H);
+                const double dx = step * c.view.width() / W / 3.0;
+                v.setTarget({c.view.x0 + dx, c.view.x1 + dx, c.view.y0 + dx, c.view.y1 + dx});
+                StreamSettings st;
+                st.density = 2.0;
+                st.lineWidth = 2.6;
+                const StreamFrame f = prepareStream(c.scene, v, st);
+                QVERIFY2(f.draw, c.name.c_str());
+                const Truth truth(c.scene);
+                const auto sing = physics::singularPoints(c.scene);
+                int bad = 0, wet = 0;
+                for (int y = step; y < H; y += 3)              // (every third pixel each way: the test's time)
+                    for (int x = step; x < W; x += 3) {
+                        const float lx = x + 0.5f, ly = y + 0.5f;
+                        const cplx z(f.cx + (lx - 0.5 * W) * f.upp, f.cy + (0.5 * H - ly) * f.upp);
+                        if (!physics::inFluid(c.scene, z))
+                            continue;
+                        bool nearS = false;
+                        for (const cplx &sp : sing)
+                            nearS |= std::abs(z - sp) < 4 * double(f.upp);
+                        if (nearS)
+                            continue;
+                        ++wet;
+                        const double twin = streamCoverage(f, lx, ly, float(W), float(H), 1.0f);
+                        bad += std::abs(twin - truth.coverage(f, c.scene, lx, ly, float(W), float(H), 1.0f)) > 0.3 ? 1 : 0;
+                    }
+                QVERIFY2(wet > W * H / 90 && bad == 0,
+                         qPrintable(QStringLiteral("%1 (pan %2): %3 of %4 pixels differ").arg(QString::fromStdString(c.name))
+                                        .arg(step).arg(bad).arg(wet)));
+            }
+        }
+    }
+
+    void wallImagesAreExact() {
+        // a wall at 90° reflects (1, 1) to exactly (−1, 1): deep in a symmetric corner the flow is ~1e-16 and the
+        // rounding of cos 90° (6e-17) tilted the lines (V2-06b)
+        QCOMPARE(physics::unitDeg(90.0), cplx(0.0, 1.0));
+        QCOMPARE(physics::unitDeg(180.0), cplx(-1.0, 0.0));
+        QCOMPARE(physics::unitDeg(-90.0), cplx(0.0, -1.0));
+        QCOMPARE(physics::unitDeg(450.0), cplx(0.0, 1.0));
+        QCOMPARE(physics::unitDeg(30.0).imag(), 0.5);
+        QCOMPARE(physics::unitDeg(150.0).imag(), 0.5);
+        QCOMPARE(physics::unitDeg(120.0).real(), -0.5);
+        QCOMPARE(physics::unitDeg(45.0).real(), physics::unitDeg(45.0).imag());
+        QVERIFY(std::abs(physics::unitDeg(37.0) - std::exp(cplx(0, 37.0 * std::numbers::pi / 180))) < 1e-15);
+        using T = ElementType;
+        const physics::Scene corner{make(T::Source, {{"m", 2.0}, {"x0", 1.0}, {"y0", 1.0}}),
+                                    make(T::Wall, {{"xw", 0.0}, {"yw", 0.0}, {"theta_w", 0.0}, {"side", 0}}),
+                                    make(T::Wall, {{"xw", 0.0}, {"yw", 0.0}, {"theta_w", 90.0}, {"side", 1}})};
+        const physics::ImageSystem sys = physics::buildImageSystem(corner);
+        QCOMPARE(int(sys.flows.size()), 4);
+        for (const physics::Flow &fl : sys.flows)
+            QVERIFY2(std::abs(fl.e.z0().real()) == 1.0 && std::abs(fl.e.z0().imag()) == 1.0,
+                     qPrintable(QStringLiteral("(%1, %2)").arg(fl.e.z0().real(), 0, 'g', 17).arg(fl.e.z0().imag(), 0, 'g', 17)));
+        // so the flow is exactly symmetric about the diagonal: ψ(x, y) = −ψ(y, x) (ψ = 0 on the walls here)
+        const Truth truth(corner);
+        for (double r : {1e-3, 1e-4})
+            for (double th : {10.0, 25.0, 40.0}) {
+                const cplx a = r * physics::unitDeg(th), b(a.imag(), a.real());
+                const double pa = truth.psi(a, 1.0).value(), pb = truth.psi(b, 1.0).value();
+                QVERIFY2(std::abs(pa + pb) < 1e-25 + 1e-12 * std::abs(pa), qPrintable(QStringLiteral("%1 %2").arg(pa).arg(pb)));
+            }
+    }
+
+    void doubleDoubleFunctions() {
+        // the reference values to 32 digits (Python decimal), each as hi + lo
+        auto close = [](dd a, dd b, double tol) { return std::abs((a - b).value()) <= tol * std::abs(b.hi); };
+        QVERIFY(close(physics::atan2(dd(1.0), dd(1.0)), physics::ldexp(physics::DD_PI, -2), 1e-31));
+        QVERIFY(close(physics::atan2(dd(3.0), dd(7.0)), dd(0.40489178628508343, -9.293984911520969e-18), 1e-31));
+        QVERIFY(close(physics::atan2(dd(-3.0), dd(-7.0)),
+                      dd(0.40489178628508343, -9.293984911520969e-18) - physics::DD_PI, 1e-31));
+        QVERIFY(close(physics::log(dd(2.0)), physics::DD_LN2, 1e-31));
+        QVERIFY(close(physics::log(dd(10.0)), dd(2.302585092994046, -2.1707562233822494e-16), 1e-31));
+        QVERIFY(close(physics::exp(dd(1.0)), dd(2.718281828459045, 1.4456468917292502e-16), 1e-31));
+        QVERIFY(close(physics::exp(dd(-20.5)), dd(1.2501528663867426e-09, 6.448235878237776e-26), 1e-30));
+        dd sn, cs;
+        physics::sincos(dd(1.0), sn, cs);
+        QVERIFY(close(sn, dd(0.8414709848078965, 1.776845092935536e-18), 1e-31));
+        QVERIFY(close(cs, dd(0.5403023058681398, -4.760954612604417e-17), 1e-31));
+        physics::sincos(dd(100.0), sn, cs);
+        QVERIFY(close(sn, dd(-0.5063656411097588, -3.050947053792115e-18), 1e-30));
+        QVERIFY(close(cs, dd(0.8623188722876839, 4.334809858136501e-17), 1e-30));
+        // round trips
+        std::mt19937 rng(5);
+        std::uniform_real_distribution<double> u(-3.0, 3.0);
+        for (int k = 0; k < 200; ++k) {
+            const dd x = dd(u(rng)) + dd(u(rng) * 1e-17);
+            QVERIFY(close(physics::log(physics::exp(x)), x, 1e-30) || std::abs(x.hi) < 1e-10);
+            physics::sincos(x, sn, cs);
+            QVERIFY(std::abs((sn * sn + cs * cs - dd(1.0)).value()) < 1e-31);
+            QVERIFY(close(physics::atan2(sn, cs), x, 1e-30));
+            // the stable cot / log sin agree with the double ones
+            const cdd uz(x, dd(u(rng)));
+            const cplx ud = physics::toComplex(uz);
+            QVERIFY(std::abs(physics::toComplex(physics::stableCot(uz)) - physics::stableCot(ud)) < 1e-14 * (1 + std::abs(physics::stableCot(ud))));
+            QVERIFY(std::abs(physics::toComplex(physics::stableLogSin(uz)) - physics::stableLogSin(ud)) < 1e-13 * (1 + std::abs(ud)));
+        }
+        // fmod: exact, in [0, s)
+        QCOMPARE(physics::fmod(dd(7.0, 1e-20), 2.0), 1.0 + 1e-20);
+        QCOMPARE(physics::fmod(dd(-1.0), 0.75), 0.5);
     }
 
     void sectorMaskAndNoFlow() {

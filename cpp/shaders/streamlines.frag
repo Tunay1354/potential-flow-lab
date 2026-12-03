@@ -1,8 +1,8 @@
 #version 330 core
 // Streamlines as multi-level ψ contours (V2-05). The same operations as streamPixel() / streamCoverage() in
-// cpp/src/plot/stream_field.cpp (float32, tested there against the physics in double): keep both in step.
+// cpp/src/plot/stream_field.cpp (float32, tested there against the physics in double-double): keep both in step.
 //
-// ψ = ψ_ref (CPU, double) + δ(p) (here, float32), p = the pixel's offset from the view centre; everything / N.
+// ψ = ψ_ref (CPU, double-double) + δ(p) (here, float32), p = the pixel's offset from the view centre; everything / N.
 // A pixel is on a line when ψ is close to a multiple of Δψ = q · 2^(L + base), L chosen from the local speed so the
 // lines stay ~u_smin pixels apart; odd lines of the level (Δψ / 2 apart) fade in and out with the speed.
 out vec4 frag;
@@ -10,11 +10,13 @@ uniform vec2 u_origin;       // the data area's bottom-left corner in device pix
 uniform vec2 u_size;         // the data area in logical pixels
 uniform float u_dpr;
 uniform float u_upp;         // data units per logical pixel
-uniform int u_count;         // elements
-uniform sampler2D u_elems;   // 4 RGBA32F texels per element (the 16 floats of stream_field.cpp: prepareStream)
+uniform int u_count;         // element records
+uniform sampler2D u_elems;   // 4 RGBA32F texels per record (the 16 floats of stream_field.cpp: prepareStream)
 uniform sampler2D u_table;   // R32F, 256 texels: fmod(ψ_ref, Δψ_L)
 uniform float u_q;
-uniform float u_base;
+uniform float u_base;        // (an integer)
+uniform int u_kN;            // N = 2^u_kN
+uniform float u_jump;        // q / N: a source's cut adds a whole number of these
 uniform float u_smin;        // logical px
 uniform float u_floor;       // slowest speed counted (normalised)
 uniform float u_width;       // line width, logical px
@@ -28,21 +30,102 @@ vec2 cdiv(vec2 a, vec2 b) {
     float den = b.x * b.x + b.y * b.y;
     return vec2((a.x * b.x + a.y * b.y) / den, (a.y * b.x - a.x * b.y) / den);
 }
-// GPU atan / log / exp / sin are only accurate to ~1e-7 … 1e-6 absolute: where a small value matters (far forms,
-// rows) it comes from series of + − × ÷ instead, which keep every digit relative to it.
-float atan2s(float y, float x) { return (x == 0.0 && y == 0.0) ? 0.0 : atan(y, x); }
-float sinS(float b) {
-    if (abs(b) < 1e-2) { float b2 = b * b; return b * (1.0 - b2 / 6.0 * (1.0 - b2 / 20.0)); }
-    return sin(b);
+
+// The elementary functions from + − × ÷ only (V2-06b): a graphics card's own atan / log / exp / sin are fast
+// approximations whose error differs from card to card (~1e-6 on some): the picture then differs from what the
+// tests check, and terms that nearly cancel turn the difference into noise. These match the C++ twin.
+const float LN2_HI = 0.693145751953125, LN2_LO = 1.428606765330187e-06;
+float pow2(int e) {                              // 2^e exactly
+    if (e < -126) return 0.0;
+    if (e > 127) return intBitsToFloat(0x7f800000);
+    return intBitsToFloat((e + 127) << 23);
 }
+float expF(float x) {
+    if (x < -87.0) return 0.0;
+    x = min(x, 88.0);
+    float kf = floor(x * 1.44269504 + 0.5);
+    float r = (x - kf * LN2_HI) - kf * LN2_LO;
+    float pl = 1.0 / 40320.0;
+    pl = pl * r + 1.0 / 5040.0;
+    pl = pl * r + 1.0 / 720.0;
+    pl = pl * r + 1.0 / 120.0;
+    pl = pl * r + 1.0 / 24.0;
+    pl = pl * r + 1.0 / 6.0;
+    pl = pl * r + 0.5;
+    pl = pl * r + 1.0;
+    pl = pl * r + 1.0;
+    return pl * pow2(int(kf));
+}
+float logF(float x) {
+    if (!(x > 0.0)) return intBitsToFloat(int(0xff800000u));
+    int adj = 0;
+    if (x < 1.17549435e-38) { x *= 8388608.0; adj = -23; }
+    int bits = floatBitsToInt(x);
+    int e = ((bits >> 23) & 255) - 127 + adj;
+    float m = intBitsToFloat((bits & 0x7fffff) | 0x3f800000);
+    if (m > 1.41421356) { m *= 0.5; e += 1; }
+    float t = (m - 1.0) / (m + 1.0);
+    float t2 = t * t;
+    float sr = 2.0 / 11.0;
+    sr = sr * t2 + 2.0 / 9.0;
+    sr = sr * t2 + 2.0 / 7.0;
+    sr = sr * t2 + 2.0 / 5.0;
+    sr = sr * t2 + 2.0 / 3.0;
+    sr = sr * t2 + 2.0;
+    float fe = float(e);
+    return fe * LN2_HI + (fe * LN2_LO + t * sr);
+}
+float atanF(float y, float x) {
+    float ax = abs(x), ay = abs(y);
+    float mx = max(ax, ay), mn = min(ax, ay);
+    if (mx == 0.0) return 0.0;
+    float a = mn / mx;
+    float off = 0.0;
+    if (a > 0.26794919) { a = (a * 1.73205081 - 1.0) / (a + 1.73205081); off = 0.52359878; }
+    float a2 = a * a;
+    float sr = 1.0 / 13.0;
+    sr = sr * a2 - 1.0 / 11.0;
+    sr = sr * a2 + 1.0 / 9.0;
+    sr = sr * a2 - 1.0 / 7.0;
+    sr = sr * a2 + 1.0 / 5.0;
+    sr = sr * a2 - 1.0 / 3.0;
+    sr = sr * a2 + 1.0;
+    float r = off + a * sr;
+    if (ay > ax) r = 1.57079633 - r;
+    if (x < 0.0) r = PI - r;
+    return y < 0.0 ? -r : r;
+}
+vec2 sinCosF(float x) {                          // (sin x, cos x)
+    float kf = floor(x * 0.63661977 + 0.5);
+    float r = ((x - kf * 1.5703125) - kf * 4.837512969970703125e-4) - kf * 7.54978995489188216e-8;
+    float r2 = r * r;
+    float ps = 1.0 / 362880.0, pc = -1.0 / 3628800.0;
+    ps = ps * r2 - 1.0 / 5040.0;
+    ps = ps * r2 + 1.0 / 120.0;
+    ps = ps * r2 - 1.0 / 6.0;
+    ps = ps * r2 + 1.0;
+    pc = pc * r2 + 1.0 / 40320.0;
+    pc = pc * r2 - 1.0 / 720.0;
+    pc = pc * r2 + 1.0 / 24.0;
+    pc = pc * r2 - 0.5;
+    pc = pc * r2 + 1.0;
+    float sr = r * ps;
+    int qd = int(kf) & 3;
+    float sn = qd == 0 ? sr : qd == 1 ? pc : qd == 2 ? -sr : -pc;
+    float cs = qd == 0 ? pc : qd == 1 ? -sr : qd == 2 ? -pc : sr;
+    return vec2(sn, cs);
+}
+float sinF(float x) { return sinCosF(x).x; }
+float cosF(float x) { return sinCosF(x).y; }
 float sinhS(float y) {
     if (abs(y) < 1e-2) return y * (1.0 + y * y / 6.0);
-    return 0.5 * (exp(y) - exp(-y));
+    return 0.5 * (expF(y) - expF(-y));
 }
-vec2 csin(vec2 v) { return vec2(sinS(v.x) * cosh(v.y), cos(v.x) * sinhS(v.y)); }
-vec2 ccos(vec2 v) { return vec2(cos(v.x) * cosh(v.y), -sinS(v.x) * sinhS(v.y)); }
-vec2 cexpF(vec2 v) { float m = exp(v.x); return vec2(m * cos(v.y), m * sin(v.y)); }
-vec2 clogF(vec2 v) { return vec2(log(length(v)), atan2s(v.y, v.x)); }
+float coshF(float y) { return 0.5 * (expF(y) + expF(-y)); }
+vec2 csin(vec2 v) { return vec2(sinF(v.x) * coshF(v.y), cosF(v.x) * sinhS(v.y)); }
+vec2 ccos(vec2 v) { return vec2(cosF(v.x) * coshF(v.y), -sinF(v.x) * sinhS(v.y)); }
+vec2 cexpF(vec2 v) { float m = expF(v.x); vec2 sc = sinCosF(v.y); return vec2(m * sc.y, m * sc.x); }
+vec2 clogF(vec2 v) { return vec2(logF(length(v)), atanF(v.y, v.x)); }
 vec2 stableCotF(vec2 u) {                        // physics::stableCot in float (|q| <= 1: no overflow)
     bool up = u.y > 0.0;
     vec2 q = cexpF(up ? vec2(-2.0 * u.y, 2.0 * u.x) : vec2(2.0 * u.y, -2.0 * u.x));
@@ -58,9 +141,7 @@ vec2 stableLogSinF(vec2 u) {
     vec2 l = clogF(vec2(0.5 * w.y, -0.5 * w.x));
     return up ? vec2(u.y + l.x, -u.x + l.y) : vec2(-u.y + l.x, u.x + l.y);
 }
-// log(1 + q) with every digit relative to q, from + − × ÷ only (GPU atan / log are only accurate to ~1e-6 absolute
-// on some cards, which showed as noise where many image terms nearly cancel, in slow wall corners):
-// 2 atanh(w), w = q / (2 + q); |q| <= 0.3 → |w| <= 0.18, 7 terms of the series
+// log(1 + q) with every digit relative to q: 2 atanh(w), w = q / (2 + q); |q| <= 0.3 → |w| <= 0.18, 7 terms
 vec2 clog1pSeries(vec2 q) {
     vec2 w = cdiv(q, vec2(2.0 + q.x, q.y));
     vec2 w2 = cmul(w, w);
@@ -88,13 +169,12 @@ vec2 cexpm1(vec2 z) {                            // e^z − 1: the series up to 
         s = cmul(s, z) + vec2(1.0, 0.0);
         return cmul(z, s);
     }
-    float m = exp(z.x);
-    return vec2(m * cos(z.y) - 1.0, m * sin(z.y));
+    vec2 e = cexpF(z);
+    return vec2(e.x - 1.0, e.y);
 }
 vec2 clog1pAny(vec2 q) {
     if (dot(q, q) < 0.09) return clog1pSeries(q);
-    vec2 u = vec2(1.0 + q.x, q.y);
-    return vec2(log(length(u)), atan2s(u.y, u.x));
+    return clogF(vec2(1.0 + q.x, q.y));
 }
 vec4 tex(int i, int k) { return texelFetch(u_elems, ivec2(4 * i + k, 0), 0); }
 // coefficient k (0 = b_1) of the far series whose head record is i: 8 per record, 2 per texel
@@ -108,11 +188,12 @@ void main() {
     vec2 p = vec2((dev.x / u_dpr - 0.5 * u_size.x) * u_upp, (dev.y / u_dpr - 0.5 * u_size.y) * u_upp);
     float psiSum = 0.0;
     vec2 wSum = vec2(0.0);
+    float jumps = 0.0;
     bool fluid = true;
     for (int i = 0; i < u_count; ++i) {
         vec4 t0 = tex(i, 0), t1 = tex(i, 1);
         int type = int(t0.x);
-        bool far = t0.y > 0.5;
+        bool flag = t0.y > 0.5;
         vec2 d = t0.zw;
         vec2 z = d + p;
         vec2 q = cdiv(p, d);
@@ -121,54 +202,57 @@ void main() {
         if (type == 0) {                                   // uniform flow
             psi = t1.x * p.y + t1.y * p.x;
             w = t1.xy;
-        } else if (type == 1) {                            // source / sink
-            if (far) {
-                float dth = clog1pSeries(q).y;
-                float th = t1.w + dth;
-                if (th > PI) dth -= 2.0 * PI;
-                else if (th <= -PI) dth += 2.0 * PI;
-                psi = t1.x * dth;
+        } else if (type == 1) {                            // source / sink: relative to the view centre
+            vec4 t2 = tex(i, 2);
+            if (flag) {                                    // (the view centre is on it: the plain form)
+                vec2 zr = cmul(z, vec2(t1.z, t2.x));
+                psi = t1.x * atanF(zr.y, zr.x);
             } else {
-                vec2 zr = cmul(z, t1.yz);
-                psi = t1.x * atan2s(zr.y, zr.x);
+                float dth = dot(q, q) < 0.09 ? clog1pSeries(q).y
+                                             : atanF(z.y * d.x - z.x * d.y, z.x * d.x + z.y * d.y);
+                float th = t1.w + dth;
+                if (th > PI) jumps -= t1.y;
+                else if (th <= -PI) jumps += t1.y;
+                psi = t1.x * dth;
             }
             w = cdiv(vec2(t1.x, 0.0), z);
         } else if (type == 2) {                            // vortex
-            psi = far ? -t1.x * clog1pSeries(q).x : -t1.x * log(length(z));
+            if (flag) psi = -t1.x * logF(length(z));
+            else psi = -t1.x * (dot(q, q) < 0.09 ? clog1pSeries(q).x
+                                                 : 0.5 * (logF(z.x * z.x + z.y * z.y) - logF(d.x * d.x + d.y * d.y)));
             w = cdiv(vec2(0.0, -t1.x), z);
-        } else if (type == 3) {                            // doublet
+        } else if (type == 3) {                            // doublet: A / z − A / d = −A p / (d z)
             vec2 A = t1.xy;
-            psi = far ? cdiv(cmul(-A, p), cmul(d, z)).y : cdiv(A, z).y;
+            psi = flag ? cdiv(A, z).y : cdiv(cmul(-A, p), cmul(d, z)).y;
             w = cdiv(-A, cmul(z, z));
         } else if (type == 4) {                            // sector (wedge) flow
             vec4 t2 = tex(i, 2), t3 = tex(i, 3);
             float sgn = t1.x, logV = t1.y, n = t1.z, beta = t1.w, logNV = t2.w;
             vec2 rot = t2.xy;
             float th, logr;
-            if (far) {
+            if (flag) {                                    // (far: relative to the view centre)
                 vec2 L1 = clog1pSeries(q);
-                float lx = L1.x, ly = L1.y;
-                th = t2.z + ly;
-                logr = log(length(z));
-                vec2 E = cexpm1(vec2(n * lx, n * ly));            // (1 + q)^n − 1
+                th = t2.z + L1.y;
+                logr = logF(length(z));
+                vec2 E = cexpm1(vec2(n * L1.x, n * L1.y));       // (1 + q)^n − 1
                 psi = cmul(t3.xy, E).y;
             } else {
                 vec2 zeta = cmul(z, rot);
                 float hb = 0.5 * beta;
-                vec2 zh = cmul(zeta, vec2(cos(hb), -sin(hb)));
-                th = atan2s(zh.y, zh.x) + hb;
-                logr = log(length(zeta));
-                psi = sgn * exp(logV + n * logr) * sin(n * th);
+                vec2 zh = cmul(zeta, vec2(cosF(hb), -sinF(hb)));
+                th = atanF(zh.y, zh.x) + hb;
+                logr = logF(length(zeta));
+                psi = sgn * expF(logV + n * logr) * sinF(n * th);
             }
-            float mag = sgn * exp(logNV + (n - 1.0) * logr);
-            w = cmul(rot, vec2(mag * cos((n - 1.0) * th), mag * sin((n - 1.0) * th)));
+            float mag = sgn * expF(logNV + (n - 1.0) * logr);
+            w = cmul(rot, vec2(mag * cosF((n - 1.0) * th), mag * sinF((n - 1.0) * th)));
             if (th < -1e-6 || th > beta + 1e-6) fluid = false;
         } else if (type >= 5 && type <= 7) {               // one copy of a channel's row (closed form)
             vec4 t2 = tex(i, 2);
             vec2 coef = t1.xy, sc = t1.zw;
             bool doublet = type == 7;
             vec2 cotu;
-            if (far) {                                     // (rows: relative to the view centre)
+            if (flag) {                                    // (rows: relative to the view centre)
                 vec2 K = t2.xy;
                 vec2 v = cmul(sc, p);
                 vec2 sv = csin(v), cv = ccos(v);
@@ -191,7 +275,7 @@ void main() {
             w = doublet ? -cmul(cs, vec2(1.0, 0.0) + cmul(cotu, cotu)) : cmul(cs, cotu);
         } else if (type == 8) {                            // a wall: no lines on its solid side
             if (t0.z + p.x * t1.x + p.y * t1.y < 0.0) fluid = false;
-        } else if (type == 9) {                            // all far elements: one series about the view centre
+        } else if (type == 9) {                            // the far elements: one series about the view centre
             int J = int(t0.y);
             vec2 u = p * t0.z;
             vec2 qv = coefT(i, J - 1), dq = vec2(0.0);
@@ -213,9 +297,18 @@ void main() {
     float l0 = floor(lev);
     float frac = lev - l0;
     int m1 = clamp(int(l0) + 1, 0, 255);
-    float s1 = u_q * exp2(float(m1) + u_base);
+    int e1 = m1 + int(u_base);
+    float s1 = u_q * pow2(e1);
     float v = texelFetch(u_table, ivec2(m1, 0), 0).r + psiSum;
     float r1 = v - s1 * floor(v / s1);
+    if (jumps != 0.0) {                                    // the cuts crossed: (jumps × q / N) mod s1, exact
+        int E = e1 + u_kN;
+        if (E > 0) {
+            float k = E >= 24 ? jumps : jumps - pow2(E) * floor(jumps / pow2(E));
+            float v2 = r1 + k * u_jump;
+            r1 = v2 - s1 * floor(v2 / s1);
+        }
+    }
     float dEven = min(r1, s1 - r1), dOdd = abs(r1 - 0.5 * s1);
     float toPx = u_dpr / (max(speed, 1e-30) * u_upp);
     float lw = max(u_width * u_dpr, u_minLine);
@@ -223,7 +316,9 @@ void main() {
     float g = clamp((frac - 0.35) / 0.65, 0.0, 1.0);
     float fade = 1.0 - g * g * (3.0 - 2.0 * g);
     float covO = clamp(0.5 * lw + 0.5 - dOdd * toPx, 0.0, 1.0) * fade;
-    float cov = max(covE, covO);
+    // right at a stagnation point (slower than a quarter of the floor) the lines fade out
+    float still = clamp(2.0 * speed / u_floor - 0.5, 0.0, 1.0);
+    float cov = max(covE, covO) * still;
     if (isnan(cov) || isinf(cov)) cov = 0.0;
     frag = vec4(u_color * cov, cov);
 }

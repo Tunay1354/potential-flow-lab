@@ -38,7 +38,7 @@ std::string key(const Element &e) {
 }
 
 cplx doubletC(const Element &e) {
-    return e.v[P::D_MU] * std::exp(cplx(0, radians(e.v[P::D_DELTA])));
+    return e.v[P::D_MU] * unitDeg(e.v[P::D_DELTA]);
 }
 
 // (two parallel walls with the fluid between them: their distance; else nullopt)

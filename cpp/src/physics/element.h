@@ -87,6 +87,7 @@ std::string summary(const Element &e);
 std::string shortNumber(double x);                   // f"{x:.4g}"
 double normalizeAngle(double deg);                   // into (−180°, 180°]
 double radians(double deg);                          // math.radians
+cplx unitDeg(double deg);                            // e^{i deg°}, exact at multiples of 90° (and sin 30° = 0.5)
 
 // ---- physics of one element
 cplx complexVelocity(const Element &e, cplx z);      // w(z); walls: 0
