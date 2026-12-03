@@ -56,7 +56,8 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > series takes every source / vortex / doublet AND channel-row copy farther than 1.6 × the half diagonal (J ≤ 64; rows:
 > cot's Taylor recursion). Shader and twin use their own atanF / logF / expF / sinCosF (no GPU built-ins in ψ / w: cards
 > differ by ~1e-6). Cut crossings are counted (`jumps`) and added modulo the spacing exactly. `physics::unitDeg` makes
-> multiples of 90° exact (images of a 90° corner exact). Slow floor 2⁻¹²; lines fade below a quarter of it. Check any
+> multiples of 90° exact (images of a 90° corner exact). A series source whose cut may cross the view adds an `ST_CUT`
+> record (crossings only). Slow floor 2⁻¹²; lines fade below it (gone at half of it). Check any
 > change with a twin-vs-dd-truth pixel sweep (test_stream `slowCornersMatchTheExactLinesPixelByPixel`; a wider sweep
 > lived in the session scratchpad: all presets + synthetic corners × Fit … 10 000×, 39 M pixels, 0 differ).
 

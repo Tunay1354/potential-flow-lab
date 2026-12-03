@@ -280,12 +280,18 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
                 continue;
             }
             psiRef += dd(s) * thc;
-            // (a cut that may cross the view keeps the element's own form: it wraps the angle there)
-            const double reach = std::asin(std::min(1.0, 1.05 * ratio)) + 1e-3;
             const int j = termsNeeded(std::abs(s), ratio);
-            if (j <= STREAM_TAYLOR_MAX && PI - std::abs(thc.hi) > reach) {
+            if (j <= STREAM_TAYLOR_MAX) {
                 farTerms.push_back({0, cplx(s, 0.0), dD, ratio});
                 J = std::max(J, j);
+                // the series is continuous across the cut (inside its disc): when the cut may cross the view, a
+                // record that only counts the crossings (V2-06b: such a source in its own float32 form spoiled the
+                // speed next to a slow corner)
+                const double reach = std::asin(std::min(1.0, 1.05 * ratio)) + 1e-3;
+                if (PI - std::abs(thc.hi) <= reach) {
+                    t[0] = float(ST_CUT);
+                    push(t);
+                }
             } else {
                 push(t);
             }
@@ -724,6 +730,14 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
         } else if (type == ST_WALL) {
             if (t[2] + p.x * t[4] + p.y * t[5] < 0.0f)   // the signed distance from the wall
                 out.fluid = false;
+        } else if (type == ST_CUT) {                     // (the same angle as a source's relative form: decision only)
+            const float dth = q.x * q.x + q.y * q.y < 0.09f ? clog1pSeries(q).y
+                                                            : atanF(z.y * d.x - z.x * d.y, z.x * d.x + z.y * d.y);
+            const float th = t[7] + dth;
+            if (th > PIF)
+                out.jumps -= t[5];
+            else if (th <= -PIF)
+                out.jumps += t[5];
         } else if (type == ST_TAYLOR) {
             // S(u) = Σ b_j u^j, u = p / R: Horner for Q(u) = Σ b_j u^(j−1) and Q'; S = u Q, S' = Q + u Q'
             const int J = int(t[1]);
@@ -777,9 +791,9 @@ float streamCoverage(const StreamFrame &f, float x, float y, float areaW, float 
     const float g = std::clamp((frac - 0.35f) / 0.65f, 0.0f, 1.0f);
     const float fade = 1.0f - g * g * (3.0f - 2.0f * g);
     const float covO = std::clamp(0.5f * lw + 0.5f - dOdd * toPx, 0.0f, 1.0f) * fade;
-    // right at a stagnation point (slower than a quarter of the floor) the lines fade out: there any rounding of ψ is
+    // right at a stagnation point (slower than the floor) the lines fade out, gone at half of it: there any rounding of ψ is
     // a large shift on screen (ψ error / speed)
-    const float still = std::clamp(2.0f * speed / f.slowFloor - 0.5f, 0.0f, 1.0f);
+    const float still = std::clamp(2.0f * speed / f.slowFloor - 1.0f, 0.0f, 1.0f);
     const float cov = std::max(covE, covO) * still;
     return std::isfinite(cov) ? cov : 0.0f;
 }

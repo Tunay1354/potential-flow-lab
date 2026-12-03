@@ -153,7 +153,7 @@ struct Truth {
         const double covE = std::clamp(0.5 * lw + 0.5 - dEven * toPx, 0.0, 1.0);
         const double g = std::clamp((frac - 0.35) / 0.65, 0.0, 1.0);
         const double covO = std::clamp(0.5 * lw + 0.5 - dOdd * toPx, 0.0, 1.0) * (1.0 - g * g * (3.0 - 2.0 * g));
-        return std::max(covE, covO) * std::clamp(2.0 * speed / f.slowFloor - 0.5, 0.0, 1.0);
+        return std::max(covE, covO) * std::clamp(2.0 * speed / f.slowFloor - 1.0, 0.0, 1.0);
     }
 };
 
@@ -338,6 +338,10 @@ private slots:
             {"source in a 90° corner · 10 000×", corner90, around({0.00031, 0.00027}, 0.001, 0.0006)},
             {"vortex in a 60° corner · 330×", vortex60, around({0.0022, 0.0038}, 0.03, 0.014)},
             {"source on a 30° corner's bisector · 1000×", bisector30, around({0.0031, 0.0007}, 0.005, 0.003)},
+            // (16×: an image's cut runs past the view — that source was once summed apart, in float32)
+            {"source on a 30° corner's bisector · 16×", bisector30,
+             around({0.31 * fitRange(bisector30).width() / 16, 0.27 * fitRange(bisector30).height() / 16},
+                    fitRange(bisector30).width() / 16, fitRange(bisector30).height() / 16)},
             {"symmetric box · its corner at 16×", square, around({-0.8838, -0.8987}, 0.2, 0.12)},
             {"symmetric box · its corner at 3000×", square, around({-0.9994, -0.9995}, 0.0011, 0.0007)}};
         for (const Case &c : views) {

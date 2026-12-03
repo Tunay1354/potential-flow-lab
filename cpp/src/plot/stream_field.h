@@ -53,7 +53,8 @@ enum StreamType : int {
     ST_UNIFORM = 0, ST_SOURCE = 1, ST_VORTEX = 2, ST_DOUBLET = 3, ST_SECTOR = 4,
     ST_ROW_SOURCE = 5, ST_ROW_VORTEX = 6, ST_ROW_DOUBLET = 7,   // one copy of a channel's row (closed form)
     ST_WALL = 8,                                                 // no velocity: lines only on its fluid side
-    ST_TAYLOR = 9      // all far sources / vortices / doublets as one series about the view centre (+ its records)
+    ST_TAYLOR = 9,     // all far sources / vortices / doublets as one series about the view centre (+ its records)
+    ST_CUT = 10        // a source in the series whose cut may cross the view: counts the cut crossings only
 };
 inline constexpr int STREAM_TAYLOR_MAX = 64;          // terms of the far series at most (8 per record)
 

@@ -275,6 +275,12 @@ void main() {
             w = doublet ? -cmul(cs, vec2(1.0, 0.0) + cmul(cotu, cotu)) : cmul(cs, cotu);
         } else if (type == 8) {                            // a wall: no lines on its solid side
             if (t0.z + p.x * t1.x + p.y * t1.y < 0.0) fluid = false;
+        } else if (type == 10) {                           // a source in the series whose cut may cross the view
+            float dth = dot(q, q) < 0.09 ? clog1pSeries(q).y
+                                         : atanF(z.y * d.x - z.x * d.y, z.x * d.x + z.y * d.y);
+            float th = t1.w + dth;
+            if (th > PI) jumps -= t1.y;
+            else if (th <= -PI) jumps += t1.y;
         } else if (type == 9) {                            // the far elements: one series about the view centre
             int J = int(t0.y);
             vec2 u = p * t0.z;
@@ -316,8 +322,8 @@ void main() {
     float g = clamp((frac - 0.35) / 0.65, 0.0, 1.0);
     float fade = 1.0 - g * g * (3.0 - 2.0 * g);
     float covO = clamp(0.5 * lw + 0.5 - dOdd * toPx, 0.0, 1.0) * fade;
-    // right at a stagnation point (slower than a quarter of the floor) the lines fade out
-    float still = clamp(2.0 * speed / u_floor - 0.5, 0.0, 1.0);
+    // right at a stagnation point (slower than the floor) the lines fade out, gone at half of it
+    float still = clamp(2.0 * speed / u_floor - 1.0, 0.0, 1.0);
     float cov = max(covE, covO) * still;
     if (isnan(cov) || isinf(cov)) cov = 0.0;
     frag = vec4(u_color * cov, cov);
