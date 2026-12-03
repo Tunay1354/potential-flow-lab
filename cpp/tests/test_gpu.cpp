@@ -15,6 +15,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <tuple>
 
 using namespace flowy;
 using namespace flowy::plot;
@@ -76,6 +77,18 @@ private slots:
                                  make(T::Wall, {{"yw", -1.05}, {"side", 0}}), make(T::Wall, {{"yw", 1.05}, {"side", 1}}),
                                  make(T::Wall, {{"xw", -1.78}, {"theta_w", 90.0}, {"side", 1}}),
                                  make(T::Wall, {{"xw", 1.78}, {"theta_w", 90.0}, {"side", 0}})};
+        // his 3 Dec screenshots (V2-06a): zoomed into slow wall corners, where the images' terms nearly cancel
+        const physics::Scene corner90{make(T::Source, {{"m", 2.0}, {"x0", 1.0}, {"y0", 1.0}}),
+                                      make(T::Wall, {{"xw", 0.0}, {"yw", 0.0}, {"theta_w", 0.0}, {"side", 0}}),
+                                      make(T::Wall, {{"xw", 0.0}, {"yw", 0.0}, {"theta_w", 90.0}, {"side", 1}})};
+        const physics::Scene vortex60{make(T::Vortex, {{"Gamma", 2.0}, {"x0", 1.6}, {"y0", 0.6}}),
+                                      make(T::Wall, {{"xw", 0.0}, {"yw", 0.0}, {"theta_w", 0.0}, {"side", 0}}),
+                                      make(T::Wall, {{"xw", 0.0}, {"yw", 0.0}, {"theta_w", 60.0}, {"side", 1}})};
+        const std::vector<std::tuple<const char *, physics::Scene, Rect>> extra{
+            {"source in a 90° corner · his view", corner90, Rect{-0.0117, 0.0393, -0.0004, 0.0236}},
+            {"vortex in a 60° corner · his view 1", vortex60, Rect{-0.0128, 0.0172, -0.0032, 0.0108}},
+            {"vortex in a 60° corner · his view 2", vortex60, Rect{0.0147, 0.0447, 0.0052, 0.0192}},
+            {"box · 30× out", box, Rect{-120, 120, -72, 72}}};
         const std::vector<std::pair<const char *, physics::Scene>> scenes{
             {"lifting cylinder", lifting}, {"half body", half}, {"spiral", spiral},
             {"wedge 30", wedge},           {"corner 270", c270}, {"plate", plate},
@@ -88,15 +101,22 @@ private slots:
         ff.setInternalTextureFormat(GL_RGBA32F);
         QOpenGLFramebufferObject fbo(W, H, ff);
         QOpenGLExtraFunctions *gl = ctx_.extraFunctions();
-        for (const auto &[name, scene] : scenes) {
+        std::vector<std::tuple<const char *, physics::Scene, Rect>> runs;
+        for (const auto &[name, scene] : scenes)
             for (const Rect &view : {fitRange(scene), Rect{0.6, 0.62, 0.35, 0.362}, Rect{-300, 300, -180, 180},
                                      Rect{1e5 - 4e-4, 1e5 + 4e-4, 3e4 - 2.4e-4, 3e4 + 2.4e-4},
                                      Rect{0.9 - 2e-4, 0.9 + 2e-4, 0.6 - 1.2e-4, 0.6 + 1.2e-4},
-                                     Rect{1e5 - 2e-4, 1e5 + 2e-4, 0.3 - 1.2e-4, 0.3 + 1.2e-4}}) {
+                                     Rect{1e5 - 2e-4, 1e5 + 2e-4, 0.3 - 1.2e-4, 0.3 + 1.2e-4}})
+                runs.emplace_back(name, scene, view);
+        runs.insert(runs.end(), extra.begin(), extra.end());
+        for (const auto &[name, scene, view] : runs) {
+            {
                 View v;
                 v.setPixelSize(W, H);
                 v.setTarget(view);
-                const StreamFrame f = prepareStream(scene, v, StreamSettings{});
+                StreamSettings st;
+                st.density = 2.0;                             // (the finest spacing: his setting)
+                const StreamFrame f = prepareStream(scene, v, st);
                 if (!f.draw)
                     continue;
                 fbo.bind();

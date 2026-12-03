@@ -46,6 +46,11 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > streamline pass (`readStreamTimer`, budget 55 % of a frame); llvmpipe's timer does not measure the real work, so on
 > the server force it with `FLOWY_RES_SCALE=0.5`. NumPy multiplies a real by a complex as complex × complex: the sign
 > of a zero imaginary part can differ from C++'s real × complex (it showed as "α = -0°" in a message).
+> **V2-06a notes:** far sources / vortices / doublets (images too) are ONE shader term `ST_TAYLOR` (type 9): the series
+> F_far(c + p) − F_far(c) = Σ b_j (p/R)^j with b_j summed in double on the CPU, coefficients in the following records
+> (8 per record; the loop skips them). Reason: in a slow wall corner the images' terms nearly cancel and summing them
+> per pixel in float32 was noisier than the line spacing. Any new far form: add it to the series, never as a separate
+> float32 term that may cancel. A source whose cut can cross the view stays separate.
 
 ---------------------------------------------------------------------------------------------------------------
 ## 1. The project in one paragraph

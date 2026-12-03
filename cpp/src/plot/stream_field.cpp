@@ -13,7 +13,7 @@ using physics::ElementType;
 namespace {
 
 constexpr double PI = std::numbers::pi;
-constexpr int SAMPLES = 33;                       // 33 × 33 samples of the view: fluid share; every other: speed
+constexpr int SAMPLES = 33;                       // 33 × 33 samples of the view: fluid share, typical speed
 
 }  // namespace
 
@@ -77,22 +77,50 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
     const double upp = view.unitsPerPixel();
     const double W = view.pixelWidth(), H = view.pixelHeight();
     const cplx c(r.cx(), r.cy());
-    // the view: fluid share (line spacing as 1.x: lines across the fluid part) and the typical speed (fewer samples:
-    // with wall images every sample sums many terms)
-    std::vector<double> speeds;
-    int fluid = 0;
-    for (int i = 0; i < SAMPLES; ++i)
-        for (int j = 0; j < SAMPLES; ++j) {
-            const cplx z(r.x0 + r.width() * i / (SAMPLES - 1), r.y0 + r.height() * j / (SAMPLES - 1));
-            if (!physics::inFluid(elements, z))
+    // the view: fluid share (line spacing as 1.x: lines across the fluid part) and the typical speed (at most ~300 of
+    // the fluid samples: with wall images every sample sums many terms). A small fluid region (a box seen from far
+    // away) that the 33 × 33 samples miss is looked for on a finer grid.
+    std::vector<cplx> wet;
+    double share = 0.0;
+    auto sample = [&](const Rect &area, int n) {
+        wet.clear();
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j) {
+                const cplx z(area.x0 + area.width() * i / (n - 1), area.y0 + area.height() * j / (n - 1));
+                if (physics::inFluid(elements, z))
+                    wet.push_back(z);
+            }
+        share = double(wet.size()) / double(n * n) * (area.width() * area.height()) / (r.width() * r.height());
+    };
+    sample(r, SAMPLES);
+    if (wet.size() < 4)
+        sample(r, 101);
+    if (wet.size() < 4) {
+        // still too few: the fluid may be a small region round the elements (a closed box far out): sample the
+        // elements' surroundings (their box, widened by its own size) inside the view
+        double x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
+        for (const Element &e : elements) {
+            if (!e.enabled || e.type == ElementType::Uniform || e.type == ElementType::Wall)
                 continue;
-            ++fluid;
-            if (i % 2 || j % 2)
-                continue;
-            const double s = std::abs(physics::complexVelocity(system, z));
-            if (std::isfinite(s))
-                speeds.push_back(s);
+            const cplx z = e.z0();
+            x0 = std::min(x0, z.real()), x1 = std::max(x1, z.real());
+            y0 = std::min(y0, z.imag()), y1 = std::max(y1, z.imag());
         }
+        if (x0 <= x1) {
+            const double grow = std::max({x1 - x0, y1 - y0, 1e-9 * r.width()});
+            const Rect around{std::max(r.x0, x0 - grow), std::min(r.x1, x1 + grow), std::max(r.y0, y0 - grow),
+                              std::min(r.y1, y1 + grow)};
+            if (around.width() > 0 && around.height() > 0)
+                sample(around, SAMPLES);
+        }
+    }
+    std::vector<double> speeds;
+    const size_t stride = std::max<size_t>(1, (wet.size() + 299) / 300);
+    for (size_t k = 0; k < wet.size(); k += stride) {
+        const double sp = std::abs(physics::complexVelocity(system, wet[k]));
+        if (std::isfinite(sp))
+            speeds.push_back(sp);
+    }
     if (speeds.empty())
         return f;
     std::nth_element(speeds.begin(), speeds.begin() + long(speeds.size() * 9 / 10), speeds.end());
@@ -101,7 +129,7 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
         return f;
     const int k = int(std::lround(std::log2(p90 * upp)));
     const double N = std::ldexp(1.0, k);         // a power of two: dividing by it changes no digit
-    const double share = std::max(double(fluid) / (SAMPLES * SAMPLES), 0.02);
+    share = std::max(share, 0.02);
     const double smin = std::sqrt(W * H * share) / (STREAM_LINES_ACROSS * std::max(settings.density, 0.05))
                         * STREAM_SPACING_SCALE;
     // the plain terms (elements and their images) as a scene: the sources' cuts and the flux quantum
@@ -135,6 +163,13 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
         f.elements.insert(f.elements.end(), t.begin(), t.end());
         ++f.count;
     };
+    // far sources / vortices / doublets go into one series about the view centre (see stream_field.h): kind 0 =
+    // C log(z) (a source: C = s, a vortex: C = −i g), kind 1 = A / z
+    struct FarTerm {
+        int kind;
+        cplx coef, d;
+    };
+    std::vector<FarTerm> farTerms;
     for (size_t i = 0; i < plain.size(); ++i) {
         const Element &e = plain[i];
         std::array<float, 16> t{};
@@ -163,16 +198,26 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
             t[5] = float(rot.real());
             t[6] = float(rot.imag());
             t[7] = float(thc);
-            if (isFar)
+            if (isFar) {
                 psiRef += s * thc;
+                // (a cut that may cross the view keeps the element's own form: it wraps the angle there)
+                const double reach = std::asin(std::min(1.0, 1.05 * halfDiag / std::abs(d))) + 1e-3;
+                if (PI - std::abs(thc) > reach) {
+                    farTerms.push_back({0, cplx(s, 0.0), d});
+                    continue;
+                }
+            }
             break;
         }
         case ElementType::Vortex: {
             const double g = e.v[physics::P::VX_GAMMA] / (2.0 * PI) / N;
             t[0] = float(ST_VORTEX);
             t[4] = float(g);
-            if (isFar)
+            if (isFar) {
                 psiRef += -g * std::log(std::abs(d));
+                farTerms.push_back({0, cplx(0.0, -g), d});
+                continue;
+            }
             break;
         }
         case ElementType::Doublet: {
@@ -180,8 +225,11 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
             t[0] = float(ST_DOUBLET);
             t[4] = float(A.real());
             t[5] = float(A.imag());
-            if (isFar)
+            if (isFar) {
                 psiRef += (A / d).imag();
+                farTerms.push_back({1, A, d});
+                continue;
+            }
             break;
         }
         case ElementType::Sector: {
@@ -213,6 +261,37 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
             continue;
         }
         push(t);
+    }
+    // the far series: b_j = Σ C (−1)^(j+1) / j · (R / d)^j + Σ (A / d) (−R / d)^j, j = 1 … J (|R / d| <= 1 / 4)
+    if (!farTerms.empty()) {
+        const double R = halfDiag;
+        double qmax = 0.0;
+        for (const FarTerm &ft : farTerms)
+            qmax = std::max(qmax, R / std::abs(ft.d));
+        const int J = std::clamp(int(std::ceil(std::log(1e-14) / std::log(std::max(qmax, 1e-6)))) - 1, 2,
+                                 STREAM_TAYLOR_MAX);
+        std::vector<cplx> b(size_t(J) + 1, cplx(0.0, 0.0));
+        for (const FarTerm &ft : farTerms) {
+            const cplx r = -R / ft.d;                    // (−R / d)
+            cplx rj = 1.0;
+            for (int j = 1; j <= J; ++j) {
+                rj *= r;
+                b[size_t(j)] += ft.kind == 0 ? -ft.coef * rj / double(j) : ft.coef / ft.d * rj;
+            }
+        }
+        std::array<float, 16> head{};
+        head[0] = float(ST_TAYLOR);
+        head[1] = float(J);
+        head[2] = float(1.0 / R);
+        push(head);
+        for (int j0 = 1; j0 <= J; j0 += 8) {
+            std::array<float, 16> t{};
+            for (int k = 0; k < 8 && j0 + k <= J; ++k) {
+                t[size_t(2 * k)] = float(b[size_t(j0 + k)].real());
+                t[size_t(2 * k + 1)] = float(b[size_t(j0 + k)].imag());
+            }
+            push(t);
+        }
     }
     // rows (a channel): every copy of every row is one term; relative forms when the view is small next to the
     // period (deep zoom keeps its digits), direct ones otherwise (zoomed out the digits are not needed)
@@ -285,25 +364,8 @@ v2 dvd(v2 a, v2 b) {
 }
 float len(v2 a) { return std::sqrt(a.x * a.x + a.y * a.y); }
 float atan2s(float y, float x) { return (x == 0.0f && y == 0.0f) ? 0.0f : std::atan2(y, x); }
-// (GPU atan / log / exp / sin are only accurate to ~1e-7 absolute: the far forms use short series below 1e-2, which
-// keep every digit relative to the small value; the same here so the twin computes what the GPU does)
-float atanNear1(float y, float x) {
-    if (std::abs(y) < 1e-2f * x) {
-        const float t = y / x, t2 = t * t;
-        return t * (1.0f - t2 * (1.0f / 3.0f - t2 * 0.2f));
-    }
-    return atan2s(y, x);
-}
-float log1pS(float x) {
-    if (std::abs(x) < 1e-2f)
-        return x * (1.0f - x * (0.5f - x * (1.0f / 3.0f - x * 0.25f)));
-    return std::log(1.0f + x);
-}
-float expm1S(float x) {
-    if (std::abs(x) < 1e-2f)
-        return x * (1.0f + x * (0.5f + x * (1.0f / 6.0f + x / 24.0f)));
-    return std::exp(x) - 1.0f;
-}
+// (GPU atan / log / exp / sin are only accurate to ~1e-7 … 1e-6 absolute: where a small value matters (far forms,
+// rows) it comes from series of + − × ÷ instead, which keep every digit relative to it — the same here and there)
 float sinS(float b) {
     if (std::abs(b) < 1e-2f) {
         const float b2 = b * b;
@@ -337,6 +399,34 @@ v2 stableLogSinF(v2 u) {
     const v2 l = clogF(v2{0.5f * w.y, -0.5f * w.x});          // log(w / 2i)
     return up ? v2{u.y + l.x, -u.x + l.y} : v2{-u.y + l.x, u.x + l.y};
 }
+// log(1 + q) with every digit relative to q, from + − × ÷ only (GPU atan / log are only accurate to ~1e-6 absolute
+// on some cards — NVIDIA — which showed as noise where many image terms nearly cancel, in slow wall corners):
+// 2 atanh(w), w = q / (2 + q); |q| <= 0.3 → |w| <= 0.18, 7 terms of the series: error < 1e-12 relative
+v2 clog1pSeries(v2 q) {
+    const v2 w = dvd(q, v2{2.0f + q.x, q.y});
+    const v2 w2 = mul(w, w);
+    v2 s{1.0f / 13.0f, 0.0f};
+    for (float k : {11.0f, 9.0f, 7.0f, 5.0f, 3.0f, 1.0f})
+        s = add(mul(s, w2), v2{1.0f / k, 0.0f});
+    return scl(mul(w, s), 2.0f);
+}
+// e^z − 1 the same way (the sector's far form): the series up to |z| = 0.3 (11 terms), else exp / cos / sin
+v2 cexpm1(v2 z) {
+    if (z.x * z.x + z.y * z.y < 0.09f) {
+        v2 s{1.0f / 39916800.0f, 0.0f};                     // 1 / 11!
+        for (float k : {3628800.0f, 362880.0f, 40320.0f, 5040.0f, 720.0f, 120.0f, 24.0f, 6.0f, 2.0f, 1.0f})
+            s = add(mul(s, z), v2{1.0f / k, 0.0f});
+        return mul(z, s);
+    }
+    const float m = std::exp(z.x);
+    return {m * std::cos(z.y) - 1.0f, m * std::sin(z.y)};
+}
+v2 clog1pAny(v2 q) {
+    if (q.x * q.x + q.y * q.y < 0.09f)
+        return clog1pSeries(q);
+    const v2 u{1.0f + q.x, q.y};
+    return {std::log(len(u)), atan2s(u.y, u.x)};
+}
 constexpr float PIF = 3.14159265358979f;
 
 }  // namespace
@@ -358,7 +448,7 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
             w = {t[4], t[5]};
         } else if (type == ST_SOURCE) {
             if (far) {
-                float dth = atanNear1(q.y, 1.0f + q.x);
+                float dth = clog1pSeries(q).y;
                 const float th = t[7] + dth;
                 if (th > PIF)
                     dth -= 2.0f * PIF;
@@ -371,7 +461,7 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
             }
             w = dvd(v2{t[4], 0}, z);
         } else if (type == ST_VORTEX) {
-            psi = far ? -0.5f * t[4] * log1pS(2.0f * q.x + q.x * q.x + q.y * q.y) : -t[4] * std::log(len(z));
+            psi = far ? -t[4] * clog1pSeries(q).x : -t[4] * std::log(len(z));
             w = dvd(v2{0, -t[4]}, z);
         } else if (type == ST_DOUBLET) {
             const v2 A{t[4], t[5]};
@@ -389,14 +479,12 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
             float th;
             float logr;
             if (far) {
-                const float lx = 0.5f * log1pS(2.0f * q.x + q.x * q.x + q.y * q.y);
-                const float ly = atanNear1(q.y, 1.0f + q.x);
+                const v2 L1 = clog1pSeries(q);
+                const float lx = L1.x, ly = L1.y;
                 th = t[10] + ly;
                 logr = std::log(len(z));
                 // F(z) / N − F(c) / N = F(c) / N · ((1 + q)^n − 1)
-                const float a = n * lx, b = n * ly;
-                const float sb = sinS(0.5f * b);
-                const v2 E{expm1S(a) * std::cos(b) - 2.0f * sb * sb, std::exp(a) * sinS(b)};
+                const v2 E = cexpm1(v2{n * lx, n * ly});         // (1 + q)^n − 1
                 psi = mul(v2{t[12], t[13]}, E).y;
             } else {
                 const v2 zeta = mul(z, rot);
@@ -426,8 +514,7 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
                 } else {                                  // log sin u − log sin u_c = log(1 + cos v − 1 + K sin v)
                     const v2 sh = csin(scl(v, 0.5f));
                     const v2 E = add(scl(mul(sh, sh), -2.0f), mul(K, sv));
-                    const v2 lg{0.5f * log1pS(2.0f * E.x + E.x * E.x + E.y * E.y), atanNear1(E.y, 1.0f + E.x)};
-                    psi = mul(coef, lg).y;
+                    psi = mul(coef, clog1pAny(E)).y;
                 }
             } else {
                 const v2 u = mul(sc, z);
@@ -439,6 +526,19 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
         } else if (type == ST_WALL) {
             if (t[2] + p.x * t[4] + p.y * t[5] < 0.0f)   // the signed distance from the wall
                 out.fluid = false;
+        } else if (type == ST_TAYLOR) {
+            // S(u) = Σ b_j u^j, u = p / R: Horner for Q(u) = Σ b_j u^(j−1) and Q'; S = u Q, S' = Q + u Q'
+            const int J = int(t[1]);
+            const v2 u = scl(p, t[2]);
+            const float *b = t + 16;                     // the coefficients: the next records, 8 per record
+            v2 qv{b[2 * (J - 1)], b[2 * (J - 1) + 1]}, dq{0.0f, 0.0f};
+            for (int j = J - 1; j >= 1; --j) {
+                dq = add(mul(dq, u), qv);
+                qv = add(mul(qv, u), v2{b[2 * (j - 1)], b[2 * (j - 1) + 1]});
+            }
+            psi = mul(u, qv).y;
+            w = scl(add(qv, mul(u, dq)), t[2]);
+            i += (J + 7) / 8;
         }
         out.psi += psi;
         out.wx += w.x;

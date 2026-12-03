@@ -28,21 +28,9 @@ vec2 cdiv(vec2 a, vec2 b) {
     float den = b.x * b.x + b.y * b.y;
     return vec2((a.x * b.x + a.y * b.y) / den, (a.y * b.x - a.x * b.y) / den);
 }
-// GPU atan / log / exp / sin are only accurate to ~1e-7 absolute: the far forms (tiny angles, log(1 + tiny)) use
-// short series below 1e-2, which keep every digit relative to the small value.
+// GPU atan / log / exp / sin are only accurate to ~1e-7 … 1e-6 absolute: where a small value matters (far forms,
+// rows) it comes from series of + − × ÷ instead, which keep every digit relative to it.
 float atan2s(float y, float x) { return (x == 0.0 && y == 0.0) ? 0.0 : atan(y, x); }
-float atanNear1(float y, float x) {              // the angle of (x, y), x ≈ 1 > 0 (far forms)
-    if (abs(y) < 1e-2 * x) { float t = y / x, t2 = t * t; return t * (1.0 - t2 * (1.0 / 3.0 - t2 * 0.2)); }
-    return atan2s(y, x);
-}
-float log1pS(float x) {
-    if (abs(x) < 1e-2) return x * (1.0 - x * (0.5 - x * (1.0 / 3.0 - x * 0.25)));
-    return log(1.0 + x);
-}
-float expm1S(float x) {
-    if (abs(x) < 1e-2) return x * (1.0 + x * (0.5 + x * (1.0 / 6.0 + x / 24.0)));
-    return exp(x) - 1.0;
-}
 float sinS(float b) {
     if (abs(b) < 1e-2) { float b2 = b * b; return b * (1.0 - b2 / 6.0 * (1.0 - b2 / 20.0)); }
     return sin(b);
@@ -70,7 +58,50 @@ vec2 stableLogSinF(vec2 u) {
     vec2 l = clogF(vec2(0.5 * w.y, -0.5 * w.x));
     return up ? vec2(u.y + l.x, -u.x + l.y) : vec2(-u.y + l.x, u.x + l.y);
 }
+// log(1 + q) with every digit relative to q, from + − × ÷ only (GPU atan / log are only accurate to ~1e-6 absolute
+// on some cards, which showed as noise where many image terms nearly cancel, in slow wall corners):
+// 2 atanh(w), w = q / (2 + q); |q| <= 0.3 → |w| <= 0.18, 7 terms of the series
+vec2 clog1pSeries(vec2 q) {
+    vec2 w = cdiv(q, vec2(2.0 + q.x, q.y));
+    vec2 w2 = cmul(w, w);
+    vec2 s = vec2(1.0 / 13.0, 0.0);
+    s = cmul(s, w2) + vec2(1.0 / 11.0, 0.0);
+    s = cmul(s, w2) + vec2(1.0 / 9.0, 0.0);
+    s = cmul(s, w2) + vec2(1.0 / 7.0, 0.0);
+    s = cmul(s, w2) + vec2(1.0 / 5.0, 0.0);
+    s = cmul(s, w2) + vec2(1.0 / 3.0, 0.0);
+    s = cmul(s, w2) + vec2(1.0, 0.0);
+    return 2.0 * cmul(w, s);
+}
+vec2 cexpm1(vec2 z) {                            // e^z − 1: the series up to |z| = 0.3 (11 terms)
+    if (dot(z, z) < 0.09) {
+        vec2 s = vec2(1.0 / 39916800.0, 0.0);
+        s = cmul(s, z) + vec2(1.0 / 3628800.0, 0.0);
+        s = cmul(s, z) + vec2(1.0 / 362880.0, 0.0);
+        s = cmul(s, z) + vec2(1.0 / 40320.0, 0.0);
+        s = cmul(s, z) + vec2(1.0 / 5040.0, 0.0);
+        s = cmul(s, z) + vec2(1.0 / 720.0, 0.0);
+        s = cmul(s, z) + vec2(1.0 / 120.0, 0.0);
+        s = cmul(s, z) + vec2(1.0 / 24.0, 0.0);
+        s = cmul(s, z) + vec2(1.0 / 6.0, 0.0);
+        s = cmul(s, z) + vec2(1.0 / 2.0, 0.0);
+        s = cmul(s, z) + vec2(1.0, 0.0);
+        return cmul(z, s);
+    }
+    float m = exp(z.x);
+    return vec2(m * cos(z.y) - 1.0, m * sin(z.y));
+}
+vec2 clog1pAny(vec2 q) {
+    if (dot(q, q) < 0.09) return clog1pSeries(q);
+    vec2 u = vec2(1.0 + q.x, q.y);
+    return vec2(log(length(u)), atan2s(u.y, u.x));
+}
 vec4 tex(int i, int k) { return texelFetch(u_elems, ivec2(4 * i + k, 0), 0); }
+// coefficient k (0 = b_1) of the far series whose head record is i: 8 per record, 2 per texel
+vec2 coefT(int i, int k) {
+    vec4 t = texelFetch(u_elems, ivec2(4 * (i + 1) + k / 2, 0), 0);
+    return (k % 2 == 0) ? t.xy : t.zw;
+}
 
 void main() {
     vec2 dev = gl_FragCoord.xy - u_origin;
@@ -92,7 +123,7 @@ void main() {
             w = t1.xy;
         } else if (type == 1) {                            // source / sink
             if (far) {
-                float dth = atanNear1(q.y, 1.0 + q.x);
+                float dth = clog1pSeries(q).y;
                 float th = t1.w + dth;
                 if (th > PI) dth -= 2.0 * PI;
                 else if (th <= -PI) dth += 2.0 * PI;
@@ -103,7 +134,7 @@ void main() {
             }
             w = cdiv(vec2(t1.x, 0.0), z);
         } else if (type == 2) {                            // vortex
-            psi = far ? -0.5 * t1.x * log1pS(2.0 * q.x + q.x * q.x + q.y * q.y) : -t1.x * log(length(z));
+            psi = far ? -t1.x * clog1pSeries(q).x : -t1.x * log(length(z));
             w = cdiv(vec2(0.0, -t1.x), z);
         } else if (type == 3) {                            // doublet
             vec2 A = t1.xy;
@@ -115,13 +146,11 @@ void main() {
             vec2 rot = t2.xy;
             float th, logr;
             if (far) {
-                float lx = 0.5 * log1pS(2.0 * q.x + q.x * q.x + q.y * q.y);
-                float ly = atanNear1(q.y, 1.0 + q.x);
+                vec2 L1 = clog1pSeries(q);
+                float lx = L1.x, ly = L1.y;
                 th = t2.z + ly;
                 logr = log(length(z));
-                float a = n * lx, b = n * ly;
-                float sb = sinS(0.5 * b);
-                vec2 E = vec2(expm1S(a) * cos(b) - 2.0 * sb * sb, exp(a) * sinS(b));
+                vec2 E = cexpm1(vec2(n * lx, n * ly));            // (1 + q)^n − 1
                 psi = cmul(t3.xy, E).y;
             } else {
                 vec2 zeta = cmul(z, rot);
@@ -151,8 +180,7 @@ void main() {
                 } else {
                     vec2 sh = csin(0.5 * v);
                     vec2 E = -2.0 * cmul(sh, sh) + cmul(K, sv);
-                    vec2 lg = vec2(0.5 * log1pS(2.0 * E.x + E.x * E.x + E.y * E.y), atanNear1(E.y, 1.0 + E.x));
-                    psi = cmul(coef, lg).y;
+                    psi = cmul(coef, clog1pAny(E)).y;
                 }
             } else {
                 vec2 u = cmul(sc, z);
@@ -163,6 +191,17 @@ void main() {
             w = doublet ? -cmul(cs, vec2(1.0, 0.0) + cmul(cotu, cotu)) : cmul(cs, cotu);
         } else if (type == 8) {                            // a wall: no lines on its solid side
             if (t0.z + p.x * t1.x + p.y * t1.y < 0.0) fluid = false;
+        } else if (type == 9) {                            // all far elements: one series about the view centre
+            int J = int(t0.y);
+            vec2 u = p * t0.z;
+            vec2 qv = coefT(i, J - 1), dq = vec2(0.0);
+            for (int j = J - 1; j >= 1; --j) {
+                dq = cmul(dq, u) + qv;
+                qv = cmul(qv, u) + coefT(i, j - 1);
+            }
+            psi = cmul(u, qv).y;
+            w = (qv + cmul(u, dq)) * t0.z;
+            i += (J + 7) / 8;
         }
         psiSum += psi;
         wSum += w;

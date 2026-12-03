@@ -12,6 +12,11 @@
 // digits even 10 000× zoomed in a million units from the origin. Everything is divided by a power of two N (≈ the
 // speed × pixel size of the view) so float32 never overflows; the level structure is unchanged by that.
 //
+// Far elements and wall images: their sum F_far(c + p) − F_far(c) = Σ b_j (p / R)^j is summed in double on the CPU
+// (R = the view's half diagonal) and the pixel only evaluates the series. Near a slow wall corner the images' terms
+// nearly cancel: summed in float32 pixel by pixel the rounding of the large terms was bigger than the line spacing
+// there (noise in the lines, V2-06a); summed as coefficients in double they cancel exactly.
+//
 // Branch cuts: a source's ψ = m θ / 2π jumps by m across a ray. The ray is laid along the free stream (inside a
 // half-body, along the axis of a Rankine oval / behind it, where no line crosses it), or towards the source's
 // partner of opposite sign; and the levels are built on q = the scene's "flux quantum" (all |m| are integer
@@ -43,8 +48,10 @@ inline constexpr double STREAM_ROW_RELATIVE = 0.05;  // a view smaller than this
 enum StreamType : int {
     ST_UNIFORM = 0, ST_SOURCE = 1, ST_VORTEX = 2, ST_DOUBLET = 3, ST_SECTOR = 4,
     ST_ROW_SOURCE = 5, ST_ROW_VORTEX = 6, ST_ROW_DOUBLET = 7,   // one copy of a channel's row (closed form)
-    ST_WALL = 8                                                  // no velocity: lines only on its fluid side
+    ST_WALL = 8,                                                 // no velocity: lines only on its fluid side
+    ST_TAYLOR = 9      // all far sources / vortices / doublets as one series about the view centre (+ its records)
 };
+inline constexpr int STREAM_TAYLOR_MAX = 32;          // terms of the far series at most (8 per record)
 
 struct StreamSettings {
     double density = 1.0;        // 1 = 1.x's default number of lines, 2 = twice as many
