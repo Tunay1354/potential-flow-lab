@@ -55,7 +55,8 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > exp / sincos / stable cot & log sin to ~1e-31): in a symmetric corner (w ∝ z³) the line spacing reaches ~1e-20 of ψ. The
 > series takes every source / vortex / doublet AND channel-row copy farther than 1.6 × the half diagonal (J ≤ 64; rows:
 > cot's Taylor recursion). Shader and twin use their own atanF / logF / expF / sinCosF (no GPU built-ins in ψ / w: cards
-> differ by ~1e-6). Cut crossings are counted (`jumps`) and added modulo the spacing exactly. `physics::unitDeg` makes
+> differ by ~1e-6). Cut crossings are counted (`jumps`) and added modulo the spacing exactly when every m is a whole
+> number of quanta (`jumpsWhole`), else added as they are. `physics::unitDeg` makes
 > multiples of 90° exact (images of a 90° corner exact). A series source whose cut may cross the view adds an `ST_CUT`
 > record (crossings only). Slow floor 2⁻¹²; lines fade below it (gone at half of it). Check any
 > change with a twin-vs-dd-truth pixel sweep (test_stream `slowCornersMatchTheExactLinesPixelByPixel`; a wider sweep

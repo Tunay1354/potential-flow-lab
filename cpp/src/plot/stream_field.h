@@ -82,6 +82,7 @@ struct StreamFrame {
     double psiRefLo = 0.0;
     int kN = 0;                  // N = 2^kN
     double jumpUnit = 1.0;       // q / N: a source's ψ jumps across its cut by (m / q) of these
+    bool jumpsWhole = true;      // every m / q is a whole number (then the jumps are added exactly, modulo the spacing)
     double norm = 1.0;           // N
     double quantum = 1.0;        // q in absolute units (Δψ_L = quantum · 2^k)
     double cx = 0.0, cy = 0.0;   // the view centre

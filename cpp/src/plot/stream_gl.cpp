@@ -88,6 +88,7 @@ void StreamRenderer::draw(const StreamFrame &f, int vx, int vy, float areaW, flo
     prog_->setUniformValue("u_base", f.base);
     prog_->setUniformValue("u_kN", f.kN);
     prog_->setUniformValue("u_jump", float(f.jumpUnit));
+    prog_->setUniformValue("u_jumpWhole", f.jumpsWhole ? 1 : 0);
     prog_->setUniformValue("u_smin", f.sminPx);
     prog_->setUniformValue("u_floor", f.slowFloor);
     prog_->setUniformValue("u_width", f.lineWidthPx);

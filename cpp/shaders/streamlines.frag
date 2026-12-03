@@ -16,7 +16,8 @@ uniform sampler2D u_table;   // R32F, 256 texels: fmod(ψ_ref, Δψ_L)
 uniform float u_q;
 uniform float u_base;        // (an integer)
 uniform int u_kN;            // N = 2^u_kN
-uniform float u_jump;        // q / N: a source's cut adds a whole number of these
+uniform float u_jump;        // q / N: a source's cut adds (m / q) of these
+uniform int u_jumpWhole;     // 1: every m / q is whole (the jumps are added exactly, modulo the spacing)
 uniform float u_smin;        // logical px
 uniform float u_floor;       // slowest speed counted (normalised)
 uniform float u_width;       // line width, logical px
@@ -307,7 +308,10 @@ void main() {
     float s1 = u_q * pow2(e1);
     float v = texelFetch(u_table, ivec2(m1, 0), 0).r + psiSum;
     float r1 = v - s1 * floor(v / s1);
-    if (jumps != 0.0) {                                    // the cuts crossed: (jumps × q / N) mod s1, exact
+    if (jumps != 0.0 && u_jumpWhole == 0) {               // no common quantum: added as they are
+        float v2 = r1 + jumps * u_jump;
+        r1 = v2 - s1 * floor(v2 / s1);
+    } else if (jumps != 0.0) {                             // the cuts crossed: (jumps × q / N) mod s1, exact
         int E = e1 + u_kN;
         if (E > 0) {
             float k = E >= 24 ? jumps : jumps - pow2(E) * floor(jumps / pow2(E));

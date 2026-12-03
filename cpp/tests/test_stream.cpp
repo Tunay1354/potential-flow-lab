@@ -331,6 +331,10 @@ private slots:
         const physics::Scene square{make(T::Source, {{"m", 1.0}, {"x0", 0.5}, {"y0", 0.5}}),
                                     make(T::Source, {{"m", -1.0}, {"x0", -0.5}, {"y0", -0.5}}),
                                     wall(0, -1, 0, 0), wall(0, 1, 0, 1), wall(-1, 0, 90, 1), wall(1, 0, 90, 0)};
+        // strengths with no common quantum (1.37 and −2.11): a cut's jump is not a whole number of quanta
+        const physics::Scene odd{make(T::Source, {{"m", 1.37}, {"x0", 1.2}, {"y0", 0.5}}),
+                                 make(T::Source, {{"m", -2.11}, {"x0", 0.4}, {"y0", 1.6}}),
+                                 make(T::Vortex, {{"Gamma", 1.3}, {"x0", 1.5}, {"y0", 1.4}}), wall(0, 0, 0, 0), wall(0, 0, 90, 1)};
         auto around = [](cplx c, double w, double h) { return Rect{c.real() - w / 2, c.real() + w / 2, c.imag() - h / 2, c.imag() + h / 2}; };
         std::vector<Case> views{
             {"source in a 90° corner · his view at 16×", corner90, around({0.0953358, 0.125957}, 0.656073, 0.311)},
@@ -342,6 +346,8 @@ private slots:
             {"source on a 30° corner's bisector · 16×", bisector30,
              around({0.31 * fitRange(bisector30).width() / 16, 0.27 * fitRange(bisector30).height() / 16},
                     fitRange(bisector30).width() / 16, fitRange(bisector30).height() / 16)},
+            {"strengths with no common quantum · Fit", odd, fitRange(odd)},
+            {"strengths with no common quantum · 4×", odd, around({1.0, 1.0}, fitRange(odd).width() / 4, fitRange(odd).height() / 4)},
             {"symmetric box · its corner at 16×", square, around({-0.8838, -0.8987}, 0.2, 0.12)},
             {"symmetric box · its corner at 3000×", square, around({-0.9994, -0.9995}, 0.0011, 0.0007)}};
         for (const Case &c : views) {

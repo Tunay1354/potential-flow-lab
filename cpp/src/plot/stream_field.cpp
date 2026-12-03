@@ -163,6 +163,11 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
     const double far = STREAM_FAR * halfDiag;
     f.kN = k;
     f.jumpUnit = quantum / N;
+    for (const Element &e : withRows)
+        if (e.enabled && e.type == ElementType::Source) {
+            const double n = e.v[physics::P::S_M] / quantum;
+            f.jumpsWhole = f.jumpsWhole && std::abs(n - std::round(n)) < 1e-6;
+        }
 
     // ψ_ref = ψ(view centre) / N in double-double (see physics/ddouble.h): far out of a slow corner the line spacing
     // is far below a double's rounding of ψ (~1e-16 of ψ), and the lines jumped while panning
@@ -271,7 +276,7 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
                 thc += twoPi;
             t[0] = float(ST_SOURCE);
             t[4] = float(s);
-            t[5] = float(m / quantum);                    // the jump across the cut, in quanta
+            t[5] = float(f.jumpsWhole ? std::round(m / quantum) : m / quantum);   // the jump across the cut, in quanta
             t[6] = float(rot.real());
             t[7] = float(thc.hi);
             t[8] = float(rot.imag());
@@ -774,7 +779,12 @@ float streamCoverage(const StreamFrame &f, float x, float y, float areaW, float 
     const float s1 = f.q * pow2(e1);
     const float v = f.table[size_t(m1)] + s.psi;
     float r1 = v - s1 * std::floor(v / s1);                       // GLSL mod()
-    if (s.jumps != 0.0f) {
+    if (s.jumps != 0.0f && !f.jumpsWhole) {
+        // the cuts crossed, strengths with no common quantum: added as they are (the lines do not meet across the
+        // cut anyway)
+        const float v2_ = r1 + s.jumps * float(f.jumpUnit);
+        r1 = v2_ - s1 * std::floor(v2_ / s1);
+    } else if (s.jumps != 0.0f) {
         // the cuts crossed: (jumps × q / N) mod s1, exact (s1 = 2^E · q / N)
         const int E = e1 + f.kN;
         if (E > 0) {
