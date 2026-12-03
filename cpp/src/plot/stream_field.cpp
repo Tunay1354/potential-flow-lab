@@ -169,26 +169,46 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
             f.jumpsWhole = f.jumpsWhole && std::abs(n - std::round(n)) < 1e-6;
         }
 
-    // ψ_ref = ψ(view centre) / N in double-double (see physics/ddouble.h): far out of a slow corner the line spacing
-    // is far below a double's rounding of ψ (~1e-16 of ψ), and the lines jumped while panning
+    // ψ_ref in double-double (see physics/ddouble.h): far out of a slow corner the line spacing is far below a
+    // double's rounding of ψ (~1e-16 of ψ), and the lines jumped while panning. Per tile (below): ψ_ref of tile t =
+    // psiG (the terms measured from the view centre) + psiT[t] (the tile's own series, measured from its centre, and
+    // the plain terms it evaluates in their own form, measured from the view centre).
     using physics::cdd;
     using physics::dd;
-    dd psiRef{};
+    dd psiG{};
     const cdd cD(c);
     auto push = [&f](const std::array<float, 16> &t) {
         f.elements.insert(f.elements.end(), t.begin(), t.end());
-        ++f.count;
+        ++f.records;
     };
+    // the tiles (V2-06b): the data area cut into STREAM_TILES × STREAM_TILES, each with its own series about its own
+    // centre. An element near the view (too close for the view's series) is far from most tiles: in their series
+    // its terms and its images' cancel exactly (in a slow region next to a group of elements they did not, in
+    // float32: fuzzy lines); a tile it is close to evaluates its own form (there the flow is fast).
+    constexpr int GX = STREAM_TILES, GY = STREAM_TILES, NT = GX * GY;
+    const double areaW = W * upp, areaH = H * upp;
+    const double tw = areaW / GX, th = areaH / GY, Rt = 0.5 * std::hypot(tw, th);
+    f.halfW = float(0.5 * areaW);
+    f.halfH = float(0.5 * areaH);
+    f.tileW = float(tw);
+    f.tileH = float(th);
+    std::vector<cplx> tileCentre(NT);               // (in data units, exact doubles)
+    for (int iy = 0; iy < GY; ++iy)
+        for (int ix = 0; ix < GX; ++ix)
+            tileCentre[size_t(iy * GX + ix)] = c + cplx(-0.5 * areaW + (ix + 0.5) * tw, -0.5 * areaH + (iy + 0.5) * th);
+    std::vector<dd> psiT(NT);
     // the plain sources / vortices / doublets: one series about the view centre for the far ones (their sum is
     // worked out here, exactly, so terms that nearly cancel — wall images in a slow corner — lose nothing), the
-    // others relative to the view centre (δ = F(c + p) − F(c), ψ(c) in ψ_ref)
+    // others in the tiles' series or, where a tile is too close, relative to the view centre (δ = F(c + p) − F(c))
     struct FarTerm {
         int kind;                    // 0: coef log z (a source: s, a vortex: −i g), 1: A / z
         cplx coef;
-        cdd d;                       // c − z0, exact
+        cdd d;                       // (series centre) − z0, exact
         double ratio;                // R / |d|
     };
     std::vector<FarTerm> farTerms;
+    std::vector<std::vector<FarTerm>> tileTerms(NT);
+    std::vector<int> tileJ(NT, 2);
     const double floorSpacing = smin * upp * STREAM_SLOW_FLOOR * p90 / N;        // the finest spacing drawn (/ N)
     const double seriesTol = STREAM_SERIES_TOL * floorSpacing;
     // the terms the series needs for a term of size `mag` at R / |d| = ratio (its share of the error: below
@@ -206,6 +226,15 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
             return 2;
         return std::max(2, int(std::ceil(std::log(budget / mag) / std::log(ratio))) - 1);
     };
+    const dd twoPi = physics::ldexp(physics::DD_PI, 1);
+    auto wrapped = [&](dd a) {                        // into (−π, π]
+        while (a > physics::DD_PI)
+            a -= twoPi;
+        while (!(a > -physics::DD_PI))
+            a += twoPi;
+        return a;
+    };
+    constexpr int ALL_TILES = (1 << NT) - 1;
     int J = 2;
     for (size_t i = 0; i < plain.size(); ++i) {
         const Element &e = plain[i];
@@ -215,7 +244,7 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
             t[0] = float(ST_UNIFORM);
             t[4] = float(Wn.real());
             t[5] = float(Wn.imag());
-            psiRef += (cdd(Wn) * cD).im;
+            psiG += (cdd(Wn) * cD).im;
             push(t);
             continue;
         }
@@ -245,7 +274,7 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
                                 * std::exp(cplx(0, n * thc));
                 t[12] = float(Fc.real());
                 t[13] = float(Fc.imag());
-                psiRef += dd(Fc.imag());
+                psiG += dd(Fc.imag());
             }
             f.masked = true;
             push(t);
@@ -262,77 +291,88 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
         t[3] = float(d.imag());
         const bool atCentre = std::abs(d) < 1e-3 * upp;  // (relative forms need d ≠ 0: then the plain form)
         t[1] = atCentre ? 1.0f : 0.0f;
+        int kind = 0;
+        cplx coef;
+        double cut = 0.0, s = 0.0;
         if (e.type == ElementType::Source) {
             const double m = e.v[physics::P::S_M];
-            const double s = m / (2.0 * PI) / N;
-            const double cut = sourceCutAngle(plain, i);
+            s = m / (2.0 * PI) / N;
+            cut = sourceCutAngle(plain, i);
             const cplx rot = std::exp(cplx(0, -(cut - PI)));       // ψ jumps along the direction `cut`
-            // θ_c = arg(d · rot) ∈ (−π, π], in dd
-            dd thc = physics::arg(dD) + (physics::DD_PI - dd(cut));
-            const dd twoPi = physics::ldexp(physics::DD_PI, 1);
-            while (thc > physics::DD_PI)
-                thc -= twoPi;
-            while (!(thc > -physics::DD_PI))
-                thc += twoPi;
             t[0] = float(ST_SOURCE);
             t[4] = float(s);
             t[5] = float(f.jumpsWhole ? std::round(m / quantum) : m / quantum);   // the jump across the cut, in quanta
             t[6] = float(rot.real());
-            t[7] = float(thc.hi);
+            t[7] = float(wrapped(physics::arg(dD) + (physics::DD_PI - dd(cut))).hi);   // θ_c = arg(d · rot)
             t[8] = float(rot.imag());
-            if (atCentre) {
-                push(t);
-                continue;
-            }
-            psiRef += dd(s) * thc;
-            const int j = termsNeeded(std::abs(s), ratio);
-            if (j <= STREAM_TAYLOR_MAX) {
-                farTerms.push_back({0, cplx(s, 0.0), dD, ratio});
-                J = std::max(J, j);
-                // the series is continuous across the cut (inside its disc): when the cut may cross the view, a
-                // record that only counts the crossings (V2-06b: such a source in its own float32 form spoiled the
-                // speed next to a slow corner)
-                const double reach = std::asin(std::min(1.0, 1.05 * ratio)) + 1e-3;
-                if (PI - std::abs(thc.hi) <= reach) {
-                    t[0] = float(ST_CUT);
-                    push(t);
-                }
-            } else {
-                push(t);
-            }
+            coef = s;
         } else if (e.type == ElementType::Vortex) {
             const double g = e.v[physics::P::VX_GAMMA] / (2.0 * PI) / N;
             t[0] = float(ST_VORTEX);
             t[4] = float(g);
-            if (atCentre) {
-                push(t);
-                continue;
-            }
-            psiRef += dd(-g) * physics::logAbs(dD);
-            const int j = termsNeeded(std::abs(g), ratio);
-            if (j <= STREAM_TAYLOR_MAX) {
-                farTerms.push_back({0, cplx(0.0, -g), dD, ratio});
-                J = std::max(J, j);
-            } else {
-                push(t);
-            }
-        } else if (e.type == ElementType::Doublet) {
+            coef = cplx(0.0, -g);
+        } else {
             const cplx A = e.v[physics::P::D_MU] * physics::unitDeg(e.v[physics::P::D_DELTA]) / N;
             t[0] = float(ST_DOUBLET);
             t[4] = float(A.real());
             t[5] = float(A.imag());
-            if (atCentre) {
-                push(t);
-                continue;
-            }
-            psiRef += (cdd(A) / dD).im;
-            const int j = termsNeeded(std::abs(A) / std::abs(d), ratio);
-            if (j <= STREAM_TAYLOR_MAX) {
-                farTerms.push_back({1, A, dD, ratio});
-                J = std::max(J, j);
+            coef = A;
+            kind = 1;
+        }
+        // ψ of this term at a point x, given x − z0 (dd), and its size for the series
+        auto value = [&](const cdd &dx) -> dd {
+            if (e.type == ElementType::Source)
+                return dd(s) * wrapped(physics::arg(dx) + (physics::DD_PI - dd(cut)));
+            if (e.type == ElementType::Vortex)
+                return dd(coef.imag()) * physics::logAbs(dx);
+            return (cdd(coef) / dx).im;
+        };
+        auto size = [&](double dist) { return kind == 1 ? std::abs(coef) / dist : std::abs(coef); };
+        // a cut that may cross the series' disc (centre x, radius R): a record that only counts its crossings
+        auto cutRecord = [&](const cdd &dx, double rRatio, bool tileRelative, int mask) {
+            if (e.type != ElementType::Source)
+                return;
+            const dd thx = wrapped(physics::arg(dx) + (physics::DD_PI - dd(cut)));
+            const double reach = std::asin(std::min(1.0, 1.05 * rRatio)) + 1e-3;
+            if (PI - std::abs(thx.hi) > reach)
+                return;
+            std::array<float, 16> ct = t;
+            const cplx dxc = physics::toComplex(dx);
+            ct[0] = float(ST_CUT);
+            ct[1] = tileRelative ? 1.0f : 0.0f;
+            ct[2] = float(dxc.real());
+            ct[3] = float(dxc.imag());
+            ct[7] = float(thx.hi);
+            ct[9] = float(mask);
+            push(ct);
+        };
+        const int jg = atCentre ? STREAM_TAYLOR_MAX + 1 : termsNeeded(size(std::abs(d)), ratio);
+        if (jg <= STREAM_TAYLOR_MAX) {                   // far from the view: the view's series
+            farTerms.push_back({kind, coef, dD, ratio});
+            J = std::max(J, jg);
+            psiG += value(dD);
+            cutRecord(dD, ratio, false, ALL_TILES);
+            continue;
+        }
+        int mask = 0;                                    // the tiles that evaluate it in its own form
+        for (int ti = 0; ti < NT; ++ti) {
+            const cdd dT = cdd(tileCentre[size_t(ti)]) - cdd(e.z0());
+            const double distT = std::abs(physics::toComplex(dT));
+            const int jt = termsNeeded(size(distT), Rt / distT);
+            if (jt <= STREAM_TAYLOR_MAX) {
+                tileTerms[size_t(ti)].push_back({kind, coef, dT, Rt / distT});
+                tileJ[size_t(ti)] = std::max(tileJ[size_t(ti)], jt);
+                psiT[size_t(ti)] += value(dT);
+                cutRecord(dT, Rt / distT, true, 1 << ti);
             } else {
-                push(t);
+                mask |= 1 << ti;
+                if (!atCentre)
+                    psiT[size_t(ti)] += value(dD);
             }
+        }
+        if (mask != 0) {
+            t[9] = float(mask);
+            push(t);
         }
     }
     // rows (a channel): every copy of every row is one term. A copy whose nearest pole is far joins the series (the
@@ -374,7 +414,7 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
             const int j = termsNeeded(mag, ratio);
             if (rel || j <= STREAM_TAYLOR_MAX) {
                 const cdd F = doublet ? cdd(coef) * physics::stableCot(uc) : cdd(coef) * physics::stableLogSin(uc);
-                psiRef += F.im;
+                psiG += F.im;
             }
             if (j <= STREAM_TAYLOR_MAX) {
                 rowTerms.push_back({doublet, coef, uc, s});
@@ -399,28 +439,27 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
             push(t);
         }
     }
-    // the far series: b_j (the coefficient of (p / R)^j, j = 1 … J), summed in dd —
+    // the series: b_j (the coefficient of (p / R)^j, j = 1 … J), summed in dd —
     //   plain C log z:  −C (−R / d)^j / j        A / z:  (A / d) (−R / d)^j
     //   row coef log sin u:  coef σ γ_{j−1} / j   row coef cot u:  coef γ_j      (σ = s R, γ_n = c_n σ^n)
-    if (!farTerms.empty() || !rowTerms.empty()) {
-        const double R = halfDiag;
-        std::vector<cdd> b(size_t(J) + 1);
-        for (const FarTerm &ft : farTerms) {
+    auto series = [&](const std::vector<FarTerm> &terms, const std::vector<RowTerm> &rowsIn, double R, int Jn) {
+        std::vector<cdd> b(size_t(Jn) + 1);
+        for (const FarTerm &ft : terms) {
             const cdd step = cdd(dd(-R)) / ft.d;          // (−R / d)
             const cdd cc(ft.coef);
             const cdd lead = ft.kind == 0 ? cc : cc / ft.d;
             cdd rj(dd(1.0));
-            for (int j = 1; j <= J; ++j) {
+            for (int j = 1; j <= Jn; ++j) {
                 rj = rj * step;
                 const cdd term = lead * rj;
                 b[size_t(j)] += ft.kind == 0 ? cdd(-(term.re / dd(double(j))), -(term.im / dd(double(j)))) : term;
             }
         }
-        for (const RowTerm &rt : rowTerms) {
+        for (const RowTerm &rt : rowsIn) {
             const cdd sigma = cdd(rt.s) * dd(R);
-            std::vector<cdd> g(size_t(J) + 1);
+            std::vector<cdd> g(size_t(Jn) + 1);
             g[0] = physics::stableCot(rt.uc);
-            for (int n = 0; n < J; ++n) {
+            for (int n = 0; n < Jn; ++n) {
                 cdd acc = n == 0 ? cdd(dd(1.0)) : cdd();
                 for (int i2 = 0; i2 <= n; ++i2)
                     acc += g[size_t(i2)] * g[size_t(n - i2)];
@@ -428,7 +467,7 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
                 g[size_t(n + 1)] = cdd(next.re / dd(double(n + 1)), next.im / dd(double(n + 1)));
             }
             const cdd cc(rt.coef);
-            for (int j = 1; j <= J; ++j) {
+            for (int j = 1; j <= Jn; ++j) {
                 if (rt.doublet) {
                     b[size_t(j)] += cc * g[size_t(j)];
                 } else {
@@ -439,19 +478,21 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
         }
         std::array<float, 16> head{};
         head[0] = float(ST_TAYLOR);
-        head[1] = float(J);
+        head[1] = float(Jn);
         head[2] = float(1.0 / R);
         push(head);
-        for (int j0 = 1; j0 <= J; j0 += 8) {
+        for (int j0 = 1; j0 <= Jn; j0 += 8) {
             std::array<float, 16> t{};
-            for (int m = 0; m < 8 && j0 + m <= J; ++m) {
+            for (int m = 0; m < 8 && j0 + m <= Jn; ++m) {
                 const cplx bj = physics::toComplex(b[size_t(j0 + m)]);
                 t[size_t(2 * m)] = float(bj.real());
                 t[size_t(2 * m + 1)] = float(bj.imag());
             }
             push(t);
         }
-    }
+    };
+    if (!farTerms.empty() || !rowTerms.empty())
+        series(farTerms, rowTerms, halfDiag, J);
     // the walls (and a sector's sides that act as walls): no lines on their solid side
     for (const Element &w : system.walls) {
         std::array<float, 16> t{};
@@ -463,11 +504,31 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
         push(t);
         f.masked = true;
     }
-    f.psiRef = psiRef.hi;
-    f.psiRefLo = psiRef.lo;
-    for (int L = 0; L < STREAM_LEVELS; ++L)
-        f.table[size_t(L)] = float(physics::fmod(psiRef, std::ldexp(quantum, L + base)));
-    f.draw = f.count > 0;
+    // the loop's records end here; the tiles' series follow (each tile evaluates only its own)
+    f.count = f.records;
+    f.tiles.assign(size_t(NT) * 8, 0.0f);
+    f.tables.assign(size_t(NT) * STREAM_LEVELS, 0.0f);
+    f.refHi.assign(NT, 0.0);
+    f.refLo.assign(NT, 0.0);
+    for (int ti = 0; ti < NT; ++ti) {
+        float *info = &f.tiles[size_t(ti) * 8];
+        info[0] = -1.0f;                                 // the head record of its series (none: −1)
+        const cplx o = tileCentre[size_t(ti)] - c;
+        info[4] = float(o.real());
+        info[5] = float(o.imag());
+        if (!tileTerms[size_t(ti)].empty()) {
+            info[0] = float(f.records);
+            info[1] = float(tileJ[size_t(ti)]);
+            info[2] = float(1.0 / Rt);
+            series(tileTerms[size_t(ti)], {}, Rt, tileJ[size_t(ti)]);
+        }
+        const dd ref = psiG + psiT[size_t(ti)];
+        f.refHi[size_t(ti)] = ref.hi;
+        f.refLo[size_t(ti)] = ref.lo;
+        for (int L = 0; L < STREAM_LEVELS; ++L)
+            f.tables[size_t(ti) * STREAM_LEVELS + size_t(L)] = float(physics::fmod(ref, std::ldexp(quantum, L + base)));
+    }
+    f.draw = f.records > 0;
     return f;
 }
 
@@ -643,9 +704,20 @@ v2 clog1pAny(v2 q) {
 StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
     StreamPixel out;
     const v2 p{px, py};
+    // the pixel's tile, and the pixel's offset from the tile's centre
+    const int tx = std::clamp(int(std::floor((p.x + f.halfW) / f.tileW)), 0, STREAM_TILES - 1);
+    const int ty = std::clamp(int(std::floor((p.y + f.halfH) / f.tileH)), 0, STREAM_TILES - 1);
+    const int ti = ty * STREAM_TILES + tx;
+    out.tile = ti;
+    const float *info = &f.tiles[size_t(ti) * 8];
+    const v2 pt = sub(p, v2{info[4], info[5]});
     for (int i = 0; i < f.count; ++i) {
         const float *t = &f.elements[size_t(i) * 16];
         const int type = int(t[0]);
+        // (sources / vortices / doublets / cut records: only in the tiles of their mask)
+        if ((type == ST_SOURCE || type == ST_VORTEX || type == ST_DOUBLET || type == ST_CUT)
+            && ((int(t[9]) >> ti) & 1) == 0)
+            continue;
         const bool flag = t[1] > 0.5f;
         const v2 d{t[2], t[3]};
         const v2 z = add(d, p);                  // the element's offset to the pixel
@@ -736,8 +808,10 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
             if (t[2] + p.x * t[4] + p.y * t[5] < 0.0f)   // the signed distance from the wall
                 out.fluid = false;
         } else if (type == ST_CUT) {                     // (the same angle as a source's relative form: decision only)
-            const float dth = q.x * q.x + q.y * q.y < 0.09f ? clog1pSeries(q).y
-                                                            : atanF(z.y * d.x - z.x * d.y, z.x * d.x + z.y * d.y);
+            const v2 pc = flag ? pt : p;                 // (flag: measured from the tile's centre)
+            const v2 zc = add(d, pc), qc = dvd(pc, d);
+            const float dth = qc.x * qc.x + qc.y * qc.y < 0.09f ? clog1pSeries(qc).y
+                                                              : atanF(zc.y * d.x - zc.x * d.y, zc.x * d.x + zc.y * d.y);
             const float th = t[7] + dth;
             if (th > PIF)
                 out.jumps -= t[5];
@@ -761,6 +835,22 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
         out.wx += w.x;
         out.wy += w.y;
     }
+    // the tile's own series
+    if (info[0] >= 0.0f) {
+        const float *t = &f.elements[size_t(info[0]) * 16];
+        const int J = int(t[1]);
+        const v2 u = scl(pt, t[2]);
+        const float *b = t + 16;
+        v2 qv{b[2 * (J - 1)], b[2 * (J - 1) + 1]}, dq{0.0f, 0.0f};
+        for (int j = J - 1; j >= 1; --j) {
+            dq = add(mul(dq, u), qv);
+            qv = add(mul(qv, u), v2{b[2 * (j - 1)], b[2 * (j - 1) + 1]});
+        }
+        const v2 w = scl(add(qv, mul(u, dq)), t[2]);
+        out.psi += mul(u, qv).y;
+        out.wx += w.x;
+        out.wy += w.y;
+    }
     return out;
 }
 
@@ -777,7 +867,7 @@ float streamCoverage(const StreamFrame &f, float x, float y, float areaW, float 
     const int m1 = std::clamp(int(l0) + 1, 0, STREAM_LEVELS - 1);
     const int e1 = m1 + int(f.base);
     const float s1 = f.q * pow2(e1);
-    const float v = f.table[size_t(m1)] + s.psi;
+    const float v = f.tables[size_t(s.tile) * STREAM_LEVELS + size_t(m1)] + s.psi;
     float r1 = v - s1 * std::floor(v / s1);                       // GLSL mod()
     if (s.jumps != 0.0f && !f.jumpsWhole) {
         // the cuts crossed, strengths with no common quantum: added as they are (the lines do not meet across the

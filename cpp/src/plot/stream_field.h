@@ -57,6 +57,7 @@ enum StreamType : int {
     ST_CUT = 10        // a source in the series whose cut may cross the view: counts the cut crossings only
 };
 inline constexpr int STREAM_TAYLOR_MAX = 64;          // terms of the far series at most (8 per record)
+inline constexpr int STREAM_TILES = 4;                // the view's tiles (4 × 4), each with its own series (V2-06b)
 
 struct StreamSettings {
     double density = 1.0;        // 1 = 1.x's default number of lines, 2 = twice as many
@@ -67,9 +68,15 @@ struct StreamFrame {
     bool draw = false;           // false: nothing to draw (no flow, or the scene needs wall images: V2-06)
     std::string why;             // when not drawn and it matters: the reason (shown on the plot)
     // per element: 4 texels × RGBA (the layout: prepareStream in stream_field.cpp)
-    std::vector<float> elements; // 16 floats per element
-    int count = 0;
-    std::array<float, STREAM_LEVELS> table{};    // fmod(ψ_ref / N, Δψ_L / N)
+    std::vector<float> elements; // 16 floats per record
+    int count = 0;               // the records every pixel goes through (the tiles' series follow them)
+    int records = 0;             // all records
+    // per tile (STREAM_TILES² of them, row by row from the bottom left): 8 floats — [0] its series' head record
+    // (−1: none), [1] J, [2] 1 / R, [4..5] its centre's offset from the view centre; its level table, its ψ_ref
+    std::vector<float> tiles;
+    std::vector<float> tables;   // STREAM_LEVELS per tile: fmod(ψ_ref / N, Δψ_L / N)
+    std::vector<double> refHi, refLo;   // ψ_ref / N per tile (double-double)
+    float halfW = 0.0f, halfH = 0.0f, tileW = 1.0f, tileH = 1.0f;   // the data area and a tile, data units
     float q = 1.0f;              // the flux quantum: the levels are Δψ_L / N = q · 2^(L + base)
     float base = 0.0f;           // (an integer: base = −k + …, N = 2^k)
     float upp = 1.0f;            // data units per logical pixel
@@ -78,8 +85,6 @@ struct StreamFrame {
     float lineWidthPx = 1.4f;
     bool masked = false;         // a sector: lines only inside its wedge
     // for the tests
-    double psiRef = 0.0;         // ψ_ref / N = psiRef + psiRefLo (double-double)
-    double psiRefLo = 0.0;
     int kN = 0;                  // N = 2^kN
     double jumpUnit = 1.0;       // q / N: a source's ψ jumps across its cut by (m / q) of these
     bool jumpsWhole = true;      // every m / q is a whole number (then the jumps are added exactly, modulo the spacing)
@@ -101,9 +106,10 @@ double fluxQuantum(const physics::Scene &elements);
 double sourceCutAngle(const physics::Scene &elements, size_t index);
 
 struct StreamPixel {
-    float psi = 0;               // δ / N  (ψ = (psiRef + psi) · N)
+    float psi = 0;               // δ / N  (ψ = (ψ_ref of its tile + psi) · N)
     float wx = 0, wy = 0;        // w / N (complex velocity u − i v)
     float jumps = 0;             // sources' cuts crossed: ψ is (jumps × q) / N higher (added modulo the spacing)
+    int tile = 0;                // the pixel's tile (its ψ_ref and level table)
     bool fluid = true;
 };
 

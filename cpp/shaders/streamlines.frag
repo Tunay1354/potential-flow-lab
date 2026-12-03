@@ -12,7 +12,11 @@ uniform float u_dpr;
 uniform float u_upp;         // data units per logical pixel
 uniform int u_count;         // element records
 uniform sampler2D u_elems;   // 4 RGBA32F texels per record (the 16 floats of stream_field.cpp: prepareStream)
-uniform sampler2D u_table;   // R32F, 256 texels: fmod(ψ_ref, Δψ_L)
+uniform sampler2D u_table;   // R32F, 256 × tiles: fmod(ψ_ref of the tile, Δψ_L)
+uniform sampler2D u_tiles;   // 2 RGBA32F texels per tile: (head record of its series or −1, J, 1 / R, 0), (offset, 0, 0)
+uniform vec2 u_half;         // half the data area, data units
+uniform vec2 u_tileSize;     // a tile, data units
+uniform int u_tilesN;        // tiles per side (STREAM_TILES)
 uniform float u_q;
 uniform float u_base;        // (an integer)
 uniform int u_kN;            // N = 2^u_kN
@@ -191,9 +195,17 @@ void main() {
     vec2 wSum = vec2(0.0);
     float jumps = 0.0;
     bool fluid = true;
+    // the pixel's tile, and the pixel's offset from the tile's centre
+    int tx = clamp(int(floor((p.x + u_half.x) / u_tileSize.x)), 0, u_tilesN - 1);
+    int ty = clamp(int(floor((p.y + u_half.y) / u_tileSize.y)), 0, u_tilesN - 1);
+    int ti = ty * u_tilesN + tx;
+    vec4 info0 = texelFetch(u_tiles, ivec2(2 * ti, 0), 0), info1 = texelFetch(u_tiles, ivec2(2 * ti + 1, 0), 0);
+    vec2 pt = p - info1.xy;
     for (int i = 0; i < u_count; ++i) {
         vec4 t0 = tex(i, 0), t1 = tex(i, 1);
         int type = int(t0.x);
+        // (sources / vortices / doublets / cut records: only in the tiles of their mask)
+        if ((type == 1 || type == 2 || type == 3 || type == 10) && ((int(tex(i, 2).y) >> ti) & 1) == 0) continue;
         bool flag = t0.y > 0.5;
         vec2 d = t0.zw;
         vec2 z = d + p;
@@ -276,9 +288,11 @@ void main() {
             w = doublet ? -cmul(cs, vec2(1.0, 0.0) + cmul(cotu, cotu)) : cmul(cs, cotu);
         } else if (type == 8) {                            // a wall: no lines on its solid side
             if (t0.z + p.x * t1.x + p.y * t1.y < 0.0) fluid = false;
-        } else if (type == 10) {                           // a source in the series whose cut may cross the view
-            float dth = dot(q, q) < 0.09 ? clog1pSeries(q).y
-                                         : atanF(z.y * d.x - z.x * d.y, z.x * d.x + z.y * d.y);
+        } else if (type == 10) {                           // a source in a series whose cut may cross its disc
+            vec2 pc = flag ? pt : p;                       // (flag: measured from the tile's centre)
+            vec2 zc = d + pc, qc = cdiv(pc, d);
+            float dth = dot(qc, qc) < 0.09 ? clog1pSeries(qc).y
+                                           : atanF(zc.y * d.x - zc.x * d.y, zc.x * d.x + zc.y * d.y);
             float th = t1.w + dth;
             if (th > PI) jumps -= t1.y;
             else if (th <= -PI) jumps += t1.y;
@@ -298,6 +312,18 @@ void main() {
         wSum += w;
     }
     if (!fluid) discard;
+    if (info0.x >= 0.0) {                                  // the tile's own series
+        int h = int(info0.x);
+        int J = int(info0.y);
+        vec2 u = pt * info0.z;
+        vec2 qv = coefT(h, J - 1), dq = vec2(0.0);
+        for (int j = J - 1; j >= 1; --j) {
+            dq = cmul(dq, u) + qv;
+            qv = cmul(qv, u) + coefT(h, j - 1);
+        }
+        psiSum += cmul(u, qv).y;
+        wSum += (qv + cmul(u, dq)) * info0.z;
+    }
     float speed = length(wSum);
     float sp = max(speed, u_floor);
     float lev = log2(u_smin * u_upp * sp / u_q) - u_base;
@@ -306,7 +332,7 @@ void main() {
     int m1 = clamp(int(l0) + 1, 0, 255);
     int e1 = m1 + int(u_base);
     float s1 = u_q * pow2(e1);
-    float v = texelFetch(u_table, ivec2(m1, 0), 0).r + psiSum;
+    float v = texelFetch(u_table, ivec2(m1, ti), 0).r + psiSum;
     float r1 = v - s1 * floor(v / s1);
     if (jumps != 0.0 && u_jumpWhole == 0) {               // no common quantum: added as they are
         float v2 = r1 + jumps * u_jump;

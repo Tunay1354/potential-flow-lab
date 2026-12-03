@@ -44,7 +44,7 @@ private:
     std::unique_ptr<QOpenGLShaderProgram> prog_, upscale_;
     std::unique_ptr<QOpenGLFramebufferObject> small_;
     std::unique_ptr<QOpenGLVertexArrayObject> vao_;
-    GLuint elemTex_ = 0, tableTex_ = 0;
+    GLuint elemTex_ = 0, tableTex_ = 0, tileTex_ = 0;
 };
 
 }  // namespace flowy::plot

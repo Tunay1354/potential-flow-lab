@@ -274,7 +274,6 @@ private slots:
             }
             const double N = f.norm;
             const Truth truth(c.scene);
-            const dd ref(f.psiRef, f.psiRefLo);
             std::uniform_real_distribution<double> ux(0.5, 999.5), uy(0.5, 599.5);
             double worstPsi = 0, worstSpeed = 0;
             for (int k = 0; k < 400; ++k) {
@@ -296,6 +295,7 @@ private slots:
                 const double spacing = f.sminPx * double(f.upp) * std::max(speed, double(f.slowFloor) * N);
                 // ψ / N of the twin (ψ_ref + δ + the cuts crossed) − the truth, in dd; modulo the quantum (a source's ψ
                 // may differ by its strength across the cut: the same lines)
+                const dd ref(f.refHi[size_t(s.tile)], f.refLo[size_t(s.tile)]);
                 dd diff = ref + dd(double(s.psi)) + dd(double(s.jumps)) * dd(f.jumpUnit) - truth.psi(z, N);
                 const double qn = f.quantum / N;
                 diff = diff - dd(qn) * dd(std::nearbyint(diff.value() / qn));
@@ -335,6 +335,11 @@ private slots:
         const physics::Scene odd{make(T::Source, {{"m", 1.37}, {"x0", 1.2}, {"y0", 0.5}}),
                                  make(T::Source, {{"m", -2.11}, {"x0", 0.4}, {"y0", 1.6}}),
                                  make(T::Vortex, {{"Gamma", 1.3}, {"x0", 1.5}, {"y0", 1.4}}), wall(0, 0, 0, 0), wall(0, 0, 90, 1)};
+        // two vortices in a 60° corner seen zoomed out: a slow region next to a group of images that are too close for
+        // the view's series (once fuzzy lines: they were summed in float32) — now in the tiles' series
+        const physics::Scene pair60{make(T::Vortex, {{"Gamma", 2.22638}, {"x0", 0.367061}, {"y0", 0.410153}}),
+                                    make(T::Vortex, {{"Gamma", -0.989679}, {"x0", 0.57257}, {"y0", 0.294557}}),
+                                    wall(0, 0, 0, 0), wall(0, 0, 60, 1)};
         auto around = [](cplx c, double w, double h) { return Rect{c.real() - w / 2, c.real() + w / 2, c.imag() - h / 2, c.imag() + h / 2}; };
         std::vector<Case> views{
             {"source in a 90° corner · his view at 16×", corner90, around({0.0953358, 0.125957}, 0.656073, 0.311)},
@@ -346,6 +351,7 @@ private slots:
             {"source on a 30° corner's bisector · 16×", bisector30,
              around({0.31 * fitRange(bisector30).width() / 16, 0.27 * fitRange(bisector30).height() / 16},
                     fitRange(bisector30).width() / 16, fitRange(bisector30).height() / 16)},
+            {"two vortices in a 60° corner · out, a slow region next to the images", pair60, Rect{1.97025, 7.17575, -1.0518, 4.0638}},
             {"strengths with no common quantum · Fit", odd, fitRange(odd)},
             {"strengths with no common quantum · 4×", odd, around({1.0, 1.0}, fitRange(odd).width() / 4, fitRange(odd).height() / 4)},
             {"symmetric box · its corner at 16×", square, around({-0.8838, -0.8987}, 0.2, 0.12)},

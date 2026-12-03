@@ -40,7 +40,8 @@ bool StreamRenderer::init(QString &error) {
     vao_->create();
     gl_->glGenTextures(1, &elemTex_);
     gl_->glGenTextures(1, &tableTex_);
-    for (GLuint tex : {elemTex_, tableTex_}) {
+    gl_->glGenTextures(1, &tileTex_);
+    for (GLuint tex : {elemTex_, tableTex_, tileTex_}) {
         gl_->glBindTexture(GL_TEXTURE_2D, tex);
         gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -55,6 +56,7 @@ void StreamRenderer::release() {
     if (gl_) {
         gl_->glDeleteTextures(1, &elemTex_);
         gl_->glDeleteTextures(1, &tableTex_);
+        gl_->glDeleteTextures(1, &tileTex_);
     }
     small_.reset();
     vao_.reset();
@@ -70,10 +72,15 @@ void StreamRenderer::draw(const StreamFrame &f, int vx, int vy, float areaW, flo
     gl_->glActiveTexture(GL_TEXTURE0);
     gl_->glBindTexture(GL_TEXTURE_2D, elemTex_);
     gl_->glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4 * f.count, 1, 0, GL_RGBA, GL_FLOAT, f.elements.data());
+    gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4 * f.records, 1, 0, GL_RGBA, GL_FLOAT, f.elements.data());
+    const int nTiles = STREAM_TILES * STREAM_TILES;
     gl_->glActiveTexture(GL_TEXTURE1);
-    gl_->glBindTexture(GL_TEXTURE_2D, tableTex_);
-    gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, STREAM_LEVELS, 1, 0, GL_RED, GL_FLOAT, f.table.data());
+    gl_->glBindTexture(GL_TEXTURE_2D, tableTex_);                     // one row of levels per tile
+    gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, STREAM_LEVELS, nTiles, 0, GL_RED, GL_FLOAT, f.tables.data());
+    gl_->glActiveTexture(GL_TEXTURE2);
+    gl_->glBindTexture(GL_TEXTURE_2D, tileTex_);                      // 2 texels per tile
+    gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 2 * nTiles, 1, 0, GL_RGBA, GL_FLOAT, f.tiles.data());
+    gl_->glActiveTexture(GL_TEXTURE0);
     gl_->glEnable(GL_BLEND);
     gl_->glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);                 // (premultiplied)
     prog_->bind();
@@ -84,6 +91,10 @@ void StreamRenderer::draw(const StreamFrame &f, int vx, int vy, float areaW, flo
     prog_->setUniformValue("u_count", f.count);
     prog_->setUniformValue("u_elems", 0);
     prog_->setUniformValue("u_table", 1);
+    prog_->setUniformValue("u_tiles", 2);
+    prog_->setUniformValue("u_half", QVector2D(f.halfW, f.halfH));
+    prog_->setUniformValue("u_tileSize", QVector2D(f.tileW, f.tileH));
+    prog_->setUniformValue("u_tilesN", STREAM_TILES);
     prog_->setUniformValue("u_q", f.q);
     prog_->setUniformValue("u_base", f.base);
     prog_->setUniformValue("u_kN", f.kN);
@@ -100,6 +111,8 @@ void StreamRenderer::draw(const StreamFrame &f, int vx, int vy, float areaW, flo
     }
     prog_->release();
     gl_->glDisable(GL_BLEND);
+    gl_->glActiveTexture(GL_TEXTURE2);
+    gl_->glBindTexture(GL_TEXTURE_2D, 0);
     gl_->glActiveTexture(GL_TEXTURE1);
     gl_->glBindTexture(GL_TEXTURE_2D, 0);
     gl_->glActiveTexture(GL_TEXTURE0);

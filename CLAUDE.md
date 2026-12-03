@@ -58,7 +58,10 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > differ by ~1e-6). Cut crossings are counted (`jumps`) and added modulo the spacing exactly when every m is a whole
 > number of quanta (`jumpsWhole`), else added as they are. `physics::unitDeg` makes
 > multiples of 90° exact (images of a 90° corner exact). A series source whose cut may cross the view adds an `ST_CUT`
-> record (crossings only). Slow floor 2⁻¹²; lines fade below it (gone at half of it). Check any
+> record (crossings only). **Tiles**: the view is cut into STREAM_TILES² (4 × 4) tiles, each with its own series about its
+> own centre and its own ψ_ref / level table (`StreamFrame::tiles`, `tables`, `refHi/refLo`); plain terms too close for
+> the view's series go into the tiles' series, and only the tiles they are near evaluate their own form (mask in
+> record float 9). Slow floor 2⁻¹²; lines fade below it (gone at half of it). Check any
 > change with a twin-vs-dd-truth pixel sweep (test_stream `slowCornersMatchTheExactLinesPixelByPixel`; a wider sweep
 > lived in the session scratchpad: all presets + synthetic corners × Fit … 10 000×, 39 M pixels, 0 differ).
 
