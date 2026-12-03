@@ -272,10 +272,10 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
                                  STREAM_TAYLOR_MAX);
         std::vector<cplx> b(size_t(J) + 1, cplx(0.0, 0.0));
         for (const FarTerm &ft : farTerms) {
-            const cplx r = -R / ft.d;                    // (−R / d)
+            const cplx ratio = -R / ft.d;                // (−R / d)
             cplx rj = 1.0;
             for (int j = 1; j <= J; ++j) {
-                rj *= r;
+                rj *= ratio;
                 b[size_t(j)] += ft.kind == 0 ? -ft.coef * rj / double(j) : ft.coef / ft.d * rj;
             }
         }
@@ -286,9 +286,9 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
         push(head);
         for (int j0 = 1; j0 <= J; j0 += 8) {
             std::array<float, 16> t{};
-            for (int k = 0; k < 8 && j0 + k <= J; ++k) {
-                t[size_t(2 * k)] = float(b[size_t(j0 + k)].real());
-                t[size_t(2 * k + 1)] = float(b[size_t(j0 + k)].imag());
+            for (int m = 0; m < 8 && j0 + m <= J; ++m) {
+                t[size_t(2 * m)] = float(b[size_t(j0 + m)].real());
+                t[size_t(2 * m + 1)] = float(b[size_t(j0 + m)].imag());
             }
             push(t);
         }
