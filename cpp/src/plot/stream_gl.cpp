@@ -7,6 +7,7 @@
 #include <QOpenGLVertexArrayObject>
 #include <QVector2D>
 #include <QVector3D>
+#include <QVector4D>
 
 #include <algorithm>
 #include <cmath>
@@ -41,7 +42,10 @@ bool StreamRenderer::init(QString &error) {
     gl_->glGenTextures(1, &elemTex_);
     gl_->glGenTextures(1, &tableTex_);
     gl_->glGenTextures(1, &tileTex_);
-    for (GLuint tex : {elemTex_, tableTex_, tileTex_}) {
+    gl_->glGenTextures(1, &elemTexB_);
+    gl_->glGenTextures(1, &tableTexB_);
+    gl_->glGenTextures(1, &tileTexB_);
+    for (GLuint tex : {elemTex_, tableTex_, tileTex_, elemTexB_, tableTexB_, tileTexB_}) {
         gl_->glBindTexture(GL_TEXTURE_2D, tex);
         gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -57,6 +61,9 @@ void StreamRenderer::release() {
         gl_->glDeleteTextures(1, &elemTex_);
         gl_->glDeleteTextures(1, &tableTex_);
         gl_->glDeleteTextures(1, &tileTex_);
+        gl_->glDeleteTextures(1, &elemTexB_);
+        gl_->glDeleteTextures(1, &tableTexB_);
+        gl_->glDeleteTextures(1, &tileTexB_);
     }
     small_.reset();
     vao_.reset();
@@ -65,10 +72,26 @@ void StreamRenderer::release() {
     gl_ = nullptr;
 }
 
+namespace {
+QVector3D vec3(const Rgbf &c) { return QVector3D(c[0], c[1], c[2]); }
+Rgbf rgbf(const QColor &c) { return {float(c.redF()), float(c.greenF()), float(c.blueF())}; }
+}  // namespace
+
 void StreamRenderer::draw(const StreamFrame &f, int vx, int vy, float areaW, float areaH, float dpr,
                           const QColor &colour, float minLinePx, int debug) {
+    FieldFrame ff;
+    ff.psi = f;
+    FieldStyle style;
+    style.streamline = rgbf(colour);
+    draw(ff, style, vx, vy, areaW, areaH, dpr, minLinePx, debug);
+}
+
+void StreamRenderer::draw(const FieldFrame &ff, const FieldStyle &style, int vx, int vy, float areaW, float areaH,
+                          float dpr, float minLinePx, int debug) {
+    const StreamFrame &f = ff.psi;
     if (!gl_ || !prog_ || !prog_->isLinked() || !f.draw)
         return;
+    const bool phi = ff.phi.draw && debug == 0;
     // The upload reads our arrays as they are: the pixel-unpack state that Qt's own drawing (text, icons) may have
     // left in the context — a row length, skipped rows / pixels, a bound unpack buffer — is set to the plain
     // defaults for these calls and put back afterwards (V2-06d: the tiles' tables came out shifted on his PC).
@@ -83,16 +106,21 @@ void StreamRenderer::draw(const StreamFrame &f, int vx, int vy, float areaW, flo
     gl_->glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
     gl_->glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
     gl_->glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-    gl_->glActiveTexture(GL_TEXTURE0);
-    gl_->glBindTexture(GL_TEXTURE_2D, elemTex_);
-    gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4 * f.records, 1, 0, GL_RGBA, GL_FLOAT, f.elements.data());
     const int nTiles = STREAM_TILES * STREAM_TILES;
-    gl_->glActiveTexture(GL_TEXTURE1);
-    gl_->glBindTexture(GL_TEXTURE_2D, tableTex_);                     // the tiles' level tables, one after another
-    gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, STREAM_LEVELS * nTiles, 1, 0, GL_RED, GL_FLOAT, f.tables.data());
-    gl_->glActiveTexture(GL_TEXTURE2);
-    gl_->glBindTexture(GL_TEXTURE_2D, tileTex_);                      // 2 texels per tile
-    gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 2 * nTiles, 1, 0, GL_RGBA, GL_FLOAT, f.tiles.data());
+    auto upload = [&](const StreamFrame &fr, GLenum unit, GLuint elem, GLuint table, GLuint tile) {
+        gl_->glActiveTexture(unit);
+        gl_->glBindTexture(GL_TEXTURE_2D, elem);
+        gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4 * fr.records, 1, 0, GL_RGBA, GL_FLOAT, fr.elements.data());
+        gl_->glActiveTexture(unit + 1);
+        gl_->glBindTexture(GL_TEXTURE_2D, table);                     // the tiles' level tables, one after another
+        gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, STREAM_LEVELS * nTiles, 1, 0, GL_RED, GL_FLOAT, fr.tables.data());
+        gl_->glActiveTexture(unit + 2);
+        gl_->glBindTexture(GL_TEXTURE_2D, tile);                      // 2 texels per tile
+        gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 2 * nTiles, 1, 0, GL_RGBA, GL_FLOAT, fr.tiles.data());
+    };
+    upload(f, GL_TEXTURE0, elemTex_, tableTex_, tileTex_);
+    // frame B's samplers always get textures of their own (a sampler without a texture is an error on some cards)
+    upload(phi ? ff.phi : f, GL_TEXTURE3, elemTexB_, tableTexB_, tileTexB_);
     gl_->glActiveTexture(GL_TEXTURE0);
     gl_->glPixelStorei(GL_UNPACK_ROW_LENGTH, rowLength);
     gl_->glPixelStorei(GL_UNPACK_SKIP_ROWS, skipRows);
@@ -122,7 +150,39 @@ void StreamRenderer::draw(const StreamFrame &f, int vx, int vy, float areaW, flo
     prog_->setUniformValue("u_floor", f.slowFloor);
     prog_->setUniformValue("u_width", f.lineWidthPx);
     prog_->setUniformValue("u_minLine", minLinePx);
-    prog_->setUniformValue("u_color", QVector3D(float(colour.redF()), float(colour.greenF()), float(colour.blueF())));
+    prog_->setUniformValue("u_color", vec3(style.streamline));
+    // V2-07: the layers, frame B (φ), the map
+    const bool map = ff.map != MapKind::None && debug == 0;
+    prog_->setUniformValue("u_layers", (ff.streamlines || debug != 0 ? 1 : 0) | (phi ? 2 : 0));
+    const StreamFrame &b = phi ? ff.phi : f;
+    prog_->setUniformValue("u_countB", b.count);
+    prog_->setUniformValue("u_elemsB", 3);
+    prog_->setUniformValue("u_tableB", 4);
+    prog_->setUniformValue("u_tilesB", 5);
+    prog_->setUniformValue("u_qB", b.q);
+    prog_->setUniformValue("u_baseB", b.base);
+    prog_->setUniformValue("u_kNB", b.kN);
+    prog_->setUniformValue("u_jumpB", float(b.jumpUnit));
+    prog_->setUniformValue("u_jumpWholeB", b.jumpsWhole ? 1 : 0);
+    prog_->setUniformValue("u_phiColor", vec3(style.equipotential));
+    prog_->setUniformValue("u_phiWidth", b.lineWidthPx);
+    prog_->setUniformValue("u_dashK", ff.dashK);
+    prog_->setUniformValue("u_map", map ? int(ff.map) : 0);
+    const int bands = map ? int(ff.colours.size()) : 0;
+    prog_->setUniformValue("u_bands", bands);
+    float edges[MAP_MAX_BANDS + 1] = {};
+    QVector3D colours[MAP_MAX_BANDS];
+    for (int k = 0; k < bands; ++k)
+        colours[k] = vec3(ff.colours[size_t(k)]);
+    for (int k = 0; bands > 0 && k <= bands; ++k)
+        edges[k] = ff.edges[size_t(k)];
+    prog_->setUniformValueArray("u_edges", edges, MAP_MAX_BANDS + 1, 1);
+    prog_->setUniformValueArray("u_bandColor", colours, MAP_MAX_BANDS);
+    prog_->setUniformValue("u_cpScale", ff.cpScale);
+    prog_->setUniformValue("u_mapAlpha", style.mapAlpha);
+    prog_->setUniformValue("u_mapLine", QVector4D(style.mapLine[0], style.mapLine[1], style.mapLine[2],
+                                                  style.mapLineAlpha));
+    prog_->setUniformValue("u_mapLineWidth", style.mapLineWidth);
     prog_->setUniformValue("u_debug", debug);
     if (debug != 0)
         gl_->glDisable(GL_BLEND);                                     // (the values themselves)
@@ -132,19 +192,17 @@ void StreamRenderer::draw(const StreamFrame &f, int vx, int vy, float areaW, flo
     }
     prog_->release();
     gl_->glDisable(GL_BLEND);
-    gl_->glActiveTexture(GL_TEXTURE2);
-    gl_->glBindTexture(GL_TEXTURE_2D, 0);
-    gl_->glActiveTexture(GL_TEXTURE1);
-    gl_->glBindTexture(GL_TEXTURE_2D, 0);
-    gl_->glActiveTexture(GL_TEXTURE0);
-    gl_->glBindTexture(GL_TEXTURE_2D, 0);
+    for (GLenum unit : {GL_TEXTURE5, GL_TEXTURE4, GL_TEXTURE3, GL_TEXTURE2, GL_TEXTURE1, GL_TEXTURE0}) {
+        gl_->glActiveTexture(unit);
+        gl_->glBindTexture(GL_TEXTURE_2D, 0);
+    }
 }
 
-void StreamRenderer::drawScaled(const StreamFrame &f, int vx, int vy, int vw, int vh, float areaW, float areaH,
-                                float dpr, const QColor &colour, float scale, GLuint target) {
+void StreamRenderer::drawScaled(const FieldFrame &f, const FieldStyle &style, int vx, int vy, int vw, int vh,
+                                float areaW, float areaH, float dpr, float scale, GLuint target) {
     if (scale >= 0.999f || !upscale_ || !upscale_->isLinked()) {
         gl_->glViewport(vx, vy, vw, vh);
-        draw(f, vx, vy, areaW, areaH, dpr, colour);
+        draw(f, style, vx, vy, areaW, areaH, dpr);
         return;
     }
     const int sw = std::max(1, int(std::ceil(vw * scale))), sh = std::max(1, int(std::ceil(vh * scale)));
@@ -170,7 +228,7 @@ void StreamRenderer::drawScaled(const StreamFrame &f, int vx, int vy, int vw, in
     gl_->glClear(GL_COLOR_BUFFER_BIT);
     gl_->glDisable(GL_SCISSOR_TEST);
     // (lines at least 1.2 small pixels wide: thinner ones would come out pale once stretched)
-    draw(f, 0, 0, areaW, areaH, dpr * float(sw) / float(vw), colour, 1.2f);
+    draw(f, style, 0, 0, areaW, areaH, dpr * float(sw) / float(vw), 1.2f);
     // 2) stretched over the data area, blended over the grid
     gl_->glBindFramebuffer(GL_FRAMEBUFFER, target);
     gl_->glViewport(vx, vy, vw, vh);

@@ -11,6 +11,7 @@
 #pragma once
 
 #include "physics/field.h"
+#include "plot/field_render.h"
 #include "plot/frame_meter.h"
 #include "plot/stream_field.h"
 #include "plot/view.h"
@@ -92,6 +93,14 @@ public:
     const StreamSettings &streamSettings() const { return streamSettings_; }
     void setStreamlinesShown(bool on);
     bool streamlinesShown() const { return showStreamlines_; }
+    // the field layers (V2-07): equipotential lines (φ, dashed) and a colour map (|V| or Cp bands, legend top right)
+    void setEquipotentialsShown(bool on);
+    bool equipotentialsShown() const { return showPhi_; }
+    void setMap(MapKind kind);
+    MapKind map() const { return map_; }
+    const MapBands &mapBands() const { return bands_; }   // the map's bands of the settled view (the legend's)
+    FieldLayers fieldLayers() const { return {showStreamlines_, showPhi_, map_}; }
+    FieldStyle fieldStyle() const;             // the theme's colours of the per-pixel layers
 
     // the GPU against the CPU (Help → Check the GPU against the CPU): the current view's streamlines drawn by the
     // graphics card in this window's own OpenGL context, pixel by pixel against the shader's C++ twin
@@ -157,6 +166,9 @@ private:
     bool dataViewport(int &vx, int &vy, int &vw, int &vh) const;   // the data area in GL device pixels
     void drawGrid();
     void drawStreamlines();
+    void drawOnCpu(QPainter &p);               // no OpenGL 3.3: the same picture from the shader's C++ twin
+    void drawLegend(QPainter &p);
+    void refreshBands();                       // the map's bands for the current view (when it settles)
     void readStreamTimer();
     void drawElements(QPainter &p);
     void drawWalls(QPainter &p, const Rect &r);
@@ -206,6 +218,10 @@ private:
     QTimer *stillTimer_ = nullptr;
     StreamSettings streamSettings_;
     bool showStreamlines_ = true;
+    bool showPhi_ = false;
+    MapKind map_ = MapKind::None;
+    MapBands bands_;
+    QTimer *bandsTimer_ = nullptr;             // the view settled: the map's bands again (1.x: after 90 ms)
     std::unique_ptr<QOpenGLVertexArrayObject> vao_;
     FrameMeter meter_{1.0};
     QElapsedTimer clock_;

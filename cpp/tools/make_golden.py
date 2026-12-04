@@ -16,6 +16,8 @@ v204_view.json    — V2-04: the axes' ticks and numbers (pyqtgraph's AxisItem, 
                      ranges / lengths; Fit and the zoom limits of presets and random scenes (canvas.fit_range,
                      scene_zoom_limits); the wall drawing geometry (app/geometry.py: fluid polygon, visible wall
                      pieces, sector shading and sides) for presets and random wall / sector scenes in several views.
+v207_maps.json    — V2-07: the colour maps' bands (app/canvas/contours.py: nice_step, speed_bands, cp_bands with the
+                     themes' colours) for random |V| / Cp samples and edge cases.
 """
 from __future__ import annotations
 
@@ -492,11 +494,49 @@ def view_golden():
     return {"ticks": tick_cases(rng), "fits": fit_cases(rng), "walls": wall_cases(rng)}
 
 
+def maps_golden():
+    _qt_app()
+    from app.canvas.contours import cp_bands, nice_step, speed_bands
+    from app.theme import DARK, LIGHT
+    rng = np.random.default_rng(SEED + 7)
+    steps = [{"span": float(sp), "count": int(n), "step": nice_step(float(sp), int(n))}
+             for sp, n in [(1.0, 12), (0.37, 12), (123.4, 12), (2.5e-7, 12), (7.0, 5), (0.0, 12), (-1.0, 12),
+                           (1e9, 12), (3.0, 1)] + [(float(10 ** rng.uniform(-8, 8)), int(rng.integers(1, 20)))
+                                                   for _ in range(60)]]
+    samples = []
+    for k in range(24):
+        n = int(rng.integers(1, 400))
+        scale = float(10 ** rng.uniform(-6, 6))
+        speed = scale * rng.lognormal(0.0, float(rng.uniform(0.1, 1.5)), n)
+        if k % 5 == 0:
+            speed[: max(1, n // 50)] = np.inf             # next to singular points
+        if k % 7 == 0:
+            speed[: max(1, n // 60)] = np.nan
+        samples.append(speed)
+    samples += [np.zeros(10), np.array([3.0]), np.array([np.inf, np.nan])]
+    cases = []
+    for theme in (LIGHT, DARK):
+        for speed in samples:
+            ref = float(np.nanmedian(speed[np.isfinite(speed)])) if np.isfinite(speed).any() else 1.0
+            vref = ref * float(rng.uniform(0.5, 2.0))
+            with np.errstate(all="ignore"):
+                cp = 1.0 - (speed / vref) ** 2           # (the C++ side works it out the same way: x · x)
+            se, sc = speed_bands(speed, theme["map_speed"])
+            ce, cc = cp_bands(cp, theme["map_cp"])
+            clean = lambda a: [float(x) if np.isfinite(x) else ("inf" if x > 0 else "-inf" if x < 0 else "nan")
+                               for x in a]
+            cases.append({"theme": theme["name"], "speed": clean(speed), "vref": vref,
+                          "speed_edges": [float(e) for e in se], "speed_colors": [list(c) for c in sc],
+                          "cp_edges": [float(e) for e in ce], "cp_colors": [list(c) for c in cc]})
+    return {"steps": steps, "cases": cases}
+
+
 def render() -> dict:
     """{file name: text} of every golden file."""
     out = {}
     for fname, data in (("v203_physics.json", physics_golden()), ("v203_files.json", file_cases()),
-                        ("v204_view.json", view_golden()), ("v206_images.json", images_golden())):
+                        ("v204_view.json", view_golden()), ("v206_images.json", images_golden()),
+                        ("v207_maps.json", maps_golden())):
         out[fname] = json.dumps(data, ensure_ascii=False, indent=0, allow_nan=False) + "\n"
     return out
 

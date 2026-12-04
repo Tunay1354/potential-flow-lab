@@ -129,6 +129,7 @@ MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(
     presets_->setMaxVisibleItems(30);
     sideLay->addWidget(presets_);
     sideLay->addWidget(buildStreamControls(side));
+    sideLay->addWidget(buildLayerControls(side));
     scene_ = new QLabel(side);
     scene_->setFont(makeFont("mono", fontSize("mono_size_pt") - 0.5));
     scene_->setTextFormat(Qt::RichText);
@@ -318,6 +319,38 @@ QWidget *MainWindow::buildStreamControls(QWidget *parent) {
     return box;
 }
 
+// 1.x Plot settings → Layers (app/canvas/canvas.py LAYERS): the field layers; |V| and Cp bands are one or the other
+QWidget *MainWindow::buildLayerControls(QWidget *parent) {
+    auto *box = new QWidget(parent);
+    auto *lay = new QVBoxLayout(box);
+    lay->setContentsMargins(0, 4, 0, 4);
+    lay->setSpacing(3);
+    lay->addWidget(new QLabel(QStringLiteral("<b>FIELD LAYERS</b>"), box));
+    showPhi_ = new QCheckBox(QStringLiteral("Equipotential lines (φ)"), box);
+    showSpeed_ = new QCheckBox(QStringLiteral("Speed |V| (color bands)"), box);
+    showCp_ = new QCheckBox(QStringLiteral("Pressure coefficient Cp (color bands)"), box);
+    for (QCheckBox *c : {showPhi_, showSpeed_, showCp_})
+        lay->addWidget(c);
+    connect(showPhi_, &QCheckBox::toggled, plot_, &plot::PlotWidget::setEquipotentialsShown);
+    auto mapChanged = [this](QCheckBox *on) {
+        if (on->isChecked())                       // (one map at a time, as 1.x)
+            (on == showSpeed_ ? showCp_ : showSpeed_)->setChecked(false);
+        plot_->setMap(showSpeed_->isChecked() ? plot::MapKind::Speed
+                      : showCp_->isChecked()  ? plot::MapKind::Cp
+                                              : plot::MapKind::None);
+    };
+    connect(showSpeed_, &QCheckBox::toggled, this, [this, mapChanged] { mapChanged(showSpeed_); });
+    connect(showCp_, &QCheckBox::toggled, this, [this, mapChanged] { mapChanged(showCp_); });
+    return box;
+}
+
+void MainWindow::setFieldLayers(bool streamlines, bool equipotentials, plot::MapKind map) {
+    showLines_->setChecked(streamlines);
+    showPhi_->setChecked(equipotentials);
+    showSpeed_->setChecked(map == plot::MapKind::Speed);
+    showCp_->setChecked(map == plot::MapKind::Cp);
+}
+
 void MainWindow::applySceneSettings(const model::SceneDocument &doc) {
     // the plot settings saved with a scene (1.x writes them all): those of the streamlines so far
     for (const auto &[key, v] : doc.settings) {
@@ -346,6 +379,8 @@ WindowState MainWindow::state() const {
     s.density = density_->value();
     s.lineWidth = width_->value();
     s.streamlines = showLines_->isChecked();
+    s.equipotentials = showPhi_->isChecked();
+    s.map = int(plot_->map());
     s.maximized = isMaximized();
     s.geometry = geometry();
     return s;
@@ -363,6 +398,9 @@ void MainWindow::restoreState(const WindowState &s) {
     density_->setValue(s.density);
     width_->setValue(s.lineWidth);
     showLines_->setChecked(s.streamlines);
+    showPhi_->setChecked(s.equipotentials);
+    showSpeed_->setChecked(s.map == int(plot::MapKind::Speed));
+    showCp_->setChecked(s.map == int(plot::MapKind::Cp));
     const int idx = presets_->findData(QFileInfo(s.scenePath).canonicalFilePath());
     presets_->setCurrentIndex(idx >= 0 ? idx : 0);
     if (!s.maximized)
@@ -472,8 +510,8 @@ void MainWindow::buildMenus() {
         } else {
             const bool ok = c.differ <= c.pixels / 2000 && c.meanDiff < 1e-3;
             box.setIcon(ok ? QMessageBox::Information : QMessageBox::Warning);
-            box.setText(ok ? QStringLiteral("The graphics card draws the streamlines as the CPU computes them.")
-                           : QStringLiteral("The graphics card's streamlines differ from the CPU's."));
+            box.setText(ok ? QStringLiteral("The graphics card draws this view's layers as the CPU computes them.")
+                           : QStringLiteral("The graphics card's picture differs from the CPU's."));
             box.setInformativeText(QStringLiteral("%1 pixels of this view compared: %2 differ (%3 %), mean "
                                                   "difference %4.\n%5")
                                        .arg(c.pixels)

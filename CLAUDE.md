@@ -83,6 +83,14 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > end, mask tested in float. Keep the shader's control flow that simple. Replaying his `frame.json`s on the server's GPU
 > (scratch tool: load → StreamRenderer::draw debug passes → cmp) proves "no change" bit by bit; test_gpu
 > `firstRecordWithATileMask` = his views (it runs on HIS card in ctest on Windows).
+> **V2-07 notes:** φ lines = ψ of i·F (`quarterTurn`: source ↔ vortex with Γ = −m / m = Γ, doublet / uniform turned 90°,
+> a sector's records carry the phase in floats 14–15): `prepareStream(..., StreamPart::Phi)`, the SAME precision
+> machinery. `plot/field_render`: `FieldFrame` (ψ frame A always — its speed drives both frames' levels and the map,
+> its ψ the φ dashes — φ frame B, map edges / colours) and `renderField` = the CPU renderer (twin, threads; fallback
+> without GL 3.3, and test_gpu's reference: 0 pixels differ). The shader: `evalFrame(sampler…)` for A and B, then
+> `lineCover`, map (value + dFdx/dFdy taken BEFORE `discard`), compose; `u_layers == 1 && u_map == 0` = the old exact
+> path. `plot/field_maps`: 1.x speed_bands / cp_bands bit-exact (numpy percentile / median / arange fill emulated;
+> golden v207_maps.json); bands recomputed 120 ms after the view settles. Theme colour lists → "map_speed.0" … keys.
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

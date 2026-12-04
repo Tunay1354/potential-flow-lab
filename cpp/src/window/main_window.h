@@ -44,6 +44,8 @@ struct WindowState {
     bool hud = false;
     int density = 5, lineWidth = 2;           // slider positions (1.x)
     bool streamlines = true;
+    bool equipotentials = false;               // V2-07
+    int map = 0;                              // plot::MapKind
     bool maximized = true;
     QRect geometry;
 };
@@ -68,6 +70,8 @@ public:
     // the smoothness benchmark (dev/benchmark.h): results to `file` (empty: next to the program); a window with the
     // table at the end unless quitAfter (then the program closes: command line)
     void runBenchmark(const QString &file, double secondsPerRow, bool quitAfter);
+    // the field layers as the check boxes set them (the command line's --layers)
+    void setFieldLayers(bool streamlines, bool equipotentials, plot::MapKind map);
     // Help → Save a GPU report (V2-06e): the scene with this view (scene.pflow) + the plot's report into dir
     plot::PlotWidget::GpuReport saveGpuReport(const QString &dir);
 
@@ -82,6 +86,7 @@ private:
     void showScene();
     void fillPresets();
     QWidget *buildStreamControls(QWidget *parent);
+    QWidget *buildLayerControls(QWidget *parent);   // V2-07: φ lines, |V| / Cp bands
     void applySceneSettings(const model::SceneDocument &doc);
     void zoomLimit(bool closer);
 
@@ -95,6 +100,7 @@ private:
     QLabel *status_ = nullptr;
     QComboBox *presets_ = nullptr;
     QCheckBox *showLines_ = nullptr;
+    QCheckBox *showPhi_ = nullptr, *showSpeed_ = nullptr, *showCp_ = nullptr;
     QSlider *density_ = nullptr, *width_ = nullptr;
     QLabel *densityValue_ = nullptr, *widthValue_ = nullptr;
     plot::PlotWidget *plot_ = nullptr;

@@ -94,11 +94,19 @@ struct StreamFrame {
     double cx = 0.0, cy = 0.0;   // the view centre
 };
 
+// which lines a frame draws: ψ (streamlines) or φ (equipotential lines: φ of F is ψ of i·F, quarterTurn, V2-07)
+enum class StreamPart { Psi, Phi };
+
 // one frame's set-up (CPU, double / double-double): the records (elements and their wall images, the series, the walls),
 // the tiles, ψ_ref and the level tables. (The plot works the image system out once per scene and passes it.)
-StreamFrame prepareStream(const physics::Scene &elements, const View &view, const StreamSettings &settings);
+StreamFrame prepareStream(const physics::Scene &elements, const View &view, const StreamSettings &settings,
+                          StreamPart part = StreamPart::Psi);
 StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSystem &system, const View &view,
-                          const StreamSettings &settings);
+                          const StreamSettings &settings, StreamPart part = StreamPart::Psi);
+
+// the image system of the flow i·F (its ψ is F's φ): sources ↔ vortices (Γ = −m, m = Γ), doublets and the uniform
+// flow turned by 90°; a sector keeps its type (its records carry the turn as a phase)
+physics::ImageSystem quarterTurn(const physics::ImageSystem &system);
 
 // the scene's flux quantum q: all enabled sources' |m| are integer multiples of q (up to 1 / 64 of the largest)
 double fluxQuantum(const physics::Scene &elements);
@@ -120,10 +128,13 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py);
 // spacing s1 (/ N) and the table value it reads (Help → Save a GPU report compares them with the card's, V2-06e)
 struct StreamProbe {
     StreamPixel pixel;
+    float speed = 0.0f;          // |w| / N
     int m1 = -1;                 // −1: not fluid (no line)
     float s1 = 0.0f, table = 0.0f, coverage = 0.0f;
+    float r1 = 0.0f, frac = 0.0f, toPx = 0.0f;   // ψ mod s1, the level's fraction, device px per unit of ψ / N
 };
-StreamProbe streamProbe(const StreamFrame &f, float px, float py, float dpr);
+// speedOf ≥ 0: the levels from this speed instead of the frame's own (the φ frame uses the ψ frame's, as the shader)
+StreamProbe streamProbe(const StreamFrame &f, float px, float py, float dpr, float speedOf = -1.0f);
 // the line coverage (0 … 1) of the pixel whose centre is (x, y) logical px from the data area's top left
 float streamCoverage(const StreamFrame &f, float x, float y, float areaW, float areaH, float dpr);
 

@@ -41,7 +41,9 @@ struct Truth {
     physics::ImageSystem sys;
     physics::Scene plain;
     std::vector<double> cuts;
-    explicit Truth(const physics::Scene &s) : sys(physics::buildImageSystem(s)) {
+    bool turned = false;                       // the flow i·F (its ψ: F's φ; a sector keeps its type, F → i F)
+    explicit Truth(const physics::Scene &s) : Truth(physics::buildImageSystem(s), false) {}
+    Truth(const physics::ImageSystem &system, bool quarter) : sys(system), turned(quarter) {
         for (const physics::Flow &f : sys.flows)
             if (!f.periodic)
                 plain.push_back(f.e);
@@ -70,7 +72,8 @@ struct Truth {
             } else if (e.type == ElementType::Uniform) {
                 psi += (cdd(physics::complexVelocity(e, z) / N) * cdd(z)).im;
             } else if (e.type == ElementType::Sector) {
-                psi += dd(physics::complexPotential(e, z).imag() / N);
+                const cplx F = physics::complexPotential(e, z);
+                psi += dd((turned ? F.real() : F.imag()) / N);
             }
         }
         for (const physics::Flow &f : sys.flows) {
@@ -105,8 +108,10 @@ struct Truth {
                 w += cdd(dd(0.0), dd(-e.v[physics::P::VX_GAMMA] / (2 * PI) / N)) / d;
             else if (e.type == ElementType::Doublet)
                 w += -(cdd(e.v[physics::P::D_MU] * physics::unitDeg(e.v[physics::P::D_DELTA]) / N) / (d * d));
-            else if (e.type == ElementType::Uniform || e.type == ElementType::Sector)
+            else if (e.type == ElementType::Uniform)
                 w += cdd(physics::complexVelocity(e, z) / N);
+            else if (e.type == ElementType::Sector)
+                w += cdd(physics::complexVelocity(e, z) * (turned ? cplx(0, 1) : cplx(1, 0)) / N);
         }
         for (const physics::Flow &f : sys.flows) {
             if (!f.periodic)
@@ -313,6 +318,66 @@ private slots:
         }
         QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QStringLiteral("\n"))));
         QVERIFY(checked > 12000);
+    }
+
+    void equipotentialsMatchThePhysics() {
+        // V2-07: φ lines = the streamlines of i·F (quarterTurn). The φ frame's twin against φ in double-double, every
+        // case of the streamlines' test; and the quarter turn itself against 1.x's φ = Re F (physics::complexPotential)
+        std::mt19937 rng(2027);
+        int checked = 0;
+        QStringList failures;
+        for (const Case &c : cases()) {
+            View v;
+            v.setPixelSize(1000, 600);
+            v.setTarget(c.view);
+            StreamSettings st;
+            st.density = 2.0;
+            const physics::ImageSystem sys = physics::buildImageSystem(c.scene);
+            const StreamFrame f = prepareStream(c.scene, sys, v, st, StreamPart::Phi);
+            if (!f.draw)
+                continue;
+            const double N = f.norm;
+            const Truth truth(quarterTurn(sys), true);
+            const bool fit = c.name.find("Fit") != std::string::npos;
+            const cplx centre(f.cx, f.cy);
+            const double phiC = physics::complexPotential(sys, centre).real();
+            std::uniform_real_distribution<double> ux(0.5, 999.5), uy(0.5, 599.5);
+            double worst = 0, worstTurn = 0;
+            for (int k = 0; k < 300; ++k) {
+                const double x = std::floor(ux(rng)) + 0.5, y = std::floor(uy(rng)) + 0.5;
+                const float px = float((x - 500.0) * f.upp), py = float((300.0 - y) * f.upp);
+                const cplx z(f.cx + double(px), f.cy + double(py));
+                if (!physics::inFluid(c.scene, z))
+                    continue;
+                bool nearSingular = false;
+                for (const cplx &sp : physics::singularPoints(c.scene))
+                    nearSingular |= std::abs(z - sp) < 3 * double(f.upp);
+                if (nearSingular)
+                    continue;
+                const StreamPixel s = streamPixel(f, px, py);
+                QVERIFY(s.fluid);
+                const double speed = std::abs(physics::complexVelocity(sys, z));
+                const double spacing = f.sminPx * double(f.upp) * std::max(speed, double(f.slowFloor) * N);
+                const dd ref(f.refHi[size_t(s.tile)], f.refLo[size_t(s.tile)]);
+                dd diff = ref + dd(double(s.psi)) + dd(double(s.jumps)) * dd(f.jumpUnit) - truth.psi(z, N);
+                const double qn = f.quantum / N;               // (F's circulation quantum: a vortex's φ jumps by Γ)
+                diff = diff - dd(qn) * dd(std::nearbyint(diff.value() / qn));
+                worst = std::max(worst, std::abs(diff.value() * N) / spacing);
+                if (fit) {                                     // the quarter turn is F's φ (up to the vortices' Γ)
+                    double d = (truth.psi(z, N) - truth.psi(centre, N)).value() * N
+                               - (physics::complexPotential(sys, z).real() - phiC);
+                    d -= f.quantum * std::nearbyint(d / f.quantum);
+                    worstTurn = std::max(worstTurn, std::abs(d) / spacing);
+                }
+                ++checked;
+            }
+            std::fprintf(stderr, "%-50s phi %.2e  (Re F: %.2e)\n", c.name.c_str(), worst, worstTurn);
+            if (!(worst < 5e-3 && worstTurn < 1e-3))
+                failures << QStringLiteral("%1: φ off by %2 of a line spacing (Re F: %3)")
+                                .arg(QString::fromStdString(c.name)).arg(worst).arg(worstTurn);
+        }
+        QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QStringLiteral("\n"))));
+        QVERIFY(checked > 9000);
     }
 
     void slowCornersMatchTheExactLinesPixelByPixel() {

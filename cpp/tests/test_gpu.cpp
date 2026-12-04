@@ -2,6 +2,8 @@
 // the two must stay in step (a slip in the shader — a wrong texel, a sign — shows here at once). Needs an OpenGL 3.3
 // context: on Windows the test runs on the real graphics card; where there is none (the offscreen test platform on
 // Linux) it is skipped. (On the server: DISPLAY=:99 QT_QPA_PLATFORM=xcb test_gpu, llvmpipe.)
+#include "plot/field_maps.h"
+#include "plot/field_render.h"
 #include "plot/stream_field.h"
 #include "plot/stream_gl.h"
 #include "plot/view.h"
@@ -275,6 +277,87 @@ private slots:
         renderer.release();
     }
 
+    void fieldLayersMatchTheCpuRenderer() {
+        // V2-07: the equipotential lines (frame B), the |V| / Cp bands and their edge lines — the GPU's picture against
+        // the CPU renderer (plot/field_render: the shader's C++ twin), every pixel's colour, at 100 % and 125 %
+        if (!ready_)
+            QSKIP("no OpenGL 3.3 here (offscreen test platform)");
+        using T = ElementType;
+        const physics::Scene lifting{make(T::Uniform, {{"V", 1.0}}), make(T::Doublet, {{"mu", 1.0}}),
+                                     make(T::Vortex, {{"Gamma", -2.0}})};
+        const physics::Scene half{make(T::Uniform, {{"V", 1.0}, {"alpha", 20.0}}), make(T::Source, {{"m", 2.0}})};
+        const physics::Scene corner90{make(T::Source, {{"m", 2.0}, {"x0", 1.0}, {"y0", 1.0}}),
+                                      make(T::Wall, {{"theta_w", 0.0}, {"side", 0}}),
+                                      make(T::Wall, {{"theta_w", 90.0}, {"side", 1}})};
+        const physics::Scene channel{make(T::Uniform, {{"V", 1.0}}), make(T::Vortex, {{"Gamma", 2.0}, {"x0", 0.3}, {"y0", 0.2}}),
+                                     make(T::Source, {{"m", 0.5}, {"x0", -1.0}, {"y0", -0.3}}),
+                                     make(T::Wall, {{"yw", -1.0}, {"side", 0}}), make(T::Wall, {{"yw", 1.0}, {"side", 1}})};
+        const physics::Scene wedge{make(T::Sector, {{"V", -0.7}, {"x0", 0.5}, {"theta1", 20.0}, {"theta2", 50.0}})};
+        const physics::Scene vortexWall{make(T::Vortex, {{"Gamma", 2.0}, {"y0", 1.0}}), make(T::Wall, {{"side", 0}})};
+        const std::vector<std::pair<physics::Scene, Rect>> views{
+            {lifting, fitRange(lifting)}, {lifting, Rect{0.6, 0.62, 0.35, 0.362}}, {half, fitRange(half)},
+            {corner90, fitRange(corner90)}, {corner90, Rect{-0.0117, 0.0393, -0.0004, 0.0236}},
+            {channel, fitRange(channel)}, {wedge, fitRange(wedge)}, {vortexWall, Rect{-5.4, 5.4, -1.5, 3.5}}};
+        const std::vector<FieldLayers> layerSets{{false, true, MapKind::None}, {true, true, MapKind::Speed},
+                                                 {true, false, MapKind::Cp}, {false, false, MapKind::Speed}};
+        const std::vector<Rgb> speedStops{parseHex("#F6F0E2"), parseHex("#E9D5B0"), parseHex("#D9A877"),
+                                          parseHex("#B9714A"), parseHex("#8A4530")};
+        const std::array<Rgb, 3> cpColours{parseHex("#4E7FA8"), parseHex("#F6F0E2"), parseHex("#B8432F")};
+        FieldStyle style;
+        style.streamline = {0.2f, 0.25f, 0.4f};
+        style.equipotential = {0.55f, 0.42f, 0.27f};
+        style.mapLine = {0.3f, 0.25f, 0.2f};
+        StreamRenderer renderer;
+        QString error;
+        QVERIFY2(renderer.init(error), qPrintable(error));
+        QOpenGLExtraFunctions *gl = ctx_.extraFunctions();
+        int runs = 0, worst = 0;
+        for (float dpr : {1.0f, 1.25f}) {
+            const int W = int(std::lround(360 * dpr)), H = int(std::lround(220 * dpr));
+            QOpenGLFramebufferObjectFormat ff;
+            ff.setInternalTextureFormat(GL_RGBA32F);
+            QOpenGLFramebufferObject fbo(W, H, ff);
+            for (const auto &[scene, rect] : views)
+                for (const FieldLayers &layers : layerSets) {
+                    View v;
+                    v.setPixelSize(360, 220);
+                    v.setTarget(rect);
+                    StreamSettings st;
+                    st.density = 2.0;
+                    const physics::ImageSystem sys = physics::buildImageSystem(scene);
+                    const MapBands bands = mapBands(layers.map, scene, sys, v, speedStops, cpColours);
+                    const FieldFrame f = prepareField(scene, sys, v, st, layers, bands);
+                    if (!f.any())
+                        continue;
+                    fbo.bind();
+                    gl->glViewport(0, 0, W, H);
+                    gl->glClearColor(0, 0, 0, 0);
+                    gl->glClear(GL_COLOR_BUFFER_BIT);
+                    renderer.draw(f, style, 0, 0, 360.0f, 220.0f, dpr);
+                    std::vector<float> gpu(size_t(W) * H * 4);
+                    gl->glReadPixels(0, 0, W, H, GL_RGBA, GL_FLOAT, gpu.data());
+                    fbo.release();
+                    const std::vector<float> cpu = renderField(f, style, W, H, 360.0f, 220.0f, dpr, 2);
+                    int bad = 0;
+                    for (size_t k = 0; k < size_t(W) * H; ++k) {
+                        float d = 0;
+                        for (int c = 0; c < 4; ++c)
+                            d = std::max(d, std::abs(gpu[k * 4 + size_t(c)] - cpu[k * 4 + size_t(c)]));
+                        bad += d > 0.25f ? 1 : 0;
+                    }
+                    worst = std::max(worst, bad);
+                    ++runs;
+                    QVERIFY2(bad <= W * H / 1000,
+                             qPrintable(QStringLiteral("view [%1, %2] layers %3%4%5 at %6: %7 pixels differ")
+                                            .arg(rect.x0).arg(rect.x1).arg(layers.streamlines).arg(layers.equipotentials)
+                                            .arg(int(layers.map)).arg(dpr).arg(bad)));
+                }
+        }
+        std::fprintf(stderr, "test_gpu: field layers: %d pictures, worst %d pixels differ\n", runs, worst);
+        QVERIFY(runs >= 50);
+        renderer.release();
+    }
+
     void dynamicResolutionDrawsTheSameLines() {
         // half the resolution, stretched: the same lines, a little softer (compared with the sharp twin, loosely)
         if (!ready_)
@@ -298,7 +381,11 @@ private slots:
         fbo.bind();
         gl->glClearColor(0, 0, 0, 0);
         gl->glClear(GL_COLOR_BUFFER_BIT);
-        renderer.drawScaled(f, 0, 0, W, H, float(W), float(H), 1.0f, QColor(255, 255, 255), 0.5f, fbo.handle());
+        FieldFrame lines;
+        lines.psi = f;
+        FieldStyle white;
+        white.streamline = {1.0f, 1.0f, 1.0f};
+        renderer.drawScaled(lines, white, 0, 0, W, H, float(W), float(H), 1.0f, 0.5f, fbo.handle());
         std::vector<float> rgba(size_t(W) * H * 4);
         gl->glReadPixels(0, 0, W, H, GL_RGBA, GL_FLOAT, rgba.data());
         fbo.release();

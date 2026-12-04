@@ -68,15 +68,53 @@ double sourceCutAngle(const physics::Scene &elements, size_t index) {
     return angle;
 }
 
-StreamFrame prepareStream(const physics::Scene &elements, const View &view, const StreamSettings &settings) {
-    return prepareStream(elements, physics::buildImageSystem(elements), view, settings);
+physics::ImageSystem quarterTurn(const physics::ImageSystem &s) {
+    physics::ImageSystem out = s;
+    for (physics::Flow &fl : out.flows) {
+        Element &e = fl.e;
+        const Element was = e;
+        switch (was.type) {
+        case ElementType::Source:                    // i · (m / 2π) log z = −i (−m) / 2π log z: a vortex Γ = −m
+            e = Element::make(ElementType::Vortex);
+            e.enabled = was.enabled;
+            e.v[1] = was.v[1];
+            e.v[2] = was.v[2];
+            e.v[physics::P::VX_GAMMA] = -was.v[physics::P::S_M];
+            break;
+        case ElementType::Vortex:                    // i · (−i Γ / 2π) log z = (Γ / 2π) log z: a source m = Γ
+            e = Element::make(ElementType::Source);
+            e.enabled = was.enabled;
+            e.v[1] = was.v[1];
+            e.v[2] = was.v[2];
+            e.v[physics::P::S_M] = was.v[physics::P::VX_GAMMA];
+            break;
+        case ElementType::Doublet:                   // i A / z: δ + 90°
+            e.v[physics::P::D_DELTA] = was.v[physics::P::D_DELTA] + 90.0;
+            break;
+        case ElementType::Uniform:                   // i V e^{−iα} z = V e^{−i(α − 90°)} z
+            e.v[physics::P::U_ALPHA] = was.v[physics::P::U_ALPHA] - 90.0;
+            break;
+        default:                                     // a sector: its records carry the quarter turn (a phase)
+            break;
+        }
+    }
+    return out;
 }
 
-StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSystem &system, const View &view,
-                          const StreamSettings &settings) {
+StreamFrame prepareStream(const physics::Scene &elements, const View &view, const StreamSettings &settings,
+                          StreamPart part) {
+    return prepareStream(elements, physics::buildImageSystem(elements), view, settings, part);
+}
+
+StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSystem &original, const View &view,
+                          const StreamSettings &settings, StreamPart part) {
     StreamFrame f;
-    if (system.flows.empty())
+    if (original.flows.empty())
         return f;
+    // φ of the flow F is ψ of the flow i·F (V2-07): the same machinery draws the equipotential lines
+    const bool phi = part == StreamPart::Phi;
+    const physics::ImageSystem turned = phi ? quarterTurn(original) : physics::ImageSystem{};
+    const physics::ImageSystem &system = phi ? turned : original;
     const Rect r = view.shown();
     const double upp = view.unitsPerPixel();
     const double W = view.pixelWidth(), H = view.pixelHeight();
@@ -268,11 +306,13 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
             t[9] = float(rot.imag());
             t[10] = float(thc);
             t[11] = float(std::log(n * std::abs(V)) - std::log(N));
+            t[14] = phi ? 0.0f : 1.0f;                   // e^{i·phase}: i for i·F (φ), 1 for F
+            t[15] = phi ? 1.0f : 0.0f;
             if (isFar) {
                 const double rc = std::abs(d);
                 const cplx Fc = (V < 0 ? -1.0 : 1.0)
                                 * std::exp(std::log(std::abs(V)) - std::log(N) + n * std::log(rc))
-                                * std::exp(cplx(0, n * thc));
+                                * std::exp(cplx(0, n * thc)) * (phi ? cplx(0.0, 1.0) : cplx(1.0, 0.0));
                 t[12] = float(Fc.real());
                 t[13] = float(Fc.imag());
                 psiG += dd(Fc.imag());
@@ -810,10 +850,10 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
                 const v2 zh = mul(zeta, v2{cosF(hb), -sinF(hb)});
                 th = atanF(zh.y, zh.x) + hb;
                 logr = logF(len(zeta));
-                psi = sgn * expF(logV + n * logr) * sinF(n * th);
+                psi = sgn * expF(logV + n * logr) * (sinF(n * th) * t[14] + cosF(n * th) * t[15]);
             }
             const float mag = sgn * expF(logNV + (n - 1.0f) * logr);
-            w = mul(rot, v2{mag * cosF((n - 1.0f) * th), mag * sinF((n - 1.0f) * th)});
+            w = mul(v2{t[14], t[15]}, mul(rot, v2{mag * cosF((n - 1.0f) * th), mag * sinF((n - 1.0f) * th)}));
             if (th < -1e-6f || th > beta + 1e-6f)
                 out.fluid = false;
         } else if (type >= ST_ROW_SOURCE && type <= ST_ROW_DOUBLET) {
@@ -865,13 +905,14 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
     return out;
 }
 
-StreamProbe streamProbe(const StreamFrame &f, float px, float py, float dpr) {
+StreamProbe streamProbe(const StreamFrame &f, float px, float py, float dpr, float speedOf) {
     StreamProbe r;
     r.pixel = streamPixel(f, px, py);
     const StreamPixel &s = r.pixel;
+    r.speed = std::sqrt(s.wx * s.wx + s.wy * s.wy);
     if (!s.fluid)
         return r;
-    const float speed = std::sqrt(s.wx * s.wx + s.wy * s.wy);
+    const float speed = speedOf >= 0.0f ? speedOf : r.speed;     // (φ lines: the speed of frame A, as the shader)
     const float sp = std::max(speed, f.slowFloor);
     const float lev = std::log2(f.sminPx * f.upp * sp / f.q) - f.base;
     const float l0 = std::floor(lev);
@@ -899,8 +940,11 @@ StreamProbe streamProbe(const StreamFrame &f, float px, float py, float dpr) {
             r1 = v2_ - s1 * std::floor(v2_ / s1);
         }
     }
+    r.r1 = r1;
+    r.frac = frac;
     const float dEven = std::min(r1, s1 - r1), dOdd = std::abs(r1 - 0.5f * s1);
     const float toPx = dpr / (std::max(speed, 1e-30f) * f.upp);   // device pixels per unit of ψ / N
+    r.toPx = toPx;
     const float lw = f.lineWidthPx * dpr;
     const float covE = std::clamp(0.5f * lw + 0.5f - dEven * toPx, 0.0f, 1.0f);
     const float g = std::clamp((frac - 0.35f) / 0.65f, 0.0f, 1.0f);

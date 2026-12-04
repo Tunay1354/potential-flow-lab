@@ -3,6 +3,8 @@
 #include "model/json.h"
 #include "model/scene_file.h"
 #include "physics/validation.h"
+#include "plot/field_maps.h"
+#include "theme/theme.h"
 #include "plot/ticks.h"
 #include "plot/view.h"
 #include "plot/wall_geometry.h"
@@ -201,6 +203,67 @@ void compareView(const Value &view, Report &r) {
             fail(walls, name + ": number of walls / sectors");
     }
     r.parts.push_back(walls);
+}
+
+// V2-07: the colour maps' bands (1.x contours.py) — nice_step, speed_bands, cp_bands with both themes' colours
+void compareMaps(const Value &data, Report &r) {
+    Comparison c;
+    c.what = "Colour maps: band edges and colours (|V|, Cp)";
+    double worst = 0.0;
+    for (const Value &st : arr(data, "steps")) {
+        const double got = plot::niceStep(st.find("span")->number, int(st.find("count")->number));
+        const double want = st.find("step")->number;
+        ++c.checked;
+        const double d = std::abs(got - want) / std::max(std::abs(want), 1e-300);
+        worst = std::max(worst, d);
+        if (!(d <= 1e-12))
+            fail(c, "nice_step(" + sci(st.find("span")->number) + ") = " + sci(got) + ", 1.x " + sci(want));
+    }
+    auto number = [](const Value &v) -> double {
+        if (v.kind == Value::Kind::String)
+            return v.text == "inf" ? double(INFINITY) : v.text == "-inf" ? -double(INFINITY) : double(NAN);
+        return v.number;
+    };
+    for (const Value &cs : arr(data, "cases")) {
+        const std::string theme = cs.find("theme")->text;
+        std::vector<double> speed;
+        for (const Value &v : arr(cs, "speed"))
+            speed.push_back(number(v));
+        const double vref = cs.find("vref")->number;
+        std::vector<double> cp;
+        for (double sp : speed)
+            cp.push_back(1.0 - (sp / vref) * (sp / vref));
+        // the colours from the C++ theme (generated from 1.x's app/theme.py: "map_speed.0" …)
+        const Theme &th = theme == "dark" ? Theme::dark() : Theme::light();
+        auto stop = [&](const char *key, int i) {
+            const QColor q = th.color(QStringLiteral("%1.%2").arg(QLatin1String(key)).arg(i));
+            return plot::Rgb{q.red(), q.green(), q.blue()};
+        };
+        std::vector<plot::Rgb> speedStops;
+        for (int i = 0; i < 5; ++i)
+            speedStops.push_back(stop("map_speed", i));
+        const std::array<plot::Rgb, 3> cpColours{stop("map_cp", 0), stop("map_cp", 1), stop("map_cp", 2)};
+        for (int kind = 0; kind < 2; ++kind) {
+            const plot::Bands b = kind == 0 ? plot::speedBands(speed, speedStops) : plot::cpBands(cp, cpColours);
+            const auto &we = arr(cs, kind == 0 ? "speed_edges" : "cp_edges");
+            const auto &wc = arr(cs, kind == 0 ? "speed_colors" : "cp_colors");
+            ++c.checked;
+            bool same = b.edges.size() == we.size() && b.colours.size() == wc.size();
+            for (size_t k = 0; same && k < we.size(); ++k) {
+                const double d = std::abs(b.edges[k] - we[k].number) / std::max(1.0, std::abs(we[k].number));
+                worst = std::max(worst, d);
+                same = d <= 1e-12;
+            }
+            for (size_t k = 0; same && k < wc.size(); ++k)
+                for (size_t i = 0; i < 3; ++i)
+                    same = same && b.colours[k][i] == int((*wc[k].array)[i].number);
+            if (!same)
+                fail(c, theme + (kind == 0 ? " |V|" : " Cp") + " bands of " + std::to_string(speed.size()) + " values: "
+                            + std::to_string(b.edges.size()) + " edges, 1.x " + std::to_string(we.size()));
+        }
+    }
+    c.note = "largest difference " + sci(worst);
+    r.parts.push_back(c);
 }
 
 void compareImages(const Value &data, Report &r) {
@@ -421,6 +484,12 @@ Report compareWith1x() {
     if (!readJson("v206_images.json", images, r.error))
         return r;
     compareImages(images, r);
+
+    // ---- V2-07: the colour maps' bands
+    Value maps;
+    if (!readJson("v207_maps.json", maps, r.error))
+        return r;
+    compareMaps(maps, r);
     return r;
 }
 

@@ -1,5 +1,7 @@
 #include "plot/plot_widget.h"
 
+#include "plot/field_maps.h"
+#include "plot/field_render.h"
 #include "plot/frame_hud.h"
 #include "plot/grid.h"
 #include "plot/stream_field.h"
@@ -41,6 +43,8 @@ bool buildProgram(QOpenGLShaderProgram &prog, const char *fragment, QString &err
     return ok;
 }
 
+constexpr int BANDS_SETTLE_MS = 120;      // the colour map's bands: worked out again this long after the view stops
+constexpr double LEGEND_W = 92, LEGEND_H = 214, NOTE_W = 206, NOTE_H = 76;   // 1.x ColorLegend (the note: no link yet)
 constexpr double EDGE_ROOM_PX = 24.0;     // walls are cut this far outside the view (their ends never show)
 
 // pyqtgraph's symbols (ScatterPlotItem.Symbols), unit size, centred
@@ -95,6 +99,13 @@ PlotWidget::PlotWidget(QWidget *parent) : QOpenGLWidget(parent) {
         sharpFrame_ = true;
         update();
     });
+    bandsTimer_ = new QTimer(this);
+    bandsTimer_->setSingleShot(true);
+    bandsTimer_->setInterval(BANDS_SETTLE_MS);
+    connect(bandsTimer_, &QTimer::timeout, this, [this] {
+        refreshBands();
+        update();
+    });
     connect(this, &QOpenGLWidget::frameSwapped, this, [this] {
         if (continuous_)
             update();                      // next frame as soon as this one is on screen
@@ -136,6 +147,7 @@ void PlotWidget::applyTheme(const Theme &theme) {
     labelFont_ = makeFont("mono", fontSize("plot_label_size_pt"));
     hud_->applyTheme(theme);
     layoutAreas();
+    refreshBands();                            // (the bands' colours)
     update();
 }
 
@@ -145,6 +157,7 @@ void PlotWidget::setElements(const physics::Scene &elements) {
     images_ = physics::buildImageSystem(elements_);   // (once per scene: the streamlines of every frame use it)
     sceneLimits_ = sceneZoomLimits(elements_);
     updateLimits();
+    refreshBands();
     update();
 }
 
@@ -172,6 +185,8 @@ double PlotWidget::zoomVsFit() const {
 
 void PlotWidget::changed() {
     update();
+    if (map_ != MapKind::None)
+        bandsTimer_->start();
     emit viewChanged();
 }
 
@@ -359,11 +374,9 @@ void PlotWidget::paintGL() {
             captureStreams();                  // (Help → Save a GPU report: gpu_report.cpp)
         p.endNativePainting();
         paintOverlay(p);
-        if (!gpu_.ok) {
-            p.setPen(theme_->color("danger"));
-            p.drawText(data_, Qt::AlignCenter | Qt::TextWordWrap,
-                       QStringLiteral("This graphics card has no OpenGL 3.3: the grid cannot be drawn.\n") + gpu_.error);
-        }
+        if (!gpu_.ok)
+            drawOnCpu(p);
+        drawLegend(p);
     }
     meter_.add(t0, now());
 }
@@ -445,12 +458,14 @@ PlotWidget::GpuCheck PlotWidget::checkGpuAgainstCpu() {
         r.note = QStringLiteral("no OpenGL 3.3 streamline renderer here");
         return r;
     }
-    const StreamFrame f = prepareStream(elements_, images_, view_, streamSettings_);
+    // the layers that are on (V2-07: φ lines and colour maps too), every pixel's colour against the CPU renderer
+    const FieldFrame f = prepareField(elements_, images_, view_, streamSettings_, fieldLayers(), bands_);
     const int W = view_.pixelWidth(), H = view_.pixelHeight();
-    if (!f.draw || W <= 0 || H <= 0) {
-        r.note = QStringLiteral("no streamlines in this view");
+    if (!f.any() || W <= 0 || H <= 0) {
+        r.note = QStringLiteral("nothing drawn per pixel in this view");
         return r;
     }
+    const FieldStyle style = fieldStyle();
     makeCurrent();                                 // (this window's context: whatever state Qt's drawing left in it)
     QOpenGLFramebufferObjectFormat ff;
     ff.setInternalTextureFormat(GL_RGBA32F);
@@ -459,21 +474,21 @@ PlotWidget::GpuCheck PlotWidget::checkGpuAgainstCpu() {
     glViewport(0, 0, W, H);
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
-    streams_->draw(f, 0, 0, float(W), float(H), 1.0f, QColor(255, 255, 255));
+    streams_->draw(f, style, 0, 0, float(W), float(H), 1.0f);
     std::vector<float> rgba(size_t(W) * H * 4);
     glReadPixels(0, 0, W, H, GL_RGBA, GL_FLOAT, rgba.data());
     fbo.release();
     QOpenGLFramebufferObject::bindDefault();
     doneCurrent();
+    const std::vector<float> cpu = renderField(f, style, W, H, float(W), float(H), 1.0f);
     double sum = 0.0;
-    for (int row = 0; row < H; ++row)
-        for (int x = 0; x < W; ++x) {
-            const float gpu = rgba[(size_t(row) * W + x) * 4 + 3];
-            const float cpu = streamCoverage(f, x + 0.5f, float(H - 1 - row) + 0.5f, float(W), float(H), 1.0f);
-            const float d = std::abs(gpu - cpu);
-            sum += d;
-            r.differ += d > 0.25f ? 1 : 0;
-        }
+    for (size_t k = 0; k < size_t(W) * H; ++k) {
+        float d = 0;
+        for (int c = 0; c < 4; ++c)
+            d = std::max(d, std::abs(rgba[k * 4 + size_t(c)] - cpu[k * 4 + size_t(c)]));
+        sum += d;
+        r.differ += d > 0.25f ? 1 : 0;
+    }
     r.ran = true;
     r.pixels = W * H;
     r.meanDiff = sum / r.pixels;
@@ -481,12 +496,59 @@ PlotWidget::GpuCheck PlotWidget::checkGpuAgainstCpu() {
     return r;
 }
 
-void PlotWidget::drawStreamlines() {
-    if (!gpu_.ok || !showStreamlines_)
+FieldStyle PlotWidget::fieldStyle() const {
+    FieldStyle s;
+    if (!theme_)
+        return s;
+    auto rgb = [](const QColor &c) { return Rgbf{float(c.redF()), float(c.greenF()), float(c.blueF())}; };
+    s.streamline = rgb(theme_->color("streamline"));
+    s.equipotential = rgb(theme_->color("equipotential"));
+    s.mapLine = rgb(theme_->color("plot_axis"));
+    return s;
+}
+
+namespace {
+std::vector<Rgb> themeStops(const Theme &theme, const char *key) {   // "map_speed.0", "map_speed.1" …
+    std::vector<Rgb> out;
+    const QStringList keys = theme.keys();
+    for (int i = 0;; ++i) {
+        const QString k = QStringLiteral("%1.%2").arg(QLatin1String(key)).arg(i);
+        if (!keys.contains(k))
+            break;
+        const QColor c = theme.color(k);
+        out.push_back({c.red(), c.green(), c.blue()});
+    }
+    return out;
+}
+}  // namespace
+
+void PlotWidget::refreshBands() {
+    bands_ = {};
+    if (map_ == MapKind::None || !theme_)
         return;
-    const StreamFrame f = prepareStream(elements_, images_, view_, streamSettings_);
+    const std::vector<Rgb> speed = themeStops(*theme_, "map_speed"), cp = themeStops(*theme_, "map_cp");
+    if (speed.size() < 2 || cp.size() != 3)
+        return;
+    bands_ = plot::mapBands(map_, elements_, images_, view_, speed, {cp[0], cp[1], cp[2]});
+}
+
+void PlotWidget::setEquipotentialsShown(bool on) {
+    showPhi_ = on;
+    update();
+}
+
+void PlotWidget::setMap(MapKind kind) {
+    map_ = kind;
+    refreshBands();
+    update();
+}
+
+void PlotWidget::drawStreamlines() {
+    if (!gpu_.ok)
+        return;
+    const FieldFrame f = prepareField(elements_, images_, view_, streamSettings_, fieldLayers(), bands_);
     int vx, vy, vw, vh;
-    if (!f.draw || !dataViewport(vx, vy, vw, vh))
+    if (!f.any() || !dataViewport(vx, vy, vw, vh))
         return;
     // dynamic resolution: the GPU time of the last measured streamline pass decides this frame's scale; a still
     // plot gets one sharp frame (stillTimer_)
@@ -501,8 +563,8 @@ void PlotWidget::drawStreamlines() {
     const bool timing = timer_ && !timerBusy_;
     if (timing)
         timer_->begin();
-    streams_->drawScaled(f, vx, vy, vw, vh, float(data_.width()), float(data_.height()), float(devicePixelRatioF()),
-                         theme_->color("streamline"), scale, defaultFramebufferObject());
+    streams_->drawScaled(f, fieldStyle(), vx, vy, vw, vh, float(data_.width()), float(data_.height()),
+                         float(devicePixelRatioF()), scale, defaultFramebufferObject());
     if (timing) {
         timer_->end();
         timerBusy_ = true;
@@ -748,6 +810,101 @@ void PlotWidget::leaveEvent(QEvent *e) {
     mouse_.reset();
     emit cursorMoved();
     QOpenGLWidget::leaveEvent(e);
+}
+
+void PlotWidget::drawOnCpu(QPainter &p) {
+    // (V2-07: the shader's C++ twin, in threads. The grid needs OpenGL; the full fallback comes with V2-20.)
+    const qreal dpr = devicePixelRatioF();
+    const int W = int(std::lround(data_.width() * dpr)), H = int(std::lround(data_.height() * dpr));
+    const FieldFrame f = prepareField(elements_, images_, view_, streamSettings_, fieldLayers(), bands_);
+    if (f.any() && W > 0 && H > 0) {
+        const std::vector<float> rgba = renderField(f, fieldStyle(), W, H, float(data_.width()), float(data_.height()),
+                                                    float(dpr));
+        QImage img(W, H, QImage::Format_RGBA8888_Premultiplied);
+        for (int row = 0; row < H; ++row) {
+            uchar *line = img.scanLine(H - 1 - row);
+            for (int x = 0; x < W * 4; ++x)
+                line[x] = uchar(std::clamp(int(std::lround(rgba[size_t(row) * W * 4 + size_t(x)] * 255.0f)), 0, 255));
+        }
+        img.setDevicePixelRatio(dpr);
+        p.drawImage(data_.topLeft(), img);
+    }
+    p.setPen(theme_->color("danger"));
+    p.drawText(data_.adjusted(8, 8, -8, -8), Qt::AlignBottom | Qt::AlignLeft | Qt::TextWordWrap,
+               QStringLiteral("No OpenGL 3.3 here: the lines are drawn by the processor (slower), no grid. ")
+                   + gpu_.error);
+}
+
+namespace {
+QString legendLabel(double v) {                // 1.x legend._label
+    if (std::abs(v) < 1e-12)
+        return QStringLiteral("0");
+    QString s = std::abs(v) >= 1e-3 ? QString::asprintf("%.3g", v) : QString::asprintf("%.1e", v);
+    return s.replace(QLatin1Char('-'), QChar(0x2212));
+}
+}  // namespace
+
+void PlotWidget::drawLegend(QPainter &p) {
+    if (map_ == MapKind::None || !theme_)
+        return;
+    const QFont mono = makeFont("mono", fontSize("mono_size_pt") - 1.5);
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, false);
+    if (bands_.noReference) {                  // Cp without V∞: a note instead of the bands (1.x set_note)
+        const QRectF card(data_.right() - 12 - NOTE_W, data_.top() + 12, NOTE_W, NOTE_H);
+        p.setPen(QPen(theme_->color("accent"), 1));
+        p.setBrush(theme_->color("panel_bg"));
+        p.drawRect(card.adjusted(0.5, 0.5, -0.5, -0.5));
+        p.setFont(mono);
+        p.setPen(theme_->color("text"));
+        p.drawText(QRectF(card.left() + 10, card.top() + 6, NOTE_W - 20, 16), Qt::AlignLeft | Qt::AlignVCenter,
+                   QStringLiteral("Cp"));
+        p.setFont(makeFont("families", fontSize("size_pt") - 1.5));
+        p.drawText(QRectF(card.left() + 10, card.top() + 24, NOTE_W - 20, NOTE_H - 30),
+                   Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
+                   QStringLiteral("Cp = 1 − (V / V∞)² needs a reference speed. This scene has no uniform flow (V∞)."));
+        p.restore();
+        return;
+    }
+    if (!bands_.valid()) {
+        p.restore();
+        return;
+    }
+    const QRectF card(data_.right() - 12 - LEGEND_W, data_.top() + 12, LEGEND_W, LEGEND_H);
+    p.setPen(QPen(theme_->color("border"), 1));
+    p.setBrush(theme_->color("panel_bg"));
+    p.drawRect(card.adjusted(0.5, 0.5, -0.5, -0.5));
+    p.setFont(mono);
+    p.setPen(theme_->color("text"));
+    p.drawText(QRectF(card.left() + 8, card.top() + 5, LEGEND_W - 12, 16), Qt::AlignLeft | Qt::AlignVCenter,
+               map_ == MapKind::Cp ? QStringLiteral("Cp") : QStringLiteral("|V|  [m/s]"));
+    const double top = card.top() + 26.0, bottom = card.top() + LEGEND_H - 10.0, x0 = card.left() + 10.0, bw = 14.0;
+    const auto &colours = bands_.bands.colours;
+    const auto &edges = bands_.bands.edges;
+    const int n = int(colours.size());
+    const double hb = (bottom - top) / n;
+    for (int k = 0; k < n; ++k) {             // the highest value on top
+        const double y = bottom - (k + 1) * hb;
+        const Rgb &c = colours[size_t(k)];
+        p.fillRect(QRectF(x0, y, bw, hb + 0.5), QColor(c[0], c[1], c[2]));
+    }
+    p.setPen(QPen(theme_->color("border"), 1));
+    p.setBrush(Qt::NoBrush);
+    p.drawRect(QRectF(x0, top, bw, bottom - top));
+    const int every = std::max(1, int(std::ceil((n + 1) / 7.0)));   // at most ~7 labels
+    std::vector<int> shown;
+    for (int k = 0; k < int(edges.size()); k += every)
+        shown.push_back(k);
+    if (shown.back() != int(edges.size()) - 1)
+        shown.back() = int(edges.size()) - 1;  // always the top value, never two crowded
+    p.setPen(theme_->color("text"));
+    for (int k : shown) {
+        const double y = bottom - k * hb;
+        p.drawLine(QPointF(x0 + bw, y), QPointF(x0 + bw + 4, y));
+        p.drawText(QRectF(x0 + bw + 7, y - 7, LEGEND_W - 10 - bw - 9, 14), Qt::AlignLeft | Qt::AlignVCenter,
+                   legendLabel(edges[size_t(k)]));
+    }
+    p.restore();
 }
 
 }  // namespace flowy::plot

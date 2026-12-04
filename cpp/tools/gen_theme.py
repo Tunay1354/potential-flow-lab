@@ -41,6 +41,9 @@ def render() -> str:
         for k, v in pal.items():
             if isinstance(v, str):
                 lines.append(f"    {{{cpp_string(k)}, {cpp_string(v)}}},")
+            elif isinstance(v, (list, tuple)) and all(isinstance(x, str) for x in v):
+                for i, x in enumerate(v):                 # colour lists (map_speed …): "key.0", "key.1" …
+                    lines.append(f"    {{{cpp_string(f'{k}.{i}')}, {cpp_string(x)}}},")
         lines.append("};")
         lines.append("")
     lines.append("inline const FontFamilies FONT_FAMILIES[] = {")

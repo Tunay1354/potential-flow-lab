@@ -200,7 +200,11 @@ void PlotWidget::captureStreams() {
         gl->glViewport(0, 0, c.fullW, c.fullH);
         gl->glClearColor(0, 0, 0, 0);
         gl->glClear(GL_COLOR_BUFFER_BIT);
-        streams_->drawScaled(c.f, c.vx, c.vy, c.vw, c.vh, c.areaW, c.areaH, c.dpr, white, 1.0f, ms.handle());
+        FieldFrame lines;
+        lines.psi = c.f;
+        FieldStyle style;
+        style.streamline = {1.0f, 1.0f, 1.0f};
+        streams_->drawScaled(lines, style, c.vx, c.vy, c.vw, c.vh, c.areaW, c.areaH, c.dpr, 1.0f, ms.handle());
         gl->glBindFramebuffer(GL_READ_FRAMEBUFFER, ms.handle());
         gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolve.handle());
         gl->glBlitFramebuffer(0, 0, c.fullW, c.fullH, 0, 0, c.fullW, c.fullH, GL_COLOR_BUFFER_BIT, GL_NEAREST);
