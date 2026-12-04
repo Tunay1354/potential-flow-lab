@@ -1,5 +1,7 @@
 #include "physics/bodies.h"
 
+#include "physics/numpy_sum.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -380,13 +382,6 @@ void bridge(std::vector<int> &side, const std::vector<double> &s, double gap) {
     }
 }
 
-double length(const std::vector<cplx> &z) {
-    double L = 0;
-    for (size_t k = 1; k < z.size(); ++k)
-        L += std::abs(z[k] - z[k - 1]);
-    return L;
-}
-
 }  // namespace
 
 std::vector<SurfacePiece> surfacePieces(const BodyMap &map, const std::vector<std::vector<cplx>> &lines) {
@@ -431,7 +426,7 @@ std::vector<SurfacePiece> surfacePieces(const BodyMap &map, const std::vector<st
         }
     }
     std::stable_sort(pieces.begin(), pieces.end(),
-                     [](const SurfacePiece &a, const SurfacePiece &b) { return length(a.pts) > length(b.pts); });
+                     [](const SurfacePiece &a, const SurfacePiece &b) { return npLength(a.pts) > npLength(b.pts); });
     std::vector<SurfacePiece> kept;
     const double tol = 2.0 * probe;
     for (SurfacePiece &p : pieces) {

@@ -22,6 +22,10 @@ v208_stagnation.json — V2-08: stagnation points (kinds) and dividing streamlin
 v210_bodies.json  — V2-10: the Solid bodies (physics/bodies.py: body_map as the 1.x layer calls it — the view's
                      cells, the dividing streamlines and branches into bodies of 3× the view, the whole scene's
                      coarse map as the hint; surface_pieces) for presets and random scenes with a free stream.
+v211_surface.json — V2-11: body surfaces (physics/surface.py: body_surfaces, pressure_force, cylinder_cp,
+                     rotate_to_theta0), wall surfaces over the Fit view; particles (particles.py: typical_speed,
+                     time_scale, travel_times along the dividing streamlines, nice_top) and one step of
+                     kernel.advect_particles for particles that do not start again.
 v207_maps.json    — V2-07: the colour maps' bands (app/canvas/contours.py: nice_step, speed_bands, cp_bands with the
                      themes' colours) for random |V| / Cp samples and edge cases.
 """
@@ -713,13 +717,131 @@ def bodies_golden():
     return {"cases": cases}
 
 
+def _cl(z):
+    return [float(np.real(z)), float(np.imag(z))]
+
+
+def surface_golden():
+    from types import SimpleNamespace
+    from app.canvas.canvas import PlotCanvas
+    from physics import kernel
+    from physics.field import active, reference_speed
+    from physics.origin import has_free_stream
+    from physics.particles import nice_top, time_scale, travel_times, typical_speed
+    from physics.stagnation import flow_features
+    from physics.surface import (body_surfaces, cylinder_cp, free_stream_angle, pressure_force, rotate_to_theta0,
+                                 wall_surfaces)
+    rng = random.Random(SEED + 11)
+    scenes = []
+    for folder in sorted(os.listdir(os.path.join(ROOT, "presets"))):
+        for fn in sorted(os.listdir(os.path.join(ROOT, "presets", folder))):
+            doc = scene_file.load_scene(os.path.join(ROOT, "presets", folder, fn))
+            scenes.append((f"{folder}/{fn}", doc.elements))
+    for k in range(40):
+        scenes.append((f"random body {k}", random_body_scene(rng)))
+    for k in range(10):
+        scenes.append((f"random walls {k}", random_check_scene(rng)))
+    bodies, walls, parts = [], [], []
+    for name, els in scenes:
+        act = active(els)
+        ns = SimpleNamespace(elements=els)
+        (x0, x1), (y0, y1) = PlotCanvas.fit_range(ns)
+        base = {"name": name, "elements": [el_json(e) for e in els]}
+        vref = reference_speed(act)
+        alpha = free_stream_angle(act)
+        if has_free_stream(act):
+            out = []
+            from physics.surface import _groups
+            stag, reach = [], 0.0                      # (the stagnation points: where two copies of a surface differ)
+            for gbox, gsizes in _groups(act):
+                gL = max(gbox[1] - gbox[0], gbox[3] - gbox[2])
+                gscale = min(gL, 8.0 * max(gsizes))
+                stag += [_cl(p.z) for p in flow_features(act, gbox, scale=gscale).points]
+                reach = max(reach, 0.015 * gscale)
+            for srf in body_surfaces(act):
+                # where the outline starts is 1.x's choice between two pieces of the same length (a symmetric body):
+                # the C++ side is checked against the curve itself (every 4th point), not point by point
+                n = srf.z.size
+                item = {"name": srf.name, "closed": bool(srf.closed), "n": int(n), "length": float(srf.s[-1]),
+                        "center": _cl(srf.center), "gamma": float(srf.gamma), "alone": bool(srf.alone),
+                        "note": srf.note, "inside": len(srf.inside),
+                        "pts": [_cl(z) for z in srf.z[::4]] + [_cl(srf.z[-1])]}
+                if vref:
+                    cp = srf.cp(vref)
+                    item["cp_range"] = [float(np.nanmin(cp)), float(np.nanmax(cp))]
+                f = pressure_force(srf, act, vref)
+                if f is not None:
+                    item["force"] = [f.fx, f.fy, f.lift, f.drag, f.kj_lift]
+                item["cylinder"] = cylinder_cp(act, srf) is not None
+                if srf.closed:
+                    r = rotate_to_theta0(srf, alpha)
+                    item["theta0"] = _cl(r.z[0])
+                out.append(item)
+            bodies.append(dict(base, vref=vref, alpha=alpha, surfaces=out, stag=stag, reach=reach))
+        if any(e.TYPE in ("wall", "sector") for e in act):
+            out = []
+            for srf in wall_surfaces(act, ((x0, x1), (y0, y1))):
+                n = srf.z.size
+                idx = [0, n // 2, n - 1]
+                out.append({"name": srf.name, "n": int(n), "s": [float(srf.s[0]), float(srf.s[-1])],
+                            "idx": idx, "z": [_cl(srf.z[i]) for i in idx], "vel": [_cl(srf.vel[i]) for i in idx]})
+            walls.append(dict(base, view=[x0, x1, y0, y1], surfaces=out))
+        # particles: the typical speed, the time scale, travel times along the dividing streamlines, one step
+        from physics.images import resolve
+        flows = resolve(act)
+        box = (x0, x1, y0, y1)
+        v_typ = typical_speed(act, flows, box)
+        item = dict(base, box=list(box), v_typ=v_typ, time_scale=time_scale(box, v_typ, 1.7),
+                    nice_top=[nice_top(v) for v in (v_typ, 0.0, 3.2e-4, 7.77, 251.0)])
+        if flows:
+            feats = flow_features(act, (x0 - (x1 - x0), x1 + (x1 - x0), y0 - (y1 - y0), y1 + (y1 - y0)),
+                                  scale=max(x1 - x0, y1 - y0))
+            lines = [ln[::6] for ln in feats.dividing[:4]]           # (every 6th point: the golden file stays small)
+            step = (x1 - x0) / 200.0
+            a, b, tau, sp = travel_times(lines, act, step, 1e-3 * max(v_typ, 1e-9))
+            item["lines"] = [[_cl(complex(*p)) for p in ln] for ln in lines]
+            item["travel"] = {"step": step, "floor": 1e-3 * max(v_typ, 1e-9), "count": int(a.size),
+                              "idx": [int(i) for i in np.linspace(0, max(a.size - 1, 0), 7).astype(int)] if a.size else [],
+                              }
+            item["travel"]["tau"] = [float(tau[i]) for i in item["travel"]["idx"]]
+            item["travel"]["speed"] = [float(sp[i]) for i in item["travel"]["idx"]]
+            item["travel"]["a"] = [_cl(a[i]) for i in item["travel"]["idx"]]
+            compiled = kernel.compile_scene(act, flows)
+            if compiled is not None:
+                F, R, W = compiled
+                prng = np.random.default_rng(rng.randrange(1 << 30))
+                pos = prng.uniform(x0, x1, 60) + 1j * prng.uniform(y0, y1, 60)
+                age = prng.uniform(0.0, 6.0, 60)
+                start, age0 = pos.copy(), age.copy()
+                speed = np.zeros(60)
+                fresh = np.zeros(60, bool)
+                sing = np.array(field.singular_points(act), dtype=complex)
+                width = x1 - x0
+                dt = 0.02 * time_scale(box, v_typ, 1.0) if v_typ > 0 else 0.0
+                kernel.advect_particles(pos, age, speed, fresh, F, R, W, sing, width / 150, dt, 0.02, width / 300,
+                                        16, x0, x1, y0, y1, 6.0)
+                item["advect"] = {"dt": dt, "start": [_cl(z) for z in start], "age": [float(v) for v in age0],
+                                  "fresh": [bool(f) for f in fresh], "end": [_cl(z) for z in pos],
+                                  "speed": [float(v) for v in speed]}
+        parts.append(item)
+    def finite(x):                                        # (NaN / inf → null: a point on a singular point …)
+        if isinstance(x, float):
+            return x if math.isfinite(x) else None
+        if isinstance(x, list):
+            return [finite(v) for v in x]
+        if isinstance(x, dict):
+            return {k: finite(v) for k, v in x.items()}
+        return x
+    return finite({"bodies": bodies, "walls": walls, "particles": parts})
+
+
 def render() -> dict:
     """{file name: text} of every golden file."""
     out = {}
     for fname, data in (("v203_physics.json", physics_golden()), ("v203_files.json", file_cases()),
                         ("v204_view.json", view_golden()), ("v206_images.json", images_golden()),
                         ("v207_maps.json", maps_golden()), ("v208_stagnation.json", stagnation_golden()),
-                        ("v210_bodies.json", bodies_golden())):
+                        ("v210_bodies.json", bodies_golden()), ("v211_surface.json", surface_golden())):
         out[fname] = json.dumps(data, ensure_ascii=False, indent=0, allow_nan=False) + "\n"
     return out
 

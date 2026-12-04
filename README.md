@@ -40,13 +40,13 @@ legend da her pikselde; streamline'larda **yön okları** (pan'de kaymıyor, zoo
 hesaplanıyor), **Solid bodies** (body'lerin içi dolu + taralı, kenarı yüzey boyunca), preset seçici, STREAMLINES (Show, Density, Line width, Direction arrows, Arrow density), LAYERS (All dividing streamlines, Stagnation
 points, φ, \|V\|, Cp, Solid bodies), sahnenin elemanları + scene
 check + wall images, **View → Frame rate**: ekranın yenileme hızı (vsync) / Unlimited. Komut satırı: `Flowy [sahne.pflow] [--theme dark] [--fps unlimited] [--fps-meter]
-[--view x0,x1,y0,y1] [--density D] [--benchmark DOSYA [--seconds S] [--quit]] [--screenshot DOSYA] [--gpu-check] [--gpu-report KLASÖR] [--layers streamlines,arrows,phi,speed|cp,stagnation,dividing,bodies]`.
+[--view x0,x1,y0,y1] [--density D] [--benchmark DOSYA [--seconds S] [--quit]] [--screenshot DOSYA] [--gpu-check] [--gpu-report KLASÖR] [--layers streamlines,arrows,phi,speed|cp,stagnation,dividing,bodies] [--selftest]`.
 
 | Klasör / dosya | İçerik |
 |---|---|
 | `cpp/CMakeLists.txt`, `cpp/CMakePresets.json` | C++ projesi; `windows-dev` (onun PC'si), `linux-dev` (sunucu), `windows-ci` |
 | `cpp/src/` | `main.cpp`, `app_info.h` (isim / sürüm), `theme/` (renkler, fontlar, boyutlar, eleman sembolleri), `chrome/` (header), `window/` (pencere; `window_host` = Frame rate değişince pencereyi yeniden kurar) |
-| `cpp/src/physics/` (V2-08, V2-10) | `tracer` (1.x free_trace: RK4 + durma kuralları), `origin` (akışkan nereden geliyor = body'nin tanımı), `stagnation` (Newton, türler, dividing streamline'lar), `bodies` (1.x body_map, surface_pieces) |
+| `cpp/src/physics/` (V2-08 … V2-11) | `tracer` (1.x free_trace: RK4 + durma kuralları), `origin` (akışkan nereden geliyor = body'nin tanımı), `stagnation` (Newton, türler, dividing streamline'lar), `bodies` (1.x body_map, surface_pieces), `surface` (body / wall yüzeyleri, Cp, pressure force, Kutta–Joukowski), `particles` (parçacıklar, travel times), `numpy_sum.h` (NumPy'nin toplama sırası) |
 | `cpp/src/plot/` | plot motoru: `view` (görünüm double'da, Fit, zoom limitleri), `ticks` (pyqtgraph eksenleri), `grid` (shader'daki data grid), `wall_geometry` (1.x `app/geometry.py`), `frame_meter` + `frame_hud` (F3), `stream_field` (streamline'ların CPU tarafı + shader'ın C++ ikizi; φ çizgileri = i·F'nin ψ'si, `quarterTurn`), `field_maps` (\|V\| / Cp bantları, 1.x `contours.py`), `field_render` (bir karenin bütün piksel katmanları + CPU renderer), `stream_gl` (hepsini GPU'da çizen geçiş), `body_shapes` (Solid bodies'in dolgusu ve kenarı), `gpu_report` (Help → Save a GPU report), `plot_widget` (OpenGL: her kare baştan) |
 | `cpp/shaders/` | GPU programları (GLSL): `fullscreen.vert`, `grid.frag`, `streamlines.frag`, `upscale.frag` (dynamic resolution) — programın içine gömülür |
 | `cpp/src/physics/` | elemanlar, method of images (`images`: köşeler, kanallar kapalı formda), superposition, sahne kontrolü (Qt'siz; 1.x `physics/`'in C++ hali); `ddouble` (double-double: ~32 basamak, streamline'ların referans değerleri) |

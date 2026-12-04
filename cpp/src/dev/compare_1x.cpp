@@ -3,6 +3,8 @@
 #include "model/json.h"
 #include "model/scene_file.h"
 #include "physics/bodies.h"
+#include "physics/particles.h"
+#include "physics/surface.h"
 #include "physics/stagnation.h"
 #include "physics/validation.h"
 #include "plot/field_maps.h"
@@ -443,6 +445,245 @@ void compareBodies(const Value &data, Report &r) {
     r.parts.push_back(surfaces);
 }
 
+// V2-11: the body and wall surfaces (1.x surface.py), the particles' rules (particles.py, kernel.advect_particles)
+void compareSurface(const Value &data, Report &r) {
+    Comparison bodies, walls, parts;
+    bodies.what = "Body surfaces: the outline (as a curve), Cp range, force, Kutta–Joukowski, where θ = 0 is";
+    walls.what = "Wall surfaces over the Fit view: wet parts, points, velocity";
+    parts.what = "Particles: typical speed, time scale, travel times, one RK2 step";
+    double worstBody = 0, worstWall = 0, worstPart = 0;
+    auto sceneOf = [](const Value &c) {
+        Scene scene;
+        for (const Value &e : arr(c, "elements"))
+            scene.push_back(elementOf(e));
+        return scene;
+    };
+    auto num = [](const Value &v) { return v.kind == json::Value::Kind::Null ? NAN : v.number; };
+    auto cnum = [&](const Value &v) {
+        const auto &a = *v.array;
+        return cplx(num(a[0]), num(a[1]));
+    };
+    // |a − b| ≤ tol × scale; not finite only against not finite (1.x: NaN where C++ has ±inf, at a corner's vertex)
+    auto near = [](double a, double b, double tol, double scale, double &worst) {
+        if (!std::isfinite(a) || !std::isfinite(b))
+            return !std::isfinite(a) && !std::isfinite(b);
+        const double d = std::abs(a - b) / std::max(scale, 1e-300);
+        worst = std::max(worst, d);
+        return d <= tol;
+    };
+    for (const Value &c : arr(data, "bodies")) {
+        const Scene scene = sceneOf(c);
+        const std::string name = c.find("name")->text;
+        const auto got = physics::bodySurfaces(scene);
+        const auto &want = arr(c, "surfaces");
+        const Value *vr = c.find("vref");
+        const std::optional<double> vref = vr && vr->isNumber() ? std::optional<double>(vr->number) : std::nullopt;
+        const double alpha = c.find("alpha")->number;
+        ++bodies.checked;
+        if (got.size() != want.size()) {
+            fail(bodies, name + ": " + std::to_string(got.size()) + " surfaces, 1.x " + std::to_string(want.size()));
+            continue;
+        }
+        for (size_t k = 0; k < got.size(); ++k) {
+            const physics::Surface &s = got[k];
+            const Value &w = want[k];
+            ++bodies.checked;
+            // 1.x picks where a closed outline starts between two pieces of the same length (a symmetric body, to
+            // the last digit): compared as curves — every point of ours on 1.x's outline, the same length, centre,
+            // force — and the facts exactly
+            const double L = w.find("length")->number;
+            std::vector<cplx> line;
+            for (const Value &p : arr(w, "pts"))
+                line.push_back(cnum(p));
+            if (s.closed && !line.empty())
+                line.push_back(line.front());
+            bool ok = s.name == w.find("name")->text && s.closed == w.find("closed")->b && s.alone == w.find("alone")->b
+                      && s.note == w.find("note")->text && int(s.inside.size()) == int(w.find("inside")->number)
+                      && std::abs(int(s.z.size()) - int(w.find("n")->number)) <= 2;
+            ok = ok && near(s.s.back(), L, 1e-4, L, worstBody) && near(s.gamma, w.find("gamma")->number, 1e-12, 1.0, worstBody);
+            const cplx ctr = cnum(*w.find("center"));
+            ok = ok && near(s.center.real(), ctr.real(), 1e-4, L, worstBody) && near(s.center.imag(), ctr.imag(), 1e-4, L, worstBody);
+            // (1.x's curve between its points: the circle through the nearest three — round a stagnation point the
+            // outline turns fast, and straight chords would be farther from it than any real difference)
+            std::vector<cplx> stag;
+            for (const Value &p : arr(c, "stag"))
+                stag.push_back(cnum(p));
+            const double reach = c.find("reach")->number;
+            for (size_t i = 0; ok && i < s.z.size(); i += 3) {
+                // (next to a stagnation point the two copies of a surface — traced from either end — differ by the
+                // first chord from the point; which copy is kept is a tie to the last digit in 1.x)
+                bool atPoint = false;
+                for (const cplx &p : stag)
+                    atPoint |= std::abs(s.z[i] - p) < reach;
+                if (atPoint)
+                    continue;
+                size_t m = 0;
+                for (size_t q = 1; q < line.size(); ++q)
+                    if (std::abs(line[q] - s.z[i]) < std::abs(line[m] - s.z[i]))
+                        m = q;
+                double best = std::abs(line[m] - s.z[i]);
+                if (m > 0 && m + 1 < line.size()) {
+                    const cplx p0 = line[m - 1], p1 = line[m], p2 = line[m + 1];
+                    const double den = 2.0 * ((p1 - p0) * std::conj(p2 - p0)).imag();
+                    if (std::abs(den) > 1e-300) {
+                        const cplx centre =
+                            p0 + cplx(0, 1) * (std::norm(p1 - p0) * (p2 - p0) - std::norm(p2 - p0) * (p1 - p0)) / den;
+                        best = std::min(best, std::abs(std::abs(s.z[i] - centre) - std::abs(p1 - centre)));
+                    }
+                }
+                for (size_t q : {m == 0 ? m : m - 1, m}) {             // (and the chords beside it)
+                    if (q + 1 >= line.size())
+                        continue;
+                    const cplx a = line[q], d = line[q + 1] - a;
+                    const double L2 = std::norm(d);
+                    const double t = L2 > 0 ? std::clamp(((s.z[i] - a) * std::conj(d)).real() / L2, 0.0, 1.0) : 0.0;
+                    best = std::min(best, std::abs(s.z[i] - (a + t * d)));
+                }
+                ok = near(best, 0.0, 2e-4, L, worstBody);
+            }
+            if (const Value *wc = w.find("cp_range")) {
+                const auto cp = s.cp(vref);
+                double lo = INFINITY, hi = -INFINITY;
+                for (double v : cp)
+                    if (!std::isnan(v)) {
+                        lo = std::min(lo, v);
+                        hi = std::max(hi, v);
+                    }
+                ok = ok && near(lo, num((*wc->array)[0]), 1e-3, 1.0 + std::abs(lo), worstBody)
+                     && near(hi, num((*wc->array)[1]), 1e-3, 1.0 + std::abs(hi), worstBody);
+            }
+            ok = ok && physics::cylinderCp(scene, s).has_value() == w.find("cylinder")->b;
+            if (const Value *wf = w.find("force")) {
+                const auto f = physics::pressureForce(s, scene, vref);
+                const auto &a = *wf->array;
+                const double scale = 0.5 * (vref ? *vref * *vref : 1.0) * L;      // (½ V² × the size: a force's scale)
+                ok = ok && f && near(f->fx, num(a[0]), 1e-4, scale, worstBody) && near(f->fy, num(a[1]), 1e-4, scale, worstBody);
+                auto opt = [&](const std::optional<double> &x, const Value &v) {
+                    if (v.kind == json::Value::Kind::Null)
+                        return !x.has_value();
+                    return x.has_value() && near(*x, v.number, 1e-4, scale, worstBody);
+                };
+                ok = ok && f && opt(f->lift, a[2]) && opt(f->drag, a[3]) && opt(f->kjLift, a[4]);
+            } else if (physics::pressureForce(s, scene, vref)) {
+                ok = false;
+            }
+            if (const Value *t0 = w.find("theta0")) {
+                const physics::Surface rot = physics::rotateToTheta0(s, alpha);
+                const cplx z0 = cnum(*t0);
+                ok = ok && near(std::abs(rot.z[0] - z0), 0.0, 2.0 / double(s.z.size()), L, worstBody);
+            }
+            if (!ok)
+                fail(bodies, name + ": " + s.name + " differs");
+        }
+    }
+    for (const Value &c : arr(data, "walls")) {
+        const Scene scene = sceneOf(c);
+        const std::string name = c.find("name")->text;
+        const auto &vb = arr(c, "view");
+        const physics::Box view{vb[0].number, vb[1].number, vb[2].number, vb[3].number};
+        const auto got = physics::wallSurfaces(scene, view);
+        const auto &want = arr(c, "surfaces");
+        ++walls.checked;
+        if (got.size() != want.size()) {
+            fail(walls, name + ": " + std::to_string(got.size()) + " wall surfaces, 1.x " + std::to_string(want.size()));
+            continue;
+        }
+        const double L = view.size();
+        for (size_t k = 0; k < got.size(); ++k) {
+            const physics::Surface &s = got[k];
+            const Value &w = want[k];
+            ++walls.checked;
+            const auto &sr = arr(w, "s");
+            bool ok = s.name == w.find("name")->text && int(s.z.size()) == int(w.find("n")->number)
+                      && near(s.s.front(), sr[0].number, 1e-12, L, worstWall) && near(s.s.back(), sr[1].number, 1e-12, L, worstWall);
+            double vs = 0;
+            for (const cplx &v : s.vel)
+                if (std::isfinite(std::abs(v)))
+                    vs = std::max(vs, std::abs(v));
+            const auto &idx = arr(w, "idx");
+            for (size_t i = 0; ok && i < idx.size(); ++i) {
+                const size_t j = size_t(idx[i].number);
+                const cplx z = cnum(arr(w, "z")[i]), v = cnum(arr(w, "vel")[i]);
+                ok = near(s.z[j].real(), z.real(), 1e-12, L, worstWall) && near(s.z[j].imag(), z.imag(), 1e-12, L, worstWall)
+                     && near(s.vel[j].real(), v.real(), 1e-9, vs, worstWall) && near(s.vel[j].imag(), v.imag(), 1e-9, vs, worstWall);
+            }
+            if (!ok)
+                fail(walls, name + ": " + s.name + " differs");
+        }
+    }
+    for (const Value &c : arr(data, "particles")) {
+        const Scene scene = sceneOf(c);
+        const physics::Scene act = physics::activeElements(scene);
+        const std::string name = c.find("name")->text;
+        const auto &bb = arr(c, "box");
+        const physics::Box box{bb[0].number, bb[1].number, bb[2].number, bb[3].number};
+        const physics::ImageSystem sys = buildImageSystem(act);
+        const double vTyp = physics::typicalSpeed(act, sys, box);
+        ++parts.checked;
+        const double wantTyp = c.find("v_typ")->number;
+        if (!near(vTyp, wantTyp, 1e-12, std::abs(wantTyp) + 1e-300, worstPart)
+            || !near(physics::timeScale(box, vTyp, 1.7), c.find("time_scale")->number, 1e-12,
+                     std::abs(c.find("time_scale")->number) + 1e-300, worstPart))
+            fail(parts, name + ": typical speed " + sci(vTyp) + ", 1.x " + sci(wantTyp));
+        const auto &tops = arr(c, "nice_top");
+        const double ins[5] = {wantTyp, 0.0, 3.2e-4, 7.77, 251.0};
+        for (int i = 0; i < 5; ++i)
+            if (physics::niceTop(ins[i]) != tops[size_t(i)].number)
+                fail(parts, name + ": nice_top");
+        if (const Value *tr = c.find("travel")) {
+            ++parts.checked;
+            std::vector<std::vector<cplx>> lines;
+            for (const Value &ln : arr(c, "lines")) {
+                lines.emplace_back();
+                for (const Value &p : *ln.array)
+                    lines.back().push_back(cnum(p));
+            }
+            const auto t = physics::travelTimes(lines, scene, tr->find("step")->number, tr->find("floor")->number);
+            bool ok = int(t.a.size()) == int(tr->find("count")->number);
+            const auto &idx = arr(*tr, "idx");
+            for (size_t i = 0; ok && i < idx.size(); ++i) {
+                const size_t j = size_t(idx[i].number);
+                const double tau = num(arr(*tr, "tau")[i]), sp = num(arr(*tr, "speed")[i]);
+                const cplx a = cnum(arr(*tr, "a")[i]);
+                ok = near(t.tau[j], tau, 1e-9, std::abs(tau) + 1e-12, worstPart) && near(t.speed[j], sp, 1e-9, std::abs(sp) + 1e-12, worstPart)
+                     && near(t.a[j].real(), a.real(), 1e-12, box.size(), worstPart) && near(t.a[j].imag(), a.imag(), 1e-12, box.size(), worstPart);
+            }
+            if (!ok)
+                fail(parts, name + ": travel times differ");
+        }
+        if (const Value *ad = c.find("advect")) {
+            const physics::ParticleWorld world = physics::particleWorld(scene);
+            const double dt = ad->find("dt")->number, width = box.x1 - box.x0;
+            const auto &start = arr(*ad, "start"), &end = arr(*ad, "end"), &fresh = arr(*ad, "fresh"),
+                       &spd = arr(*ad, "speed"), &age = arr(*ad, "age");
+            for (size_t i = 0; i < start.size(); ++i) {
+                ++parts.checked;
+                cplx z = cnum(start[i]);
+                double sp = 0;
+                const bool moved = physics::advectParticle(world, z, sp, dt, width / physics::STEPS_ACROSS,
+                                                           physics::MAX_SUBSTEPS, width / physics::GUARD_ACROSS, box)
+                                   && age[i].number + 0.02 <= physics::LIFETIME_S;
+                if (moved == fresh[i].b) {
+                    fail(parts, name + ": particle " + std::to_string(i) + (moved ? " moved, 1.x restarted it" : " restarted"));
+                    continue;
+                }
+                if (moved) {
+                    const cplx e = cnum(end[i]);
+                    if (!near(z.real(), e.real(), 1e-11, width, worstPart) || !near(z.imag(), e.imag(), 1e-11, width, worstPart)
+                        || !near(sp, spd[i].number, 1e-9, std::abs(spd[i].number) + 1e-300, worstPart))
+                        fail(parts, name + ": particle " + std::to_string(i) + " at another place");
+                }
+            }
+        }
+    }
+    bodies.note = "largest difference " + sci(worstBody) + " (of the surface's length / ½V²L for forces)";
+    walls.note = "largest difference " + sci(worstWall);
+    parts.note = "largest difference " + sci(worstPart);
+    r.parts.push_back(bodies);
+    r.parts.push_back(walls);
+    r.parts.push_back(parts);
+}
+
 // V2-07: the colour maps' bands (1.x contours.py) — nice_step, speed_bands, cp_bands with both themes' colours
 void compareMaps(const Value &data, Report &r) {
     Comparison c;
@@ -740,6 +981,12 @@ Report compareWith1x() {
     if (!readJson("v210_bodies.json", bodies, r.error))
         return r;
     compareBodies(bodies, r);
+
+    // ---- V2-11: surfaces and particles
+    Value surface;
+    if (!readJson("v211_surface.json", surface, r.error))
+        return r;
+    compareSurface(surface, r);
     return r;
 }
 

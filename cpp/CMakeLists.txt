@@ -31,6 +31,8 @@ add_library(flowy_physics STATIC
     src/physics/origin.h src/physics/origin.cpp
     src/physics/stagnation.h src/physics/stagnation.cpp
     src/physics/bodies.h src/physics/bodies.cpp
+    src/physics/surface.h src/physics/surface.cpp
+    src/physics/particles.h src/physics/particles.cpp
 )
 target_include_directories(flowy_physics PUBLIC src)
 find_package(Threads REQUIRED)

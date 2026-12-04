@@ -6,7 +6,9 @@
 //         [--gpu-report DIR]                          Help → Save a GPU report into DIR, then quit
 //         [--view x0,x1,y0,y1] [--density D]          (checks)
 //         [--layers streamlines,arrows,phi,speed|cp,stagnation,dividing,bodies]   the plot's layers for this run (checks)
+//         [--selftest]                                every result against 1.x's golden data, printed; exit code
 #include "app_info.h"
+#include "dev/compare_1x.h"
 #include "system_info.h"
 #include "theme/theme.h"
 #include "plot/plot_widget.h"
@@ -74,11 +76,19 @@ int main(int argc, char **argv) {
                                  QStringLiteral("list"));
     QCommandLineOption densityOpt(QStringLiteral("density"), QStringLiteral("streamline density for this run (checks)"),
                                   QStringLiteral("D"));
+    QCommandLineOption selftestOpt(QStringLiteral("selftest"),
+                                   QStringLiteral("compare every result with 1.x's (the golden data), print it, quit: "
+                                                  "exit code 0 = all the same (Help → Compare with 1.x in the window)"));
     args.addOptions({themeOpt, fpsOpt, shotOpt, afterOpt, benchOpt, secondsOpt, quitOpt, viewOpt, meterOpt, gpuCheckOpt,
-                     gpuReportOpt, densityOpt, layersOpt});
+                     gpuReportOpt, densityOpt, layersOpt, selftestOpt});
     args.addPositionalArgument(QStringLiteral("scene"), QStringLiteral("a .pflow scene to open"),
                                QStringLiteral("[scene.pflow]"));
     args.process(app);
+    if (args.isSet(selftestOpt)) {
+        const flowy::dev::Report r = flowy::dev::compareWith1x();
+        std::printf("%s\n%s\n", r.text().c_str(), r.oneLine().c_str());
+        return r.ok() ? 0 : 1;
+    }
 
     bool unlimited = flowy::WindowHost::savedUnlimited();
     if (args.isSet(fpsOpt))

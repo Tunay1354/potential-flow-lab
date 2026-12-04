@@ -118,6 +118,12 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > sceneMap of the context level (`hint_`); `bodiesMissing()` schedules bodies for levels made while the layer was off.
 > `drawBodies` uses `levelClips` like the dividing lines. The window's "Same as 1.x" line runs in the global thread pool
 > (once per run; `FLOWY_NO_1X_COMPARE` in test_core) — compareWith1x takes seconds now.
+> **V2-11 notes:** `physics/surface` = 1.x surface.py, `physics/particles` = particles.py + kernel.advect_particles (no UI yet:
+> Surface panel V2-16, animation V2-17). Golden v211_surface.json compares body surfaces AS CURVES (the outline's start
+> is a last-digit tie in 1.x: two copies of a symmetric surface; ours prefers the copy without a long first chord from
+> the stagnation point; points within 1.5 % of the group scale of a stagnation point are not compared). Where 1.x orders
+> by a numpy sum, use `numpy_sum.h` (npSum / npLength: numpy's pairwise order). Jobard–Lefer NOT ported (pulses must run
+> on the drawn ψ lines: decide in V2-17 / V2-18). `Flowy --selftest` prints compareWith1x (~30 s on the server).
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.
