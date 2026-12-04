@@ -17,6 +17,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QShortcut>
 #include <QSlider>
 #include <QStyledItemDelegate>
 #include <QTimer>
@@ -190,6 +191,28 @@ ElementsPanel::ElementsPanel(QWidget *parent) : QWidget(parent) {
                                      "Double-click or Enter: edit   ·   Delete: remove   ·   Ctrl+D: duplicate"));
     connect(tree_, &QTreeWidget::currentItemChanged, this, [this] { selectionMoved(); });
     connect(tree_, &QTreeWidget::itemSelectionChanged, this, [this] { selectionMoved(); });
+    connect(tree_, &QTreeWidget::itemDoubleClicked, this,
+            [this](QTreeWidgetItem *it) { later(&ElementsPanel::editRequested, tree_->indexOfTopLevelItem(it)); });
+    connect(tree_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *it, int column) {
+        if (column != 0)
+            return;
+        const int row = tree_->indexOfTopLevelItem(it);
+        const bool on = it->checkState(0) == Qt::Checked;
+        QTimer::singleShot(0, this, [this, row, on] { emit enabledChanged(row, on); });
+    });
+    // keys that act only while the list has the focus (Delete in a number field never deletes an element)
+    auto key = [this](const QKeySequence &k, void (ElementsPanel::*signal)(int)) {
+        auto *sc = new QShortcut(k, tree_);
+        sc->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(sc, &QShortcut::activated, this, [this, signal] {
+            if (currentRow() >= 0)
+                later(signal, currentRow());
+        });
+    };
+    key(QKeySequence::Delete, &ElementsPanel::deleteRequested);
+    key(QKeySequence(Qt::Key_Backspace), &ElementsPanel::deleteRequested);
+    key(QKeySequence(Qt::Key_Return), &ElementsPanel::editRequested);
+    key(QKeySequence(Qt::Key_Enter), &ElementsPanel::editRequested);
     lay->addWidget(tree_, 1);
     auto *row = new QHBoxLayout;
     edit_ = new QPushButton(QStringLiteral("Edit…"), this);
@@ -199,11 +222,26 @@ ElementsPanel::ElementsPanel(QWidget *parent) : QWidget(parent) {
     for (QPushButton *b : {edit_, duplicate_, delete_}) {
         b->setCursor(Qt::PointingHandCursor);
         b->setFont(buttonFont());
-        b->setToolTip(later("V2-14"));
         b->setEnabled(false);
         row->addWidget(b);
     }
+    edit_->setToolTip(QStringLiteral("Edit the selected element (or double-click it)"));
+    duplicate_->setToolTip(QStringLiteral("Copy the selected element, shifted by (0.5, 0.5)   [Ctrl+D]"));
+    delete_->setToolTip(QStringLiteral("Remove the selected element   [Delete]  —  Ctrl+Z brings it back"));
+    const std::pair<QPushButton *, void (ElementsPanel::*)(int)> buttons[] = {
+        {edit_, &ElementsPanel::editRequested},
+        {duplicate_, &ElementsPanel::duplicateRequested},
+        {delete_, &ElementsPanel::deleteRequested}};
+    for (const auto &[b, signal] : buttons)
+        connect(b, &QPushButton::clicked, this, [this, signal] {
+            if (currentRow() >= 0)
+                later(signal, currentRow());
+        });
     lay->addLayout(row);
+}
+
+void ElementsPanel::later(void (ElementsPanel::*signal)(int), int row) {
+    QTimer::singleShot(0, this, [this, signal, row] { emit(this->*signal)(row); });
 }
 
 void ElementsPanel::applyTheme(const Theme &theme) {
@@ -211,9 +249,9 @@ void ElementsPanel::applyTheme(const Theme &theme) {
     setElements(elements_);
 }
 
-void ElementsPanel::setElements(const physics::Scene &elements) {
+void ElementsPanel::setElements(const physics::Scene &elements, std::optional<int> select) {
     elements_ = elements;
-    const int current = currentRow();
+    const int current = select ? *select : currentRow();
     tree_->blockSignals(true);
     tree_->clear();
     for (size_t k = 0; k < elements.size(); ++k) {
@@ -223,18 +261,30 @@ void ElementsPanel::setElements(const physics::Scene &elements) {
         if (theme_)
             it->setIcon(0, elementIcon(e, *theme_));
         it->setCheckState(0, e.enabled ? Qt::Checked : Qt::Unchecked);
-        it->setFlags(it->flags() & ~Qt::ItemIsUserCheckable);       // (hiding an element: V2-14, with undo)
         it->setData(0, Qt::UserRole, QString::fromLatin1(e.info().key));
         it->setData(0, SUMMARY_ROLE, summary);
         it->setToolTip(0, summary);
         tree_->addTopLevelItem(it);
     }
-    if (!elements.empty() && current >= 0) {
+    if (!elements.empty() && current >= 0) {                    // keep / set the selection (none stays none)
         QTreeWidgetItem *item = tree_->topLevelItem(std::min(current, int(elements.size()) - 1));
         tree_->setCurrentItem(item);
         item->setSelected(true);
     }
     tree_->blockSignals(false);
+    selectionMoved();
+}
+
+void ElementsPanel::selectRow(int row) {
+    if (row >= 0 && row < tree_->topLevelItemCount()) {
+        tree_->setCurrentItem(tree_->topLevelItem(row));
+        tree_->topLevelItem(row)->setSelected(true);
+    } else {
+        tree_->blockSignals(true);
+        tree_->clearSelection();
+        tree_->setCurrentIndex(QModelIndex());
+        tree_->blockSignals(false);
+    }
     selectionMoved();
 }
 
@@ -244,7 +294,10 @@ int ElementsPanel::currentRow() const {
 }
 
 void ElementsPanel::selectionMoved() {
-    emit selectionChanged(currentRow());
+    const int row = currentRow();
+    for (QPushButton *b : {edit_, duplicate_, delete_})
+        b->setEnabled(row >= 0);
+    emit selectionChanged(row);
 }
 
 // ------------------------------------------------------------------------------------------------ view boxes
@@ -454,10 +507,13 @@ SettingsPanel::SettingsPanel(QWidget *parent) : QScrollArea(parent) {
     vref->setSuffix(QStringLiteral("  m/s"));
     vref->setEnabled(false);
     f->addRow(QStringLiteral("V_ref"), vref);
-    auto *live = new QCheckBox(QStringLiteral("Live update while dragging"));
-    live->setEnabled(false);
-    live->setToolTip(QStringLiteral("The streamlines follow an element while you drag it (Move mode) — ") + later("V2-14"));
-    f->addRow(live);
+    live_ = new QCheckBox(QStringLiteral("Live update while dragging"));
+    live_->setChecked(true);
+    live_->setToolTip(QStringLiteral("The stagnation points, dividing streamlines and solid bodies follow an element "
+                                     "while you drag it (Move mode; the streamlines always do).\nOff: they hide and "
+                                     "are computed when you release it."));
+    connect(live_, &QCheckBox::toggled, this, &SettingsPanel::liveDragChanged);
+    f->addRow(live_);
     addSection(QStringLiteral("computation"), QStringLiteral("Computation"), g, lay);
     lay->addStretch(1);
 }

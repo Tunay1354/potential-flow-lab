@@ -25,6 +25,7 @@
 #include <QPainterPath>
 #include <QPointF>
 #include <QThreadPool>
+#include <QTimer>
 
 #include <functional>
 #include <memory>
@@ -63,7 +64,9 @@ public:
     ~PlotWidget() override;
 
     void applyTheme(const Theme &theme);
-    void setElements(const physics::Scene &elements);   // the scene's zoom limits follow
+    // the scene's zoom limits follow. keepFeatures (V2-14: after a drag): the stagnation points, dividing lines and
+    // bodies shown stay until the new ones are worked out (else they go at once, as in 1.x)
+    void setElements(const physics::Scene &elements, bool keepFeatures = false);
     const physics::Scene &elements() const { return elements_; }
 
     // the view the program sets (a scene's saved view, Fit, the benchmark): the limits are widened round it
@@ -159,7 +162,50 @@ public:
     double resolutionScale() const { return lastScale_; }
     double streamPassMs() const { return lastPassMs_; }
 
+    // ---- editing on the plot (V2-14; 1.x app/canvas/interaction.py)
+    // Select: a click selects an element or a stagnation point; Move: dragging an element moves it (Shift snaps to a
+    // grid, Esc cancels); Pan: dragging moves the view, nothing is selected. In every mode the wheel zooms and dragging
+    // an empty place pans.
+    enum class MouseMode { Select, Move, Pan };
+    void setMouseMode(MouseMode m);
+    MouseMode mouseMode() const { return mode_; }
+    void setSelectedElement(int row);          // its symbol / line glows (−1: none)
+    int selectedElement() const { return selectedElement_; }
+    std::vector<int> pickElements(QPointF widgetPos) const;   // the shown elements under a point, nearest first
+    // while an element is dragged the streamlines, φ and the maps follow it every frame (GPU); the stagnation points,
+    // dividing streamlines and bodies follow as fast as the processor works them out (live, the default), or are
+    // hidden until the element is let go (1.x)
+    void setLiveFeatures(bool on);
+    bool liveFeatures() const { return liveFeatures_; }
+    bool dragging() const { return drag_ == Drag::Element; }
+    std::optional<physics::Element> dragPreview() const;     // the dragged element where it is now
+    bool cancelDrag();                         // Esc while dragging: it goes back (false: nothing was dragged)
+    // (tests, without a mouse) the same steps as the mouse: press on an element in Move mode, move, release
+    bool beginDragAt(QPointF widgetPos);
+    void dragTo(QPointF widgetPos, bool snap = false);
+    void endDrag();
+    struct DragStats {                         // the last drag: how often the features kept up (the measurement)
+        int moves = 0, featureUpdates = 0;
+        double featureMsMean = 0.0, featureMsMax = 0.0;
+    };
+    const DragStats &dragStats() const { return dragStats_; }
+    // the wheel: smooth (each notch flows in over ~0.1 s; the window's choice) or at once (1.x; the default)
+    void setSmoothZoom(bool on) { smoothZoom_ = on; }
+    // an element type dragged from the palette: mime data "application/x-flowy-element" = its key
+    static constexpr const char *ELEMENT_MIME = "application/x-flowy-element";
+    // the faint marker + coordinates where a dragged palette element would go (nullopt: none)
+    void showDropGhost(const QString &key, std::optional<physics::cplx> at, bool snap = false);
+    static double snapStep(double viewWidth);  // 0.1 for a view a few units wide, 1 for ~50 …
+    static double snapped(double value, double step, bool snap);
+
 signals:
+    void elementClicked(int row);              // a click in Select mode: the element (−1: an empty place)
+    void stagnationClicked(int index);         // … a stagnation point (it is selected already)
+    void elementDoubleClicked(int row);
+    void elementMoved(int row, const flowy::physics::Element &moved);   // a drag let go (one undo step)
+    void elementDropped(const QString &key, bool hasPosition, double x, double y);   // from the palette
+    void dragStarted();
+    void dragFinished();
     void gpuReady(const flowy::GpuInfo &info);
     void viewChanged();
     void cursorMoved();
@@ -174,6 +220,11 @@ protected:
     void mouseReleaseEvent(QMouseEvent *e) override;
     void wheelEvent(QWheelEvent *e) override;
     void leaveEvent(QEvent *e) override;
+    void mouseDoubleClickEvent(QMouseEvent *e) override;
+    void dragEnterEvent(QDragEnterEvent *e) override;
+    void dragMoveEvent(QDragMoveEvent *e) override;
+    void dragLeaveEvent(QDragLeaveEvent *e) override;
+    void dropEvent(QDropEvent *e) override;
 
 private:
     struct AxisText {
@@ -274,7 +325,7 @@ private:
     bool continuous_ = false;
     std::function<void()> beforeFrame_;
 
-    enum class Drag { None, Pan, Zoom };
+    enum class Drag { None, Pan, Zoom, Element };
     // stagnation points (V2-08)
     bool showStagnation_ = true, showAllDividing_ = false;
     struct FeatureLevel {
@@ -301,6 +352,41 @@ private:
     void addLevel(FeatureLevel level);
     QThreadPool pool_;                         // (one job at a time; waits for it when the plot goes)
     Drag drag_ = Drag::None;
+    // ---- V2-14 editing
+    MouseMode mode_ = MouseMode::Select;
+    int selectedElement_ = -1;
+    bool liveFeatures_ = true;
+    int dragRow_ = -1;
+    physics::Element dragOriginal_;
+    physics::Scene dragScene_;                 // the scene when the drag began
+    physics::cplx dragOffset_;
+    std::optional<physics::Element> dragPreview_;
+    bool dragSnap_ = false;
+    DragStats dragStats_;
+    QElapsedTimer dragJobClock_;
+    int shownDragGeneration_ = -1;
+    bool staleLevels_ = false;                 // the levels shown belong to the scene before (kept until new ones)
+    bool smoothZoom_ = false;
+    double zoomLeft_ = 0.0;                    // log of the wheel's zoom still to flow in
+    QPointF zoomAnchor_;
+    QTimer *zoomTimer_ = nullptr;
+    QElapsedTimer zoomClock_;
+    struct Ghost {
+        QString key;
+        physics::cplx z;
+        bool snap = false;
+    };
+    std::optional<Ghost> ghost_;
+    void applyPreview(const physics::Element &moved);   // the dragged element at its new place (not in the model)
+    void finishDrag();
+    void requestDragFeatures();
+    void zoomTick();
+    std::optional<physics::cplx> dropPosition(const QString &key, QPointF widgetPos, bool snap) const;
+    void drawSelection(QPainter &p, const Rect &r);
+    QColor elementColour(const physics::Element &e) const;
+    void drawGhost(QPainter &p);
+    void coordinateBox(QPainter &p, physics::cplx z, const QString &text);
+    void setCursorForMode();
     QPointF last_, pressPos_;
     std::optional<QPointF> mouse_;
 };

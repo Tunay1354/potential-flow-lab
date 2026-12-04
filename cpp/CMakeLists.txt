@@ -43,13 +43,14 @@ target_link_libraries(flowy_physics PUBLIC Threads::Threads)   # (Tracer::freeTr
 add_library(flowy_model STATIC
     src/model/json.h src/model/json.cpp
     src/model/scene_file.h src/model/scene_file.cpp
+    src/model/scene_model.h src/model/scene_model.cpp
 )
 target_link_libraries(flowy_model PUBLIC flowy_physics)
 
 # ---------------------------------------------------------------------------------------------- core library
 # Everything except main(): the program and the tests link the same code.
 add_library(flowy_core STATIC
-    src/app_info.h
+    src/app_info.h src/app_settings.h
     src/system_info.h src/system_info.cpp
     src/theme/theme.h src/theme/theme.cpp src/theme/theme_data.inc
     src/theme/stylesheet.h src/theme/stylesheet.cpp
@@ -72,11 +73,14 @@ add_library(flowy_core STATIC
     src/plot/drawn_lines.h src/plot/drawn_lines.cpp
     src/verify/program_checks.h src/verify/program_checks.cpp
     src/verify/report.h src/verify/report.cpp
-    src/plot/plot_widget.h src/plot/plot_widget.cpp src/plot/gpu_report.cpp
+    src/plot/plot_widget.h src/plot/plot_widget.cpp src/plot/gpu_report.cpp src/plot/plot_editing.cpp
     src/window/main_window.h src/window/main_window.cpp
     src/window/plot_card.h src/window/plot_card.cpp
     src/window/panels.h src/window/panels.cpp
     src/window/gpu_panel.h src/window/gpu_panel.cpp
+    src/window/element_specs.h src/window/element_specs.cpp
+    src/window/element_dialog.h src/window/element_dialog.cpp
+    src/window/shortcuts.h src/window/shortcuts.cpp
     src/window/window_host.h src/window/window_host.cpp
     src/dev/compare_1x.h src/dev/compare_1x.cpp
     src/dev/benchmark.h src/dev/benchmark.cpp
@@ -132,7 +136,7 @@ function(flowy_test name)
     endif()
     set_tests_properties(${name} PROPERTIES
         TIMEOUT 120
-        ENVIRONMENT "${_platform}QTEST_FUNCTION_TIMEOUT=60000")
+        ENVIRONMENT "${_platform}QTEST_FUNCTION_TIMEOUT=60000;FLOWY_SETTINGS_NAME=Flowy 2 (tests)")
     if(WIN32)
         set_tests_properties(${name} PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${FLOWY_QT_DLL_DIR}")
     endif()
@@ -142,4 +146,5 @@ flowy_test(test_physics)
 flowy_test(test_scene_file)
 flowy_test(test_plot)
 flowy_test(test_stream)
+flowy_test(test_edit)
 flowy_test(test_gpu NATIVE_ON_WINDOWS)

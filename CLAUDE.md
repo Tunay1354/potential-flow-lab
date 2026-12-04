@@ -143,6 +143,22 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > scene (no settings applied, "untitled •"); a file opens with its settings. PlotWidget got setMarkersShown / setWallsShown /
 > setGridShown. `--screenshot F --gpu-panel` shows the ▾ panel. 1.x screenshots for comparison: §6's offscreen recipe +
 > `w.load_preset(preset)`.
+> **V2-14 notes:** `model/scene_model` (no Qt) = 1.x scene_model + preview: every change is a Command (apply / revert /
+> merge, id); listeners get the row to select (−1 none, nullopt keep); `isModified` = top command id ≠ the saved one;
+> preset = `load` (one undo step, modified), a file = `reset` (new history). The window keeps `sceneDoc_` (title, view,
+> settings; never null, "untitled") and copies the model's elements into it on every change; ONLY the model changes
+> elements. `window/element_specs` (texts per type; test: keys / defaults = physics), `element_dialog` (untouched field =
+> exact original; signed params = magnitude + 2 radios), `shortcuts` (1.x ids, QSettings "shortcuts/<id>").
+> `plot/plot_editing.cpp` = the hand (modes, pick, drag, wheel, drops); `drawSelection` / `drawGhost` live in
+> plot_widget.cpp (they need `symbolPath`). Dragging: `applyPreview` changes the plot's `elements_` (not the model) +
+> `++sceneGeneration_` → the GPU layers follow every frame; `requestDragFeatures` = one job at a time for 3 × the view (no
+> scene context, bodies on 2 × upp), each result shown at once, then the newest scene (`shownDragGeneration_` starts at
+> the drag's generation: an older drag's job is never shown). On release `elementMoved` → model → `setElements(…,
+> keepFeatures = true)`: the old features stay until the new ones. "Live update while dragging" (QSettings
+> `plot/live_drag`, default on) off = hidden while dragging. Smooth wheel (`setSmoothZoom`, window only; tests and
+> 1.x-like code paths stay immediate). Tests use `FLOWY_SETTINGS_NAME` (set in ctest; `app_settings.h`) — never his
+> registry. `MainWindow::dialogHook` replaces exec() in tests. Esc = `cancelDrag()` or clear the selection; a click
+> elsewhere in the window clears it (app event filter, 1.x rules).
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

@@ -1,6 +1,7 @@
 #include "window/window_host.h"
 
 #include "app_info.h"
+#include "app_settings.h"
 #include "window/main_window.h"
 
 #include <QSettings>
@@ -11,7 +12,7 @@ namespace flowy {
 
 namespace {
 QSettings settings() {
-    return QSettings(QString::fromUtf8(app_info::ORGANIZATION), QString::fromUtf8(app_info::SETTINGS_NAME));
+    return appSettings();
 }
 const QString UNLIMITED_KEY = QStringLiteral("plot/unlimited_fps");
 }  // namespace

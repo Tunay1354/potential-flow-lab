@@ -5,18 +5,23 @@
 // beside the GPU box.
 //
 // What the shell already does: open / save as / presets, every layer and streamline setting, the view range, Fit,
-// themes, the frame rate, the layout. What comes later is shown disabled with its package in the tooltip: adding and
-// editing elements, undo / redo, Move (V2-14), New / Save / recent files (V2-15), Surface pressure (V2-16),
+// themes, the frame rate, the layout; since V2-14 the scene model with undo / redo (every change of the elements is a
+// command: the palette, the Elements panel and menu, the plot's Move mode, presets) and the keyboard shortcuts the user
+// can change. What comes later is shown disabled with its package in the tooltip: New / Save / recent files (V2-15), Surface pressure (V2-16),
 // Particles / Pulses (V2-17), Export (V2-18), the help dialogs (V2-19), the GPU box (V2-20), the beaver (V2-21).
 #pragma once
 
+#include "physics/validation.h"
 #include "plot/plot_widget.h"
 #include "plot/view.h"
+#include "window/shortcuts.h"
 
 #include <QMainWindow>
 #include <QMap>
 
+#include <functional>
 #include <memory>
+#include <optional>
 
 class QAction;
 class QActionGroup;
@@ -37,8 +42,10 @@ class PlotCard;
 class SettingsPanel;
 class Theme;
 struct GpuInfo;
+class ElementDialog;
 namespace model {
 struct SceneDocument;
+class SceneModel;
 }
 namespace dev {
 class Benchmark;
@@ -76,6 +83,23 @@ public:
     QString infoText() const;                      // what the program runs on (the Graphics card panel, About, tests)
     void openScene(const QString &path);           // File → Open, Presets, the command line
     const model::SceneDocument *scene() const { return sceneDoc_.get(); }
+    model::SceneModel &sceneModel() { return *model_; }
+    Shortcuts &shortcuts() { return shortcuts_; }
+
+    // ---- editing the scene (V2-14; 1.x MainWindow's element commands): every change goes through the model
+    void addElementDialog(const QString &key, std::optional<physics::cplx> at = std::nullopt);
+    void editElement(int row);
+    void moveElement(int row, const physics::Element &moved);   // a drag on the plot let go
+    void duplicateElement(int row);
+    void deleteElement(int row);
+    void clearAll();
+    void undo();
+    void redo();
+    void selectElement(int row);                   // −1: nothing (also no stagnation point)
+    void editShortcuts();
+    // (tests) instead of a modal exec(): the hook fills the dialog and answers (true = Apply); nullptr = exec()
+    std::function<bool(ElementDialog &)> dialogHook;
+    QString statusMessage() const;                 // the status bar's message now
     QString probeText() const;                     // the status bar's values under the mouse
     QString issueText() const;                     // the status bar's scene check
 
@@ -122,7 +146,8 @@ private:
     void onGpuReady(const GpuInfo &info);
     void refreshLive();
     void colourTitleBar();
-    void sceneChanged();                           // the list, the scene check, the titles, the Elements menu
+    // the list (its selection afterwards: −1 none, nullopt keep), the scene check, the titles, the Elements menu
+    void sceneChanged(std::optional<int> select = std::nullopt);
     void updateTitles();
     void updateViewTexts();
     void applySceneSettings(const model::SceneDocument &doc);
@@ -130,6 +155,14 @@ private:
     void layerToggled(const QString &key, bool on);
     void zoomLimit(bool closer);
     void flash(const QString &text, int ms = 5000);
+    void onModelChanged(std::optional<int> focus);
+    void updateEditActions();
+    void flashDone();
+    std::vector<physics::SceneIssue> previewIssues(const physics::Element &e, std::optional<int> row) const;
+    bool runDialog(ElementDialog &dlg);
+    void registerShortcuts();
+    void setMouseMode(const QString &mode);
+    bool eventFilter(QObject *obj, QEvent *e) override;   // a click elsewhere in the window clears the selection
 
     const Theme *theme_ = nullptr;
     HeaderBar *header_ = nullptr;
@@ -150,14 +183,20 @@ private:
     QMenu *elementsMenu_ = nullptr;
     QActionGroup *themeGroup_ = nullptr;
     QAction *hudAction_ = nullptr;
-    QMap<QString, QAction *> layerActions_, sectionActions_, modeActions_;
+    QMap<QString, QAction *> layerActions_, sectionActions_, modeActions_, viewModeActions_, addActions_;
+    std::unique_ptr<model::SceneModel> model_;
+    Shortcuts shortcuts_;
+    QAction *newAct_ = nullptr, *openAct_ = nullptr, *saveAct_ = nullptr, *saveAsAct_ = nullptr, *exportFig_ = nullptr,
+            *exportAnim_ = nullptr, *exportData_ = nullptr, *exitAct_ = nullptr, *undo_ = nullptr, *redo_ = nullptr,
+            *editAct_ = nullptr, *dupAct_ = nullptr, *delAct_ = nullptr, *fitAct_ = nullptr, *pauseAct_ = nullptr,
+            *guideAct_ = nullptr, *beaverAct_ = nullptr;
+    bool keepFeatures_ = false;                    // the next model change is a drag let go (the features stay till new)
     QTimer *liveTimer_ = nullptr;
     QString gpuLine_;
     QString compareLine_;
     std::shared_ptr<model::SceneDocument> sceneDoc_;
     QString sceneDocPath_;
-    bool modified_ = false;
-    plot::Rect shownView_;                     // (the view range the panel and the title block show)                    // unsaved changes (a preset is a new, unsaved scene)
+    plot::Rect shownView_;                     // (the view range the panel and the title block show)
     dev::Benchmark *bench_ = nullptr;
 };
 

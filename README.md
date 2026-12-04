@@ -36,6 +36,19 @@ paneli: hangi kart, canlı fps, Frame rate, program bilgileri), cetvelde File ·
 solda ADD paleti (başlığından sürükle: öbür yana geçer), ortada plot kartı (Static / Particles / Pulses, Select / Move /
 Pan, Fit, Export; altta SCENE · ELEMENTS · VIEW · FILE), sağda Elements ve Plot settings dock'ları (sola / sağa taşınır,
 yerleşim saklanır, View → Panels → Reset layout), status bar (fare altındaki u, v, |V|, Cp, φ, ψ; scene check; fps).
+**Sahne düzenleme** (V2-14): ADD paletinde bir elemana tıkla → Add diyaloğu (varsayılan değerler, konum görünümün ortası;
+işaret radyo düğmeleriyle: Source / Sink, Counter-clockwise / Clockwise; altında canlı ipuçları ve sahneye ne yapacağı —
+hata varsa düğme "Apply anyway"), ya da paletten plot'a **sürükle-bırak** (soluk sembol + koordinat; Shift = ızgaraya
+oturt) → diyalog o konumla açılır. Elements listesinde: kutucuk = gizle / göster, çift tık / Enter / Edit… = düzenle,
+Duplicate (Ctrl+D, (0.5, 0.5) kayık), Delete / Backspace; Elements menüsünde de hepsi + "Delete all elements", File →
+Clear all. **Her değişiklik geri alınabilir**: Edit → Undo / Redo (Ctrl+Z / Ctrl+Y, Ctrl+Shift+Z; menüde ne geri
+alınacağı yazıyor), preset yüklemek de tek adım. Plot'ta fare modları (bar'daki düğmeler, **V / M / H**): **Select**
+(tıkla = eleman / stagnation point seç, seçilen parlar; üst üste semboller tıkladıkça sırayla), **Move** (elemanı
+sürükle: streamline / φ / renk bantları her karede onunla, stagnation point / dividing streamline / body işlemcinin
+yetiştiği hızda — Plot settings → Computation → **Live update while dragging** kapalıysa sürüklerken gizli; Shift =
+ızgara, **Esc** = geri koy, bırakınca tek undo adımı "Move …"), **Pan** (hiçbir şey seçmez). Tekerlek zoom'u yumuşak
+(her çentik ~0.1 s'de akar). **Edit → Keyboard shortcuts…**: bütün kısayollar değiştirilebilir (aynı tuş iki komuta
+verilemez; "Reset all to defaults"), program kapanınca saklanır. Boş yere tık / Esc = seçim kalkar.
 Henüz gelmeyen özelliklerin düğmeleri soluk, tooltip'inde paketi yazıyor. Plot: OpenGL (sol sürükle = pan,
 tekerlek / sağ sürükle = zoom, **F** = Fit, zoom 10 000× limitli; grid, eksenler, elemanların sembolleri ve duvarlar,
 **streamline'lar** her pikselde çok seviyeli ψ çizgileri olarak, duvarlı sahnelerde method of images ile; kart
@@ -51,12 +64,12 @@ nasıl hesaplandığı), `.md`, `.csv`, `figures\\`; "Open the report" tarayıc�
 | Klasör / dosya | İçerik |
 |---|---|
 | `cpp/CMakeLists.txt`, `cpp/CMakePresets.json` | C++ projesi; `windows-dev` (onun PC'si), `linux-dev` (sunucu), `windows-ci` |
-| `cpp/src/` | `main.cpp`, `app_info.h` (isim / sürüm), `theme/` (renkler, fontlar, boyutlar, eleman sembolleri; `stylesheet` = 1.x'in Qt stylesheet'i), `chrome/` (header + SHEET pill + GPU kutusu, `cards` (kağıt, çift çerçeveli kartlar, title block), `icons` (kodla çizilen ikonlar), `palette` (ADD paleti)), `window/` (pencere: `main_window` (menüler, dock'lar, status bar, yerleşim), `plot_card` (bar + plot + title block), `panels` (Elements, Plot settings), `gpu_panel` (▾ Graphics card), `window_host` = Frame rate değişince pencereyi yeniden kurar) |
+| `cpp/src/` | `main.cpp`, `app_info.h` (isim / sürüm), `theme/` (renkler, fontlar, boyutlar, eleman sembolleri; `stylesheet` = 1.x'in Qt stylesheet'i), `chrome/` (header + SHEET pill + GPU kutusu, `cards` (kağıt, çift çerçeveli kartlar, title block), `icons` (kodla çizilen ikonlar), `palette` (ADD paleti)), `window/` (pencere: `main_window` (menüler, dock'lar, status bar, yerleşim), `plot_card` (bar + plot + title block), `panels` (Elements, Plot settings), `gpu_panel` (▾ Graphics card), `window_host` = Frame rate değişince pencereyi yeniden kurar; V2-14: `element_specs` (her eleman tipinin metinleri, formülü, birimleri, işaret düğmeleri), `element_dialog` (Add / Edit diyaloğu), `shortcuts` (değiştirilebilir kısayollar + diyalog)), `app_settings.h` (programın ayarları; testler kendi adlarını kullanır) |
 | `cpp/src/physics/` (V2-08 … V2-11) | `tracer` (1.x free_trace: RK4 + durma kuralları), `origin` (akışkan nereden geliyor = body'nin tanımı), `stagnation` (Newton, türler, dividing streamline'lar), `bodies` (1.x body_map, surface_pieces), `surface` (body / wall yüzeyleri, Cp, pressure force, Kutta–Joukowski), `particles` (parçacıklar, travel times), `numpy_sum.h` (NumPy'nin toplama sırası) |
-| `cpp/src/plot/` | plot motoru: `view` (görünüm double'da, Fit, zoom limitleri), `ticks` (pyqtgraph eksenleri), `grid` (shader'daki data grid), `wall_geometry` (1.x `app/geometry.py`), `frame_meter` + `frame_hud` (F3), `stream_field` (streamline'ların CPU tarafı + shader'ın C++ ikizi; φ çizgileri = i·F'nin ψ'si, `quarterTurn`), `field_maps` (\|V\| / Cp bantları, 1.x `contours.py`), `field_render` (bir karenin bütün piksel katmanları + CPU renderer), `stream_gl` (hepsini GPU'da çizen geçiş), `body_shapes` (Solid bodies'in dolgusu ve kenarı), `gpu_report` (Help → Developer (2.0) → Save a GPU report), `plot_widget` (OpenGL: her kare baştan) |
+| `cpp/src/plot/` | plot motoru: `view` (görünüm double'da, Fit, zoom limitleri), `ticks` (pyqtgraph eksenleri), `grid` (shader'daki data grid), `wall_geometry` (1.x `app/geometry.py`), `frame_meter` + `frame_hud` (F3), `stream_field` (streamline'ların CPU tarafı + shader'ın C++ ikizi; φ çizgileri = i·F'nin ψ'si, `quarterTurn`), `field_maps` (\|V\| / Cp bantları, 1.x `contours.py`), `field_render` (bir karenin bütün piksel katmanları + CPU renderer), `stream_gl` (hepsini GPU'da çizen geçiş), `body_shapes` (Solid bodies'in dolgusu ve kenarı), `gpu_report` (Help → Developer (2.0) → Save a GPU report), `plot_widget` (OpenGL: her kare baştan), `plot_editing` (V2-14: fare modları, eleman seçme / sürükleme, Shift-ızgara, yumuşak tekerlek, paletten bırakma) |
 | `cpp/shaders/` | GPU programları (GLSL): `fullscreen.vert`, `grid.frag`, `streamlines.frag`, `upscale.frag` (dynamic resolution) — programın içine gömülür |
 | `cpp/src/physics/` | elemanlar, method of images (`images`: köşeler, kanallar kapalı formda), superposition, sahne kontrolü (Qt'siz; 1.x `physics/`'in C++ hali); `ddouble` (double-double: ~32 basamak, streamline'ların referans değerleri) |
-| `cpp/src/model/` | `.pflow` okuma / yazma (1.x ile byte byte aynı), JSON |
+| `cpp/src/model/` | `.pflow` okuma / yazma (1.x ile byte byte aynı), JSON; `scene_model` (V2-14: sahne modeli, her değişiklik undo / redo'lu bir komut; 1.x `scene_model.py` + `preview.py`) |
 | `cpp/src/physics/verification`, `cpp/src/verify/` (V2-12) | doğrulama raporu: analitik formüller (`physics/verification`), programın sonuçları (`program_checks`: çizilen çizgiler `plot/drawn_lines` ile ölçülür, tam ψ `plot/stream_truth`), rapor (`report`: HTML / MD / CSV + figürler) |
 | `cpp/src/dev/` | 2.0 bitene kadar: 1.x ile karşılaştırma (Help → Developer (2.0) → Compare with 1.x), smoothness benchmark (Help → Developer (2.0) → Smoothness benchmark) |
 | `cpp/tests/golden/`, `cpp/tools/make_golden.py` | 1.x'in hesapladığı referans sonuçlar (C++ testleri bunlarla karşılaştırır); `python cpp/tools/make_golden.py` yeniden üretir |

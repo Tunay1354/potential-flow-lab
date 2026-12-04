@@ -4,6 +4,9 @@
 #include "theme/theme.h"
 
 #include <QAction>
+#include <QApplication>
+#include <QDrag>
+#include <QMimeData>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
@@ -40,6 +43,7 @@ QToolButton *ElementPalette::addAction(QAction *action, const QString &key) {
     b->setFixedSize(int(layoutValue("palette_button.0")), int(layoutValue("palette_button.1")));
     b->setFont(makeFont("mono", 7.5, QFont::Normal, true, 104));
     b->setCursor(Qt::PointingHandCursor);
+    b->installEventFilter(this);                  // (dragged out: the element type onto the plot)
     lay_->insertWidget(lay_->count() - 1, b, 0, Qt::AlignHCenter);
     return b;
 }
@@ -57,6 +61,41 @@ void ElementPalette::addSeparator() {
 void ElementPalette::applyTheme(const Theme &theme) {
     theme_ = &theme;
     update();
+}
+
+bool ElementPalette::eventFilter(QObject *obj, QEvent *e) {
+    auto *b = qobject_cast<QToolButton *>(obj);
+    if (b && b->property("element_key").isValid() && b->isEnabled()) {
+        if (e->type() == QEvent::MouseButtonPress && static_cast<QMouseEvent *>(e)->button() == Qt::LeftButton) {
+            buttonPress_ = static_cast<QMouseEvent *>(e)->position().toPoint();
+        } else if (e->type() == QEvent::MouseMove && (static_cast<QMouseEvent *>(e)->buttons() & Qt::LeftButton)) {
+            if (buttonPress_ && (static_cast<QMouseEvent *>(e)->position().toPoint() - *buttonPress_).manhattanLength()
+                                    >= QApplication::startDragDistance()) {
+                buttonPress_.reset();
+                startElementDrag(b);
+                return true;
+            }
+        } else if (e->type() == QEvent::MouseButtonRelease) {
+            buttonPress_.reset();
+        }
+    }
+    return QWidget::eventFilter(obj, e);
+}
+
+void ElementPalette::startElementDrag(QToolButton *button) {
+    const QString key = button->property("element_key").toString();
+    auto *mime = new QMimeData;
+    mime->setData(QString::fromLatin1(PALETTE_ELEMENT_MIME), key.toUtf8());
+    auto *drag = new QDrag(button);
+    drag->setMimeData(mime);
+    const int size = int(layoutValue("toolbar_icon_px")) + 6;
+    drag->setPixmap(button->icon().pixmap(size, size));
+    drag->setHotSpot(QPoint(size / 2, size / 2));
+    button->setDown(false);
+    emit elementDragStarted(key);
+    drag->exec(Qt::CopyAction);
+    button->setDown(false);                       // no click after a drag
+    emit elementDragFinished(key);
 }
 
 bool ElementPalette::onHandle(QPoint pos) const {

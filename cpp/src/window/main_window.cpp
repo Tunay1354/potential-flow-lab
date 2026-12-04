@@ -1,6 +1,7 @@
 #include "window/main_window.h"
 
 #include "app_info.h"
+#include "app_settings.h"
 #include "chrome/cards.h"
 #include "chrome/header.h"
 #include "chrome/icons.h"
@@ -8,6 +9,7 @@
 #include "dev/benchmark.h"
 #include "dev/compare_1x.h"
 #include "model/scene_file.h"
+#include "model/scene_model.h"
 #include "physics/field.h"
 #include "physics/validation.h"
 #include "plot/frame_meter.h"
@@ -16,6 +18,8 @@
 #include "theme/stylesheet.h"
 #include "theme/theme.h"
 #include "verify/report.h"
+#include "window/element_dialog.h"
+#include "window/element_specs.h"
 #include "window/gpu_panel.h"
 #include "window/panels.h"
 #include "window/plot_card.h"
@@ -42,11 +46,13 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QSettings>
+#include <QShortcut>
 #include <QSlider>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -75,7 +81,7 @@ constexpr int LAYOUT_STATE_VERSION = 2013;      // bump when the dock layout cha
 constexpr int DEFAULT_ELEMENTS_HEIGHT = 260;    // px: the Elements panel of the default layout
 
 QSettings settings() {
-    return QSettings(QString::fromUtf8(app_info::ORGANIZATION), QString::fromUtf8(app_info::SETTINGS_NAME));
+    return appSettings();
 }
 
 QString later(const char *package) {
@@ -127,25 +133,8 @@ QString fixed(double v, int width = 7) {           // 1.x f"{v:7.3f}"
     return QStringLiteral("%1").arg(v, width, 'f', 3);
 }
 
-// the element types in the palette's order, with their short names (1.x PALETTE_NAMES) and specs
-struct PaletteType {
-    const char *key, *shortName, *name, *description;
-};
-const PaletteType PALETTE[] = {
-    {"uniform", "Uniform", "Uniform flow",
-     "Freestream of speed V∞ at angle α measured from the +x axis. α = 90° gives a vertical flow."},
-    {"source", "Source", "Source / sink",
-     "Strength |m| = volume flow rate per unit depth. A source pushes fluid out (m > 0), a sink pulls it in (m < 0)."},
-    {"vortex", "Vortex", "Vortex",
-     "Point vortex with circulation |Γ|. Counter-clockwise rotation is Γ > 0, clockwise is Γ < 0 (course convention)."},
-    {"doublet", "Doublet", "Doublet",
-     "Doublet of strength μ (μ = mε/π). δ rotates the doublet axis; δ = 0 is the orientation used in the course notes."},
-    {"sector", "Sector", "Sector (wedge) flow",
-     "Flow inside a wedge with vertex z₀; the walls are at θ₁ and θ₂ and the opening angle β = θ₂ − θ₁ is measured "
-     "counter-clockwise (0° < β ≤ 360°). Only defined inside the wedge."},
-    {"wall", "Wall", "Symmetry wall",
-     "Straight impermeable wall (V·n = 0) enforced with the method of images. Fluid exists only on the chosen side."},
-};
+using model::SceneModel;
+constexpr physics::cplx DUPLICATE_OFFSET{0.5, 0.5};   // 1.x: a copy lands up and right of the original
 
 }  // namespace
 
@@ -166,6 +155,10 @@ MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(
     setCentralWidget(desk_);
     // the side panels: left or right of the plot, stacked (no floating, no tabs); nested (a second column)
     setDockOptions(QMainWindow::AnimatedDocks | QMainWindow::AllowNestedDocks);
+    // the scene: every change goes through the model (undo / redo); the document keeps its title, view, settings
+    model_ = std::make_unique<model::SceneModel>();
+    sceneDoc_ = std::make_shared<model::SceneDocument>();
+    sceneDoc_->title = "untitled";
     elements_ = new ElementsPanel;
     dockElements_ = makeDock(QStringLiteral("Elements"), elements_);
     dockElements_->widget()->setMinimumHeight(int(layoutValue("elements_panel_min_height")));
@@ -178,6 +171,8 @@ MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(
     buildMenus();
     buildStatusBar();
     connectPanels();
+    registerShortcuts();
+    model_->subscribe([this](std::optional<int> focus) { onModelChanged(focus); });
 
     connect(plot(), &plot::PlotWidget::gpuReady, this, &MainWindow::onGpuReady);
     connect(plot(), &plot::PlotWidget::zoomLimitReached, this, &MainWindow::zoomLimit);
@@ -191,8 +186,10 @@ MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(
     compareLine_ = compareLineNow();                       // (in the background; refreshLive takes the result)
     applyTheme(Theme::byName(themeName));
     sceneChanged();
+    updateEditActions();
     updateViewTexts();
     restoreLayout();                                       // the panels as the user left them last time
+    qApp->installEventFilter(this);                        // (a click elsewhere clears the selection)
 }
 
 MainWindow::~MainWindow() = default;
@@ -322,15 +319,17 @@ void MainWindow::setPaletteSide(const QString &side) {
 // ------------------------------------------------------------------------------------------------ palette
 void MainWindow::buildPalette() {
     palette_ = new ElementPalette(desk_);
-    for (const PaletteType &t : PALETTE) {
-        if (qstrcmp(t.key, "wall") == 0)
+    for (const ElementView &t : elementViews()) {
+        if (t.type == physics::ElementType::Wall)
             palette_->addSeparator();             // walls are boundaries, not flows
-        auto *act = new QAction(QString::fromLatin1(t.shortName), this);
-        act->setObjectName(QStringLiteral("add.%1").arg(QLatin1String(t.key)));
-        act->setToolTip(QStringLiteral("<b>%1</b><br>%2<br><i>%3</i>")
-                            .arg(QString::fromUtf8(t.name), QString::fromUtf8(t.description), later("V2-14")));
-        act->setEnabled(false);                   // (the Add dialog and dragging onto the plot: V2-14)
-        palette_->addAction(act, QString::fromLatin1(t.key));
+        auto *act = new QAction(t.shortName, this);
+        act->setObjectName(QStringLiteral("add.") + t.key);
+        act->setToolTip(QStringLiteral("<b>%1</b><br>%2").arg(t.name, t.description));
+        const QString key = t.key;
+        connect(act, &QAction::triggered, this, [this, key] { addElementDialog(key); });
+        palette_->addAction(act, t.key);
+        addAction(act);                           // (its keyboard shortcut, if the user sets one, works)
+        addActions_.insert(t.key, act);
     }
     setPaletteSide(QStringLiteral("left"));
     drop_ = new DropIndicator(desk_);
@@ -361,8 +360,9 @@ void MainWindow::buildMenus() {
 
     // File
     QMenu *file = bar->addMenu(QStringLiteral("&File"));
-    disabledAction(file, QStringLiteral("New"), "V2-15")->setShortcut(QKeySequence::New);
-    QAction *open = file->addAction(QStringLiteral("Open…"));
+    newAct_ = disabledAction(file, QStringLiteral("New"), "V2-15");
+    newAct_->setShortcut(QKeySequence::New);
+    QAction *open = openAct_ = file->addAction(QStringLiteral("Open…"));
     open->setShortcut(QKeySequence::Open);
     connect(open, &QAction::triggered, this, [this] {
         const QString start = sceneDocPath_.isEmpty()
@@ -376,16 +376,16 @@ void MainWindow::buildMenus() {
     QMenu *recent = file->addMenu(QStringLiteral("Open recent"));
     disabledAction(recent, QStringLiteral("(recent files: V2-15)"), "V2-15");
     file->addSeparator();
-    disabledAction(file, QStringLiteral("Save"), "V2-15")->setShortcut(QKeySequence::Save);
-    QAction *saveAs = file->addAction(QStringLiteral("Save as…"));
+    saveAct_ = disabledAction(file, QStringLiteral("Save"), "V2-15");
+    saveAct_->setShortcut(QKeySequence::Save);
+    QAction *saveAs = saveAsAct_ = file->addAction(QStringLiteral("Save as…"));
     saveAs->setShortcuts({QKeySequence::SaveAs, QKeySequence(QStringLiteral("Ctrl+Shift+S"))});
     connect(saveAs, &QAction::triggered, this, [this] {
-        if (!sceneDoc_) {
-            QMessageBox::information(this, QStringLiteral("Save as"), QStringLiteral("Open a scene first."));
-            return;
-        }
-        const QString start = sceneDocPath_.isEmpty() ? QString::fromStdString(sceneDoc_->title) + QStringLiteral(".pflow")
-                                                      : sceneDocPath_;
+        const QString title = QString::fromStdString(sceneDoc_->title);
+        const QString start = !sceneDocPath_.isEmpty() ? sceneDocPath_
+                              : title == QLatin1String("untitled") || title.isEmpty()
+                                  ? QStringLiteral("scene.pflow")
+                                  : title + QStringLiteral(".pflow");
         const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Save the scene as"), start,
                                                           QStringLiteral("Flowy scenes (*.pflow)"));
         if (path.isEmpty())
@@ -393,9 +393,12 @@ void MainWindow::buildMenus() {
         try {
             const plot::Rect v = plot()->view();                    // (the view as it is now, as 1.x saves it)
             sceneDoc_->view = model::View{v.x0, v.x1, v.y0, v.y1};
+            sceneDoc_->elements = model_->elements();
+            if (sceneDoc_->title.empty() || sceneDoc_->title == "untitled")
+                sceneDoc_->title = QFileInfo(path).completeBaseName().toStdString();
             model::saveScene(std::filesystem::path(path.toStdU16String()), *sceneDoc_);
             sceneDocPath_ = path;
-            modified_ = false;
+            model_->markClean();
             updateTitles();
             flash(QStringLiteral("Saved: %1").arg(QFileInfo(path).fileName()), 6000);
         } catch (const model::SceneFileError &e) {
@@ -403,26 +406,39 @@ void MainWindow::buildMenus() {
         }
     });
     file->addSeparator();
-    disabledAction(file, QStringLiteral("Export figure (PNG / SVG / PDF)…"), "V2-18");
-    disabledAction(file, QStringLiteral("Export animation (GIF / MP4)…"), "V2-18");
-    disabledAction(file, QStringLiteral("Export data (CSV)…"), "V2-18");
+    exportFig_ = disabledAction(file, QStringLiteral("Export figure (PNG / SVG / PDF)…"), "V2-18");
+    exportFig_->setShortcut(QKeySequence(QStringLiteral("Ctrl+E")));
+    exportAnim_ = disabledAction(file, QStringLiteral("Export animation (GIF / MP4)…"), "V2-18");
+    exportAnim_->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+E")));
+    exportData_ = disabledAction(file, QStringLiteral("Export data (CSV)…"), "V2-18");
     file->addSeparator();
-    disabledAction(file, QStringLiteral("Clear all"), "V2-14");
+    connect(file->addAction(QStringLiteral("Clear all")), &QAction::triggered, this, &MainWindow::clearAll);
     file->addSeparator();
-    QAction *quit = file->addAction(QStringLiteral("Exit"));
+    QAction *quit = exitAct_ = file->addAction(QStringLiteral("Exit"));
     quit->setShortcut(QKeySequence(QStringLiteral("Ctrl+Q")));
     connect(quit, &QAction::triggered, this, &QWidget::close);
 
     // Edit
     QMenu *edit = bar->addMenu(QStringLiteral("&Edit"));
-    disabledAction(edit, QStringLiteral("Undo"), "V2-14")->setShortcut(QKeySequence::Undo);
-    disabledAction(edit, QStringLiteral("Redo"), "V2-14")->setShortcut(QKeySequence::Redo);
+    undo_ = edit->addAction(QStringLiteral("Undo"));
+    undo_->setShortcut(QKeySequence::Undo);
+    connect(undo_, &QAction::triggered, this, &MainWindow::undo);
+    redo_ = edit->addAction(QStringLiteral("Redo"));
+    redo_->setShortcuts({QKeySequence(QKeySequence::Redo), QKeySequence(QStringLiteral("Ctrl+Shift+Z"))});
+    connect(redo_, &QAction::triggered, this, &MainWindow::redo);
     edit->addSeparator();
-    disabledAction(edit, QStringLiteral("Edit selected element…\tEnter"), "V2-14");
-    disabledAction(edit, QStringLiteral("Duplicate selected element"), "V2-14")->setShortcut(QKeySequence(QStringLiteral("Ctrl+D")));
-    disabledAction(edit, QStringLiteral("Delete selected element\tDel"), "V2-14");
+    // "\t…" shows the key in the menu; the keys themselves work only in the list / on the plot (Delete in a number
+    // field never deletes an element)
+    editAct_ = edit->addAction(QStringLiteral("Edit selected element…\tEnter"));
+    connect(editAct_, &QAction::triggered, this, [this] { editElement(elements_->currentRow()); });
+    dupAct_ = edit->addAction(QStringLiteral("Duplicate selected element"));
+    dupAct_->setShortcut(QKeySequence(QStringLiteral("Ctrl+D")));
+    connect(dupAct_, &QAction::triggered, this, [this] { duplicateElement(elements_->currentRow()); });
+    delAct_ = edit->addAction(QStringLiteral("Delete selected element\tDel"));
+    connect(delAct_, &QAction::triggered, this, [this] { deleteElement(elements_->currentRow()); });
     edit->addSeparator();
-    disabledAction(edit, QStringLiteral("Keyboard shortcuts…"), "V2-19");
+    connect(edit->addAction(QStringLiteral("Keyboard shortcuts…")), &QAction::triggered, this,
+            &MainWindow::editShortcuts);
 
     // Elements (rebuilt whenever the scene changes)
     elementsMenu_ = bar->addMenu(QStringLiteral("E&lements"));
@@ -453,10 +469,12 @@ void MainWindow::buildMenus() {
             a->setToolTip(later("V2-17"));
         }
         viewModes->addAction(a);
+        viewModeActions_.insert(QString::fromLatin1(key), a);
     }
-    disabledAction(view, QStringLiteral("Pause animation"), "V2-17")->setShortcut(QKeySequence(QStringLiteral("Space")));
+    pauseAct_ = disabledAction(view, QStringLiteral("Pause animation"), "V2-17");
+    pauseAct_->setShortcut(QKeySequence(QStringLiteral("Space")));
     view->addSeparator();
-    QAction *fit = view->addAction(QStringLiteral("Fit view"));
+    QAction *fit = fitAct_ = view->addAction(QStringLiteral("Fit view"));
     fit->setShortcut(QKeySequence(QStringLiteral("F")));
     connect(fit, &QAction::triggered, plot(), &plot::PlotWidget::fitView);
     QMenu *mouse = view->addMenu(QStringLiteral("Mouse mode"));
@@ -472,14 +490,7 @@ void MainWindow::buildMenus() {
         a->setShortcut(QKeySequence(QString::fromLatin1(m.key)));
         mouseGroup->addAction(a);
         modeActions_.insert(mode, a);
-        if (mode == QLatin1String("move")) {
-            a->setEnabled(false);
-            a->setToolTip(later("V2-14"));
-        }
-        connect(a, &QAction::triggered, this, [this, mode] {
-            if (QToolButton *b = card_->bar()->modeButton(mode))
-                b->setChecked(true);
-        });
+        connect(a, &QAction::triggered, this, [this, mode] { setMouseMode(mode); });
         addAction(a);
     }
     view->addSeparator();
@@ -580,7 +591,8 @@ void MainWindow::buildMenus() {
 
     // Help
     QMenu *help = bar->addMenu(QStringLiteral("&Help"));
-    disabledAction(help, QStringLiteral("User guide"), "V2-19")->setShortcut(QKeySequence(QStringLiteral("F1")));
+    guideAct_ = disabledAction(help, QStringLiteral("User guide"), "V2-19");
+    guideAct_->setShortcut(QKeySequence(QStringLiteral("F1")));
     disabledAction(help, QStringLiteral("Sign conventions"), "V2-19");
     QAction *verifyAction = help->addAction(QStringLiteral("Write the verification report…"));
     verifyAction->setToolTip(QStringLiteral("Every check of the program against the theory (the dialog with the "
@@ -613,9 +625,11 @@ void MainWindow::buildMenus() {
         if (box.clickedButton() == openReport)
             QDesktopServices::openUrl(QUrl::fromLocalFile(dir + QStringLiteral("/verification.html")));
     });
-    disabledAction(help, QStringLiteral("Keyboard shortcuts…"), "V2-19");
+    connect(help->addAction(QStringLiteral("Keyboard shortcuts…")), &QAction::triggered, this,
+            &MainWindow::editShortcuts);
     QMenu *beaverMenu = help->addMenu(QStringLiteral("Beaver"));
-    disabledAction(beaverMenu, QStringLiteral("Call the beaver (his menu)"), "V2-21");
+    beaverAct_ = disabledAction(beaverMenu, QStringLiteral("Call the beaver (his menu)"), "V2-21");
+    beaverAct_->setShortcut(QKeySequence(QStringLiteral("P")));
     disabledAction(beaverMenu, QStringLiteral("Show me around (tour)"), "V2-22");
     disabledAction(beaverMenu, QStringLiteral("Questions && answers"), "V2-22");
     help->addSeparator();
@@ -721,7 +735,7 @@ void MainWindow::buildMenus() {
                                     QString::fromUtf8(app_info::APP_SUBTITLE), QString::fromUtf8(app_info::STAGE),
                                     infoText().toHtmlEscaped().replace('\n', QStringLiteral("<br>"))));
     });
-    addActions({open, saveAs, quit, fit, hudAction_});    // (their keys work anywhere in the window, as in 1.x)
+    addActions({open, saveAs, quit, fit, hudAction_, undo_, redo_, dupAct_});   // (their keys work anywhere, as in 1.x)
 }
 
 void MainWindow::rebuildElementsMenu() {
@@ -729,32 +743,36 @@ void MainWindow::rebuildElementsMenu() {
     QMenu *m = elementsMenu_;
     m->clear();
     QMenu *add = m->addMenu(QStringLiteral("Add"));
-    for (const PaletteType &t : PALETTE) {
-        QAction *a = add->addAction(elementIcon(QString::fromLatin1(t.key), *theme_, 48),
-                                    QString::fromUtf8(t.name) + QStringLiteral("…"));
-        a->setEnabled(false);
-        a->setToolTip(later("V2-14"));
+    for (const ElementView &t : elementViews()) {
+        QAction *a = add->addAction(elementIcon(t.key, *theme_, 48), t.name + QStringLiteral("…"));
+        const QString key = t.key;
+        connect(a, &QAction::triggered, this, [this, key] { addElementDialog(key); });
     }
     m->addSeparator();
-    const physics::Scene empty;
-    const physics::Scene &els = sceneDoc_ ? sceneDoc_->elements : empty;
+    const physics::Scene &els = model_->elements();
     m->addAction(els.empty() ? QStringLiteral("No elements — use Add or a preset") : QStringLiteral("Current elements:"))
         ->setEnabled(false);
-    for (size_t row = 0; row < els.size(); ++row) {
-        const physics::Element &e = els[row];
+    for (size_t i = 0; i < els.size(); ++i) {
+        const physics::Element &e = els[i];
+        const int row = int(i);
         const QString label = QStringLiteral("%1. %2   (%3)%4")
                                   .arg(row + 1)
                                   .arg(elementTitle(e), QString::fromStdString(physics::summary(e)),
                                        e.enabled ? QString() : QStringLiteral("   [hidden]"));
         QMenu *sub = m->addMenu(elementIcon(e, *theme_), label);
-        disabledAction(sub, QStringLiteral("Edit…"), "V2-14");
-        disabledAction(sub, QStringLiteral("Duplicate"), "V2-14");
-        disabledAction(sub, e.enabled ? QStringLiteral("Hide") : QStringLiteral("Show"), "V2-14");
+        connect(sub->addAction(QStringLiteral("Edit…")), &QAction::triggered, this, [this, row] { editElement(row); });
+        connect(sub->addAction(QStringLiteral("Duplicate")), &QAction::triggered, this,
+                [this, row] { duplicateElement(row); });
+        const bool on = !e.enabled;
+        connect(sub->addAction(on ? QStringLiteral("Show") : QStringLiteral("Hide")), &QAction::triggered, this,
+                [this, row, on] { model_->setEnabled(row, on); });
         sub->addSeparator();
-        disabledAction(sub, QStringLiteral("Delete"), "V2-14");
+        connect(sub->addAction(QStringLiteral("Delete")), &QAction::triggered, this, [this, row] { deleteElement(row); });
     }
     m->addSeparator();
-    disabledAction(m, QStringLiteral("Delete all elements"), "V2-14");
+    QAction *clear = m->addAction(QStringLiteral("Delete all elements"));
+    clear->setEnabled(!els.empty());
+    connect(clear, &QAction::triggered, this, &MainWindow::clearAll);
 }
 
 // ------------------------------------------------------------------------------------------------ status bar
@@ -779,9 +797,9 @@ void MainWindow::flash(const QString &text, int ms) {
 
 QString MainWindow::probeText() const {
     const auto c = plot()->cursorData();
-    if (!c || !sceneDoc_)
+    if (!c)
         return QStringLiteral("Move the mouse over the plot");
-    const physics::Scene &els = sceneDoc_->elements;
+    const physics::Scene &els = plot()->elements();      // (while an element is dragged: where it is now)
     const double x = c->x(), y = c->y();
     const physics::cplx z(x, y);
     const QString where = QStringLiteral("x = %1   y = %2   │   ").arg(fixed(x), fixed(y));
@@ -816,20 +834,64 @@ QString MainWindow::issueText() const { return issue_->text(); }
 // ------------------------------------------------------------------------------------------------ wiring
 void MainWindow::connectPanels() {
     CanvasBar *bar = card_->bar();
-    // the bar: Static now; Particles / Pulses (V2-17), Move (V2-14) and Export (V2-18) later
+    // the bar: Static now; Particles / Pulses (V2-17) and Export (V2-18) later
     for (const char *mode : {"particles", "pulses"}) {
         bar->viewButton(QString::fromLatin1(mode))->setEnabled(false);
         bar->viewButton(QString::fromLatin1(mode))->setToolTip(later("V2-17"));
     }
-    bar->modeButton(QStringLiteral("move"))->setEnabled(false);
-    bar->modeButton(QStringLiteral("move"))->setToolTip(later("V2-14"));
     bar->exportButton()->setEnabled(false);
     bar->exportButton()->setToolTip(later("V2-18"));
-    bar->setShortcutHints({{QStringLiteral("select"), QStringLiteral("V")}, {QStringLiteral("pan"), QStringLiteral("H")}});
     connect(bar->fitButton(), &QToolButton::clicked, plot(), &plot::PlotWidget::fitView);
-    connect(bar, &CanvasBar::modeSelected, this, [this](const QString &mode) {
-        if (QAction *a = modeActions_.value(mode))
-            a->setChecked(true);
+    connect(bar, &CanvasBar::modeSelected, this, &MainWindow::setMouseMode);
+    // the plot → the window (V2-14)
+    plot::PlotWidget *pw = plot();
+    pw->setSmoothZoom(true);                                   // (his choice: each wheel notch flows in)
+    pw->setFocusPolicy(Qt::ClickFocus);                        // (Delete / Backspace on the plot)
+    connect(pw, &plot::PlotWidget::elementClicked, this, &MainWindow::selectElement);
+    connect(pw, &plot::PlotWidget::stagnationClicked, this, [this](int index) {
+        selectElement(-1);                                      // no element selected: the point shows its details
+        plot()->selectStagnation(index);
+    });
+    connect(pw, &plot::PlotWidget::elementDoubleClicked, this, [this](int row) {
+        selectElement(row);
+        QTimer::singleShot(0, this, [this, row] { editElement(row); });
+    });
+    connect(pw, &plot::PlotWidget::elementMoved, this, &MainWindow::moveElement);
+    connect(pw, &plot::PlotWidget::elementDropped, this, [this](const QString &key, bool has, double x, double y) {
+        addElementDialog(key, has ? std::optional<physics::cplx>(physics::cplx(x, y)) : std::nullopt);
+    });
+    for (const QKeySequence &k : {QKeySequence(QKeySequence::Delete), QKeySequence(Qt::Key_Backspace)}) {
+        auto *sc = new QShortcut(k, pw);
+        sc->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(sc, &QShortcut::activated, this, [this] { deleteElement(elements_->currentRow()); });
+    }
+    // Esc: a drag goes back, else the selection goes
+    connect(new QShortcut(QKeySequence(Qt::Key_Escape), this), &QShortcut::activated, this, [this] {
+        if (!plot()->cancelDrag())
+            selectElement(-1);
+    });
+    // the element list → the model
+    connect(elements_, &ElementsPanel::editRequested, this, &MainWindow::editElement);
+    connect(elements_, &ElementsPanel::enabledChanged, this, [this](int row, bool on) {
+        if (row >= 0 && row < int(model_->elements().size()))
+            model_->setEnabled(row, on);
+    });
+    connect(elements_, &ElementsPanel::duplicateRequested, this, &MainWindow::duplicateElement);
+    connect(elements_, &ElementsPanel::deleteRequested, this, &MainWindow::deleteElement);
+    connect(elements_, &ElementsPanel::selectionChanged, this, [this](int row) {
+        if (row >= 0)
+            plot()->selectStagnation(std::nullopt);             // an element is selected now
+        plot()->setSelectedElement(row);
+        updateEditActions();
+    });
+    // Live update while dragging: a program setting (kept in the settings, not in a scene)
+    const bool live = settings().value(QStringLiteral("plot/live_drag"), true).toBool();
+    settings_->liveDrag()->setChecked(live);
+    pw->setLiveFeatures(live);
+    connect(settings_, &SettingsPanel::liveDragChanged, this, [this](bool on) {
+        plot()->setLiveFeatures(on);
+        QSettings st = settings();
+        st.setValue(QStringLiteral("plot/live_drag"), on);
     });
     // Plot settings → the plot
     connect(settings_, &SettingsPanel::fitRequested, plot(), &plot::PlotWidget::fitView);
@@ -924,31 +986,39 @@ void MainWindow::setFieldLayers(bool streamlines, bool equipotentials, plot::Map
 
 // ------------------------------------------------------------------------------------------------ scenes
 void MainWindow::openScene(const QString &path) {
-    // a file of the presets folder opens as a new, unsaved scene (1.x Presets: Save would not overwrite a preset)
+    // a file of the presets folder becomes a new, unsaved scene in ONE undoable step (1.x Presets: Save would not
+    // overwrite a preset); any other file starts a new history, saved
     const QString presets = QFileInfo(QString::fromUtf8(dev::repoDir().c_str()) + QStringLiteral("/presets"))
                                 .canonicalFilePath();
     const QString canonical = QFileInfo(path).canonicalFilePath();
     const bool preset = !presets.isEmpty() && canonical.startsWith(presets + QLatin1Char('/'));
+    std::shared_ptr<model::SceneDocument> doc;
     try {
-        sceneDoc_ = std::make_shared<model::SceneDocument>(model::loadScene(std::filesystem::path(path.toStdU16String())));
+        doc = std::make_shared<model::SceneDocument>(model::loadScene(std::filesystem::path(path.toStdU16String())));
     } catch (const model::SceneFileError &e) {
         QMessageBox::warning(this, QStringLiteral("Open"), QString::fromUtf8(e.what()));
         return;
     }
-    if (sceneDoc_->title.empty())
-        sceneDoc_->title = QFileInfo(path).completeBaseName().toStdString();
+    if (doc->title.empty())
+        doc->title = QFileInfo(path).completeBaseName().toStdString();
+    plot()->cancelDrag();
+    sceneDoc_ = doc;
     sceneDocPath_ = preset ? QString() : path;
-    modified_ = preset;
-    plot()->setElements(sceneDoc_->elements);
+    if (preset)
+        model_->load(doc->elements, "Load “" + doc->title + "”");
+    else
+        model_->reset(doc->elements);
     if (!preset)
         applySceneSettings(*sceneDoc_);           // (a preset keeps the plot settings, as in 1.x)
-    if (sceneDoc_->view)
-        plot()->setView({sceneDoc_->view->x0, sceneDoc_->view->x1, sceneDoc_->view->y0, sceneDoc_->view->y1});
+    if (doc->view)
+        plot()->setView({doc->view->x0, doc->view->x1, doc->view->y0, doc->view->y1});
     else
         plot()->fitView();
     sceneChanged();
-    flash(preset ? QStringLiteral("Preset: %1").arg(QString::fromStdString(sceneDoc_->title))
-                 : QStringLiteral("Opened: %1").arg(QFileInfo(path).fileName()));
+    if (preset)
+        flashDone();
+    else
+        flash(QStringLiteral("Opened: %1").arg(QFileInfo(path).fileName()));
 }
 
 void MainWindow::applySceneSettings(const model::SceneDocument &doc) {
@@ -968,10 +1038,9 @@ void MainWindow::applySceneSettings(const model::SceneDocument &doc) {
     }
 }
 
-void MainWindow::sceneChanged() {
-    const physics::Scene empty;
-    const physics::Scene &els = sceneDoc_ ? sceneDoc_->elements : empty;
-    elements_->setElements(els);
+void MainWindow::sceneChanged(std::optional<int> select) {
+    const physics::Scene &els = model_->elements();
+    elements_->setElements(els, select);
     int shown = 0;
     for (const physics::Element &e : els)
         shown += e.enabled ? 1 : 0;
@@ -1025,7 +1094,7 @@ void MainWindow::sceneChanged() {
 }
 
 void MainWindow::updateTitles() {
-    const bool modified = sceneDoc_ && modified_;
+    const bool modified = model_->isModified();
     const QString star = modified ? QStringLiteral(" *") : QString();
     const QString title = sceneDoc_ ? QString::fromStdString(sceneDoc_->title) : QStringLiteral("untitled");
     const QString fileName = QFileInfo(sceneDocPath_).fileName();
@@ -1036,7 +1105,7 @@ void MainWindow::updateTitles() {
     TitleBlock *tb = card_->titleBlock();
     tb->set(QStringLiteral("scene"), title);
     tb->set(QStringLiteral("file"), (fileName.isEmpty() ? QStringLiteral("not saved") : fileName) + star);
-    const int n = sceneDoc_ ? int(sceneDoc_->elements.size()) : 0;
+    const int n = int(model_->elements().size());
     tb->set(QStringLiteral("elements"), QStringLiteral("%1  ·  ⊗ %2").arg(n).arg(plot()->features().points.size()));
 }
 
@@ -1057,6 +1126,238 @@ void MainWindow::zoomLimit(bool closer) {
                  : QStringLiteral("Zoom limit: 10 000× wider than Fit. Further out, the scene is only a dot."));
 }
 
+// ------------------------------------------------------------------------------------------------ editing (V2-14)
+void MainWindow::onModelChanged(std::optional<int> focus) {
+    // the model changed (any command, undo, redo, load): the list with the row to select, the plot, the rest
+    sceneDoc_->elements = model_->elements();
+    plot()->setElements(model_->elements(), keepFeatures_);
+    keepFeatures_ = false;
+    sceneChanged(focus);
+    plot()->setSelectedElement(elements_->currentRow());
+    updateEditActions();
+}
+
+void MainWindow::updateEditActions() {
+    if (!undo_)
+        return;
+    const SceneModel &m = *model_;
+    auto lowerFirst = [](const std::string &t) { return QString::fromStdString(t).toLower(); };
+    undo_->setEnabled(m.canUndo());
+    undo_->setText(m.canUndo() ? QStringLiteral("Undo ") + lowerFirst(m.undoText()) : QStringLiteral("Undo"));
+    redo_->setEnabled(m.canRedo());
+    redo_->setText(m.canRedo() ? QStringLiteral("Redo ") + lowerFirst(m.redoText()) : QStringLiteral("Redo"));
+    const bool selected = elements_->currentRow() >= 0;
+    for (QAction *a : {editAct_, dupAct_, delAct_})
+        a->setEnabled(selected);
+}
+
+void MainWindow::flashDone() {
+    if (model_->canUndo())
+        flash(QString::fromStdString(model_->undoText()) + QStringLiteral("   —   ")
+              + (shortcuts_.firstKey(QStringLiteral("edit.undo")).isEmpty()
+                     ? QStringLiteral("Edit → Undo")
+                     : shortcuts_.firstKey(QStringLiteral("edit.undo")) + QStringLiteral(" to undo")));
+}
+
+QString MainWindow::statusMessage() const { return statusBar()->currentMessage(); }
+
+std::vector<physics::SceneIssue> MainWindow::previewIssues(const physics::Element &e, std::optional<int> row) const {
+    // the problems a change would cause (the dialog's lines); those of OTHER elements get their list number, e.g.
+    // "[2] Source / sink is behind the wall"
+    auto [cand, issues] = model::previewChange(model_->elements(), e, row);
+    const int own = row ? *row : int(cand.size()) - 1;
+    for (physics::SceneIssue &s : issues)
+        if (s.index && *s.index != own)
+            s.issue.message = "[" + std::to_string(*s.index + 1) + "] " + s.issue.message;
+    return issues;
+}
+
+bool MainWindow::runDialog(ElementDialog &dlg) {
+    if (dialogHook)
+        return dialogHook(dlg);
+    return dlg.exec() == QDialog::Accepted;
+}
+
+void MainWindow::addElementDialog(const QString &key, std::optional<physics::cplx> at) {
+    // the palette / Elements → Add: the dialog with the default values; the position is `at` (a type dropped on the
+    // plot) or the view's centre (rounded to 0.1)
+    const ElementView *view = elementView(key);
+    if (!view)
+        return;
+    physics::Element e = physics::Element::make(view->type);
+    const physics::TypeInfo &info = e.info();
+    if (info.posX >= 0 && at) {
+        e.v[size_t(info.posX)] = at->real();
+        e.v[size_t(info.posY)] = at->imag();
+    } else if (info.posX >= 0 && qstrcmp(info.params[size_t(info.posX)].key, "x0") == 0) {
+        const plot::Rect v = plot()->view();
+        e.v[size_t(info.posX)] = std::round(5.0 * (v.x0 + v.x1)) / 10.0 + 0.0;
+        e.v[size_t(info.posY)] = std::round(5.0 * (v.y0 + v.y1)) / 10.0 + 0.0;
+    }
+    ElementDialog dlg(*view, *theme_, false, e, [this](const physics::Element &x) { return previewIssues(x, std::nullopt); },
+                      this);
+    if (runDialog(dlg)) {
+        model_->add(dlg.element());
+        flashDone();
+    }
+}
+
+void MainWindow::editElement(int row) {
+    if (row < 0 || row >= int(model_->elements().size()))
+        return;
+    const physics::Element el = model_->elements()[size_t(row)];
+    ElementDialog dlg(elementView(el.type), *theme_, true, el,
+                      [this, row](const physics::Element &x) { return previewIssues(x, row); }, this);
+    if (runDialog(dlg)) {
+        const QString title = QString::fromStdString(model::elementTitle(el)).toLower();
+        if (!model_->replace(row, dlg.element(), "Edit " + title.toStdString()))
+            flash(QStringLiteral("No change."));
+        else
+            flashDone();
+    }
+}
+
+void MainWindow::moveElement(int row, const physics::Element &moved) {
+    // Move mode: an element dragged to a new place (one undoable step); the features shown stay until the new ones
+    if (row < 0 || row >= int(model_->elements().size()))
+        return;
+    const QString title = QString::fromStdString(model::elementTitle(model_->elements()[size_t(row)])).toLower();
+    keepFeatures_ = true;
+    if (!model_->replace(row, moved, "Move " + title.toStdString()))
+        plot()->setElements(model_->elements(), true);    // (nothing changed: the plot shows the model again)
+    keepFeatures_ = false;
+    flashDone();
+}
+
+void MainWindow::duplicateElement(int row) {
+    if (row >= 0 && row < int(model_->elements().size())) {
+        model_->duplicate(row, DUPLICATE_OFFSET);
+        flashDone();
+    }
+}
+
+void MainWindow::deleteElement(int row) {
+    if (row >= 0 && row < int(model_->elements().size())) {
+        model_->remove(row);
+        flashDone();
+    }
+}
+
+void MainWindow::clearAll() {
+    if (!model_->clear())
+        flash(QStringLiteral("Nothing to clear."));
+    else
+        flashDone();
+}
+
+void MainWindow::undo() {
+    plot()->cancelDrag();
+    const std::string text = model_->undoText();
+    model_->undo();
+    if (!text.empty())
+        flash(QStringLiteral("Undone: ") + QString::fromStdString(text));
+}
+
+void MainWindow::redo() {
+    plot()->cancelDrag();
+    const std::string text = model_->redoText();
+    model_->redo();
+    if (!text.empty())
+        flash(QStringLiteral("Redone: ") + QString::fromStdString(text));
+}
+
+void MainWindow::selectElement(int row) {
+    // from the plot or code; −1 clears the selection (also of a stagnation point)
+    plot()->selectStagnation(std::nullopt);
+    elements_->selectRow(row);
+}
+
+void MainWindow::setMouseMode(const QString &mode) {
+    // the bar's buttons, View → Mouse mode and the keys V / M / H: one mode
+    if (QToolButton *b = card_->bar()->modeButton(mode); b && !b->isChecked())
+        b->setChecked(true);
+    if (QAction *a = modeActions_.value(mode); a && !a->isChecked())
+        a->setChecked(true);
+    plot()->setMouseMode(mode == QLatin1String("move")  ? plot::PlotWidget::MouseMode::Move
+                         : mode == QLatin1String("pan") ? plot::PlotWidget::MouseMode::Pan
+                                                        : plot::PlotWidget::MouseMode::Select);
+}
+
+void MainWindow::registerShortcuts() {
+    // the commands whose key the user can change (Edit → Keyboard shortcuts…; 1.x ids, labels and groups)
+    const struct {
+        const char *id;
+        QAction *action;
+        const char *label, *group;
+    } rows[] = {{"file.new", newAct_, "New scene", "File"},
+                {"file.open", openAct_, "Open…", "File"},
+                {"file.save", saveAct_, "Save", "File"},
+                {"file.save_as", saveAsAct_, "Save as…", "File"},
+                {"file.export_figure", exportFig_, "Export figure…", "File"},
+                {"file.export_animation", exportAnim_, "Export animation (GIF / MP4)…", "File"},
+                {"file.export_data", exportData_, "Export data (CSV)…", "File"},
+                {"file.exit", exitAct_, "Exit", "File"},
+                {"edit.undo", undo_, "Undo", "Edit"},
+                {"edit.redo", redo_, "Redo", "Edit"},
+                {"edit.duplicate", dupAct_, "Duplicate selected element", "Edit"},
+                {"view.fit", fitAct_, "Fit view", "View"},
+                {"view.static", viewModeActions_.value(QStringLiteral("static")), "View: static streamlines", "View"},
+                {"view.particles", viewModeActions_.value(QStringLiteral("particles")), "View: particles (animated)",
+                 "View"},
+                {"view.pulses", viewModeActions_.value(QStringLiteral("pulses")),
+                 "View: pulses along streamlines (animated)", "View"},
+                {"view.pause", pauseAct_, "Pause / continue the animation", "View"},
+                {"view.fps", hudAction_, "Frame rate meter", "View"},
+                {"mode.select", modeActions_.value(QStringLiteral("select")), "Mouse mode: Select", "Plot"},
+                {"mode.move", modeActions_.value(QStringLiteral("move")), "Mouse mode: Move elements", "Plot"},
+                {"mode.pan", modeActions_.value(QStringLiteral("pan")), "Mouse mode: Pan", "Plot"},
+                {"help.guide", guideAct_, "User guide", "Help"},
+                {"help.beaver", beaverAct_, "Beaver: his menu", "Help"}};
+    for (const auto &r : rows)
+        shortcuts_.add(QString::fromLatin1(r.id), r.action, QString::fromUtf8(r.label), QString::fromLatin1(r.group));
+    for (const ElementView &t : elementViews())
+        shortcuts_.add(QStringLiteral("add.") + t.key, addActions_.value(t.key),
+                       QStringLiteral("Add %1…").arg(t.name.toLower()), QStringLiteral("Add element"), QStringList());
+    shortcuts_.listeners.push_back([this] {
+        QMap<QString, QString> hints;
+        for (const QString &m : {QStringLiteral("select"), QStringLiteral("move"), QStringLiteral("pan")})
+            hints.insert(m, shortcuts_.firstKey(QStringLiteral("mode.") + m));
+        card_->bar()->setShortcutHints(hints);
+    });
+    shortcuts_.load();
+}
+
+void MainWindow::editShortcuts() {
+    ShortcutsDialog dlg(shortcuts_, this);
+    dlg.exec();
+}
+
+bool MainWindow::eventFilter(QObject *obj, QEvent *e) {
+    // a mouse click anywhere in this window that is not on an element clears the selection. Not: the plot (it decides
+    // itself: a symbol selects, an empty place clears), the element list (an item selects, empty space clears), the
+    // Edit / Duplicate / Delete buttons and the menus (they act on the selection), other windows (dialogs)
+    if (e->type() != QEvent::MouseButtonPress)
+        return false;
+    auto *w = qobject_cast<QWidget *>(obj);
+    if (!w || w->window() != this)
+        return false;
+    // (Qt passes a press a child did not take on to its parents: decide by the widget really under the mouse)
+    if (QWidget *under = w->childAt(static_cast<QMouseEvent *>(e)->position().toPoint()))
+        w = under;
+    QTreeWidget *tree = elements_->tree();
+    QMenuBar *menus = header_->menuBar();
+    if (w == tree->viewport()) {
+        if (!tree->itemAt(static_cast<QMouseEvent *>(e)->position().toPoint()))
+            QTimer::singleShot(0, this, [this] { selectElement(-1); });
+    } else if (w == plot() || plot()->isAncestorOf(w) || w == menus || menus->isAncestorOf(w)
+               || w == elements_->editButton() || w == elements_->duplicateButton() || w == elements_->deleteButton()) {
+        // (they decide themselves)
+    } else if (w != tree && !tree->isAncestorOf(w)) {
+        selectElement(-1);
+    }
+    return false;
+}
+
 // ------------------------------------------------------------------------------------------------ state
 void MainWindow::setMeterOn(bool on) {
     hudAction_->setChecked(on);                    // (toggled → the plot's meter)
@@ -1066,9 +1367,10 @@ void MainWindow::setMeterOn(bool on) {
 WindowState MainWindow::state() const {
     WindowState s;
     s.theme = theme_->name();
-    s.scene = sceneDoc_;
+    s.scene = std::make_shared<model::SceneDocument>(*sceneDoc_);
+    s.scene->elements = model_->elements();
     s.scenePath = sceneDocPath_;
-    s.modified = modified_;
+    s.modified = model_->isModified();
     s.view = plot()->viewModel().target();
     s.hud = plot()->hudVisible();
     s.density = settings_->sliderValue(QStringLiteral("density"));
@@ -1087,11 +1389,12 @@ WindowState MainWindow::state() const {
 
 void MainWindow::restoreState(const WindowState &s) {
     applyTheme(Theme::byName(s.theme));
-    sceneDoc_ = s.scene;
+    if (s.scene)
+        sceneDoc_ = s.scene;
     sceneDocPath_ = s.scenePath;
-    modified_ = s.modified;
-    if (sceneDoc_)
-        plot()->setElements(sceneDoc_->elements);
+    model_->reset(sceneDoc_->elements);           // (the undo history stays with the old window)
+    if (s.modified)
+        model_->markModified();
     plot()->setView(s.view);
     plot()->setHudVisible(s.hud);
     hudAction_->setChecked(s.hud);
@@ -1143,9 +1446,10 @@ void MainWindow::placeGpuPanel() {
 // ------------------------------------------------------------------------------------------------ dev tools
 plot::PlotWidget::GpuReport MainWindow::saveGpuReport(const QString &dir) {
     QDir().mkpath(dir);
-    if (sceneDoc_) {
+    {
         try {
             model::SceneDocument doc = *sceneDoc_;                    // (a copy: the open scene stays as it is)
+            doc.elements = model_->elements();
             const plot::Rect v = plot()->view();
             doc.view = model::View{v.x0, v.x1, v.y0, v.y1};
             model::saveScene(std::filesystem::path(QDir(dir).filePath(QStringLiteral("scene.pflow")).toStdU16String()),
@@ -1223,7 +1527,7 @@ void MainWindow::applyTheme(const Theme &theme) {
     gpuPanel_->applyTheme(theme);
     for (QAction *a : themeGroup_->actions())
         a->setChecked(a->data().toString() == theme.name());
-    if (sceneDoc_ || elementsMenu_)
+    if (model_ && elementsMenu_)
         sceneChanged();
     update();
     colourTitleBar();
@@ -1287,8 +1591,7 @@ void MainWindow::refreshLive() {
         return;
     plot::FrameMeter &meter = plot()->meter();
     const double fps = meter.fps(plot()->now());
-    const physics::Scene empty;
-    const physics::Scene &els = sceneDoc_ ? sceneDoc_->elements : empty;
+    const physics::Scene &els = model_->elements();
     int shown = 0;
     for (const physics::Element &e : els)
         shown += e.enabled ? 1 : 0;

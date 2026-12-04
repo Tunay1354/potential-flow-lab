@@ -60,7 +60,7 @@ QPainterPath symbolPath(const QString &name) {
         p.lineTo(0, 0.5);
         p.lineTo(0.4, 0);
         p.closeSubpath();
-    } else {                                                     // "x": the "+" turned by 45°
+    } else {                                                     // "+", and "x": the "+" turned by 45°
         const double c[][2] = {{-0.5, -0.1}, {-0.5, 0.1}, {-0.1, 0.1}, {-0.1, 0.5}, {0.1, 0.5}, {0.1, 0.1},
                                {0.5, 0.1},   {0.5, -0.1}, {0.1, -0.1}, {0.1, -0.5}, {-0.1, -0.5}, {-0.1, -0.1}};
         QPainterPath plus;
@@ -68,6 +68,8 @@ QPainterPath symbolPath(const QString &name) {
         for (int k = 1; k < 12; ++k)
             plus.lineTo(c[k][0], c[k][1]);
         plus.closeSubpath();
+        if (name == QLatin1String("+"))
+            return plus;
         QTransform t;
         t.rotate(45);
         p = t.map(plus);
@@ -100,6 +102,11 @@ PlotWidget::PlotWidget(QWidget *parent) : QOpenGLWidget(parent) {
         update();
     });
     pool_.setMaxThreadCount(1);                // (the stagnation points: one background job at a time)
+    setAcceptDrops(true);                      // (an element type dragged from the palette)
+    zoomTimer_ = new QTimer(this);             // (the smooth wheel)
+    zoomTimer_->setTimerType(Qt::PreciseTimer);
+    zoomTimer_->setInterval(4);
+    connect(zoomTimer_, &QTimer::timeout, this, &PlotWidget::zoomTick);
     bandsTimer_ = new QTimer(this);
     bandsTimer_->setSingleShot(true);
     bandsTimer_->setInterval(BANDS_SETTLE_MS);
@@ -153,16 +160,25 @@ void PlotWidget::applyTheme(const Theme &theme) {
 }
 
 // ------------------------------------------------------------------------------------------------ scene and view
-void PlotWidget::setElements(const physics::Scene &elements) {
+void PlotWidget::setElements(const physics::Scene &elements, bool keepFeatures) {
+    if (drag_ == Drag::Element) {              // (the scene changed under a drag, e.g. an undo: the drag ends)
+        drag_ = Drag::None;
+        dragPreview_.reset();
+        emit dragFinished();
+    }
     elements_ = elements;
     images_ = physics::buildImageSystem(elements_);   // (once per scene: the streamlines of every frame use it)
     sceneLimits_ = sceneZoomLimits(elements_);
     updateLimits();
     refreshBands();
-    // the stagnation points belong to the old scene: gone until the new ones are worked out
+    // the stagnation points belong to the old scene: gone until the new ones are worked out (keepFeatures: shown until
+    // then — the scene after a drag is the last one dragged through)
     ++sceneGeneration_;
-    levels_.clear();
-    current_ = -1;
+    staleLevels_ = keepFeatures && !levels_.empty();
+    if (!staleLevels_) {
+        levels_.clear();
+        current_ = -1;
+    }
     contextTried_ = false;
     hint_.reset();
     selected_.reset();
@@ -414,10 +430,15 @@ void PlotWidget::paintOverlay(QPainter &p) {
         return;
     if (axes_[0].ticks.empty() && axes_[1].ticks.empty())
         prepareFrame();
-    drawDividing(p);
-    drawBodies(p);                     // (1.x: over the streamlines and dividing lines, under the symbols)
+    const bool features = !(drag_ == Drag::Element && !liveFeatures_);   // (hidden while dragging: 1.x)
+    if (features) {
+        drawDividing(p);
+        drawBodies(p);                 // (1.x: over the streamlines and dividing lines, under the symbols)
+    }
     drawElements(p);
-    drawStagnation(p);
+    if (features)
+        drawStagnation(p);
+    drawGhost(p);
     drawAxes(p, axes_[0], axes_[1]);
 }
 
@@ -690,7 +711,8 @@ void PlotWidget::drawWalls(QPainter &p, const Rect &r) {
         const SectorShading sh = sectorShading(s, r);
         shade(sh.mode, sh.polygon, theme_->color("el_sector"));
     }
-    // 2) the symbols (under the walls, as in 1.x)
+    // 2) the selected element's glow, then the symbols (under the walls, as in 1.x)
+    drawSelection(p, r);
     if (showMarkers_)
         drawMarkers(p);
     // 3) the lines: a wall where it borders the fluid, the sector sides; hatch marks on the solid side, a fixed
@@ -806,44 +828,7 @@ void PlotWidget::drawAxes(QPainter &p, const AxisDraw &bottom, const AxisDraw &l
     p.restore();
 }
 
-// ------------------------------------------------------------------------------------------------ the hand
-void PlotWidget::mousePressEvent(QMouseEvent *e) {
-    last_ = pressPos_ = e->position();
-    if (e->button() == Qt::LeftButton || e->button() == Qt::MiddleButton)
-        drag_ = Drag::Pan;
-    else if (e->button() == Qt::RightButton)
-        drag_ = Drag::Zoom;
-    e->accept();
-}
-
-void PlotWidget::mouseMoveEvent(QMouseEvent *e) {
-    const QPointF pos = e->position();
-    mouse_ = pos;
-    if (drag_ == Drag::Pan) {
-        panByPixels(pos.x() - last_.x(), pos.y() - last_.y());
-    } else if (drag_ == Drag::Zoom) {
-        // pyqtgraph with the aspect locked: 1.02 per pixel moved down (= out), about the point first pressed
-        zoomAt(std::pow(1.02, pos.y() - last_.y()), pressPos_);
-    }
-    last_ = pos;
-    emit cursorMoved();
-}
-
-void PlotWidget::mouseReleaseEvent(QMouseEvent *e) {
-    // a click (moved less than 6 px): select the stagnation point under it, or none (1.x: the beaver's rule too)
-    if (drag_ == Drag::Pan && e->button() == Qt::LeftButton
-        && std::hypot(e->position().x() - pressPos_.x(), e->position().y() - pressPos_.y()) <= 6.0)
-        selectStagnation(pickStagnation(e->position()));
-    drag_ = Drag::None;
-    e->accept();
-}
-
-void PlotWidget::wheelEvent(QWheelEvent *e) {
-    const double delta = e->angleDelta().y() != 0 ? e->angleDelta().y() : e->angleDelta().x();
-    if (delta != 0)
-        zoomAt(std::pow(WHEEL_STEP, delta * WHEEL_SCALE), e->position());
-    e->accept();
-}
+// (the hand: mouse, wheel, drops — plot_editing.cpp)
 
 void PlotWidget::leaveEvent(QEvent *e) {
     mouse_.reset();
@@ -1173,7 +1158,13 @@ void PlotWidget::setBodiesShown(bool on) {
 }
 
 void PlotWidget::requestFeatures() {
-    chooseLevel(current_);
+    if (drag_ == Drag::Element) {              // (while an element is dragged: the drag's own, quicker job)
+        if (liveFeatures_)
+            requestDragFeatures();
+        return;
+    }
+    if (!staleLevels_)
+        chooseLevel(current_);
     if (computing_)
         return;
     const int generation = sceneGeneration_;
@@ -1276,9 +1267,63 @@ void PlotWidget::requestFeatures() {
                     contextTried_ = true;
                 if (!hint_)
                     hint_ = hint;
+                if (staleLevels_) {                            // the first of the new scene replaces the old ones
+                    levels_.clear();
+                    current_ = -1;
+                    staleLevels_ = false;
+                }
                 addLevel(std::move(level));
                 update();
                 requestFeatures();                             // (the view may have moved on meanwhile)
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void PlotWidget::requestDragFeatures() {
+    // while an element is dragged (V2-14, "live"): only the view's region (3 × the view, no scene context) and the
+    // bodies on half as many cells — every result shown at once, then the next scene the drag has reached
+    if (computing_ || !liveFeatures_)
+        return;
+    computing_ = true;
+    const int generation = sceneGeneration_;
+    const physics::Scene scene = elements_;
+    const Rect v = view_.shown();
+    const double W = v.width(), H = v.height();
+    const physics::Box region{v.x0 - W, v.x1 + W, v.y0 - H, v.y1 + H};
+    const double scale = std::max(W, H), upp = 2.0 * view_.unitsPerPixel();
+    const bool bodies = showBodies_;
+    dragJobClock_.start();
+    pool_.start([this, scene, region, scale, upp, generation, bodies]() {
+        FeatureLevel level;
+        level.f = physics::featuresWithContext(scene, region, scale, std::nullopt);
+        level.scale = scale;
+        level.upp = upp;
+        level.tangents = lineTangents(scene, level.f.dividing);
+        if (bodies)
+            level.bodies = bodiesOf(scene, level.f, upp, nullptr);
+        QMetaObject::invokeMethod(
+            this,
+            [this, level = std::move(level), generation]() mutable {
+                computing_ = false;
+                const double ms = double(dragJobClock_.nsecsElapsed()) / 1e6;
+                if (drag_ == Drag::Element && liveFeatures_ && generation > shownDragGeneration_) {
+                    levels_.clear();                           // (the drag's newest: the only one shown)
+                    current_ = -1;
+                    addLevel(std::move(level));
+                    shownDragGeneration_ = generation;
+                    DragStats &st = dragStats_;
+                    st.featureMsMean = (st.featureMsMean * st.featureUpdates + ms) / (st.featureUpdates + 1);
+                    st.featureMsMax = std::max(st.featureMsMax, ms);
+                    ++st.featureUpdates;
+                    update();
+                }
+                if (drag_ == Drag::Element) {
+                    if (generation != sceneGeneration_)
+                        requestDragFeatures();                 // (the element has moved on meanwhile)
+                } else {
+                    requestFeatures();
+                }
             },
             Qt::QueuedConnection);
     });
@@ -1563,6 +1608,124 @@ void PlotWidget::drawStagnation(QPainter &p) {
     p.drawText(QPointF(x, y), xs);
     y += lineH;
     p.drawText(QPointF(x, y), ys);
+    p.restore();
+}
+
+// ------------------------------------------------------------------------------------------------ V2-14: selection, ghost
+QColor PlotWidget::elementColour(const Element &e) const {
+    const QString key = keyOf(e.type);
+    const bool sink = e.type == ElementType::Source && e.v[physics::P::S_M] < 0;
+    const QString colourKey = sink ? QStringLiteral("el_sink") : QStringLiteral("el_") + key;
+    return theme_->has(colourKey) ? theme_->color(colourKey) : theme_->color("plot_axis");
+}
+
+void PlotWidget::drawSelection(QPainter &p, const Rect &r) {
+    // 1.x: a few wide, semi-transparent dots under the selected symbol (glow_dots), wide semi-transparent lines under
+    // a selected wall or sector side (width + 0.6 × extra), in the element's own colour
+    if (selectedElement_ < 0 || selectedElement_ >= int(elements_.size()))
+        return;
+    const Element &e = elements_[size_t(selectedElement_)];
+    if (!e.enabled)
+        return;
+    const QColor colour = elementColour(e);
+    std::vector<std::pair<double, int>> glow;
+    for (int i = 0;; ++i) {
+        const QString k0 = QStringLiteral("selection_glow.%1.0").arg(i);
+        if (!hasLayoutValue(k0.toLatin1().constData()))
+            break;
+        glow.emplace_back(layoutValue(k0.toLatin1().constData()),
+                          int(layoutValue(QStringLiteral("selection_glow.%1.1").arg(i).toLatin1().constData())));
+    }
+    p.save();
+    if (showMarkers_) {
+        const MarkerStyle &style = markerStyle(keyOf(e.type).toLatin1().constData());
+        p.setPen(Qt::NoPen);
+        for (const cplx &z : physics::markerPoints(e)) {
+            const QPointF c = toWidget(z);
+            for (const auto &[extra, alpha] : glow) {
+                QColor g = colour;
+                g.setAlpha(alpha);
+                p.setBrush(g);
+                const double d = style.size + extra;
+                p.drawEllipse(c, 0.5 * d, 0.5 * d);
+            }
+        }
+    }
+    if (showWalls_) {
+        std::vector<Segment> segs;
+        if (e.type == ElementType::Wall) {
+            std::vector<Element> others;
+            for (const Element &w : elements_)
+                if (w.enabled && w.type == ElementType::Wall && !(w == e))
+                    others.push_back(w);
+            if (auto seg = visibleWallSegment(e, others, r))
+                segs.push_back(*seg);
+        } else if (e.type == ElementType::Sector) {
+            for (const auto &[seg, normal] : sectorSides(e, r))
+                segs.push_back(seg);
+        }
+        p.setBrush(Qt::NoBrush);
+        for (const auto &[extra, alpha] : glow) {
+            QColor g = colour;
+            g.setAlpha(alpha);
+            p.setPen(QPen(g, layoutValue("wall_width") + 0.6 * extra, Qt::SolidLine, Qt::FlatCap));
+            for (const Segment &s : segs)
+                p.drawLine(toWidget(s.first), toWidget(s.second));
+        }
+    }
+    p.restore();
+}
+
+void PlotWidget::drawGhost(QPainter &p) {
+    // a palette element on its way: a faint marker (a wall: "+") + its coordinates; a dragged element: its coordinates
+    p.save();
+    p.setClipRect(data_);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    if (ghost_) {
+        const QString key = ghost_->key;
+        const MarkerStyle &style = markerStyle(key.toLatin1().constData());
+        const QString colourKey = QStringLiteral("el_") + key;
+        QColor colour = theme_->has(colourKey) ? theme_->color(colourKey) : theme_->color("plot_axis");
+        colour.setAlpha(150);
+        QString symbol = key == QLatin1String("wall") ? QStringLiteral("+") : QString::fromLatin1(style.symbol);
+        if (symbol == QLatin1String("stagnation"))
+            symbol = QStringLiteral("o");
+        const double size = style.size + 4;
+        p.setPen(QPen(colour, 2.0));
+        p.setBrush(style.filled ? QBrush(colour) : QBrush(Qt::NoBrush));
+        const QPointF c = toWidget(ghost_->z);
+        QTransform t;
+        t.translate(c.x(), c.y());
+        t.scale(size, size);
+        p.drawPath(t.map(symbolPath(symbol)));
+        coordinateBox(p, ghost_->z, QString());
+    } else if (drag_ == Drag::Element && dragPreview_) {
+        const physics::TypeInfo &info = dragPreview_->info();
+        coordinateBox(p, cplx(dragPreview_->v[size_t(info.posX)], dragPreview_->v[size_t(info.posY)]), QString());
+    }
+    p.restore();
+}
+
+void PlotWidget::coordinateBox(QPainter &p, cplx z, const QString &text) {
+    // 1.x set_box_text(label, "x.xxx, y.yyy   (snap)", "1px 4px") at 12 px right of and above the point (its bottom
+    // left corner there): panel colours, monospaced 9 pt
+    const bool snap = ghost_ ? ghost_->snap : dragSnap_;
+    const QString s = text.isEmpty() ? QStringLiteral("%1, %2").arg(z.real(), 0, 'f', 3).arg(z.imag(), 0, 'f', 3)
+                                           + (snap ? QStringLiteral("   (snap)") : QString())
+                                     : text;
+    const QFont mono = makeFont("mono", 9.0);
+    const QFontMetricsF fm(mono);
+    const double w = fm.horizontalAdvance(s) + 8 + 2, h = fm.height() + 2 + 2;
+    const QPointF c = toWidget(z);
+    const QRectF box(c.x() + 12, c.y() - 12 - h, w, h);
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, false);
+    p.setPen(QPen(theme_->color("border"), 1));
+    p.setBrush(theme_->color("panel_bg"));
+    p.drawRect(box.adjusted(0.5, 0.5, -0.5, -0.5));
+    p.setFont(mono);
+    p.setPen(theme_->color("text"));
+    p.drawText(QPointF(box.left() + 5, box.top() + 2 + fm.ascent()), s);
     p.restore();
 }
 

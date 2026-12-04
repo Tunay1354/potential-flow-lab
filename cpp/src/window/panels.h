@@ -16,6 +16,8 @@
 #include <QStyledItemDelegate>
 #include <QWidget>
 
+#include <optional>
+
 class QCheckBox;
 class QComboBox;
 class QFormLayout;
@@ -55,17 +57,30 @@ private:
 class ElementsPanel : public QWidget {
     Q_OBJECT
 public:
+    // the list never changes elements itself: it asks (signals), the window turns the requests into undoable commands.
+    // The requests are emitted LATER (the next turn of the event loop): one rebuilds this list, and deleting the item
+    // whose own click / tick signal is still running would crash Qt (1.x)
     explicit ElementsPanel(QWidget *parent = nullptr);
     void applyTheme(const Theme &theme);
-    void setElements(const physics::Scene &elements);
+    // select: the row selected afterwards (−1: none; nullopt: keep the current one)
+    void setElements(const physics::Scene &elements, std::optional<int> select = std::nullopt);
     int currentRow() const;
+    void selectRow(int row);                     // (< 0 or out of range: none)
     QTreeWidget *tree() const { return tree_; }
+    QPushButton *editButton() const { return edit_; }
+    QPushButton *duplicateButton() const { return duplicate_; }
+    QPushButton *deleteButton() const { return delete_; }
 
 signals:
     void selectionChanged(int row);              // −1 = nothing selected
+    void editRequested(int row);
+    void enabledChanged(int row, bool on);
+    void duplicateRequested(int row);
+    void deleteRequested(int row);
 
 private:
     void selectionMoved();
+    void later(void (ElementsPanel::*signal)(int), int row);
     const Theme *theme_ = nullptr;
     physics::Scene elements_;
     QTreeWidget *tree_ = nullptr;
@@ -112,6 +127,7 @@ public:
     double sliderValue(const QString &key) const;
     void setSliderValue(const QString &key, double value);      // (emits settingChanged)
     QCheckBox *arrows() const { return arrows_; }
+    QCheckBox *liveDrag() const { return live_; }  // Computation → Live update while dragging (a program setting)
     QCheckBox *layer(const QString &key) const { return layers_.value(key); }
     QStringList layerKeys() const { return layerOrder_; }
 
@@ -127,6 +143,7 @@ signals:
     void fitRequested();
     void settingChanged(const QString &key, double value);
     void arrowsChanged(bool on);
+    void liveDragChanged(bool on);
     void layerChanged(const QString &key, bool on);
     void sectionsChanged();
     void message(const QString &text);
@@ -139,7 +156,7 @@ private:
     void addSection(const QString &key, const QString &title, QGroupBox *group, QVBoxLayout *lay);
     void viewTyped();
     ViewSpinBox *xmin_ = nullptr, *xmax_ = nullptr, *ymin_ = nullptr, *ymax_ = nullptr;
-    QCheckBox *arrows_ = nullptr;
+    QCheckBox *arrows_ = nullptr, *live_ = nullptr;
     QMap<QString, QSlider *> sliders_;
     QMap<QString, QCheckBox *> layers_;
     QStringList layerOrder_;
