@@ -2,7 +2,8 @@
 // Streamlines as multi-level ψ contours (V2-05). The same operations as streamPixel() / streamCoverage() in
 // cpp/src/plot/stream_field.cpp (float32, tested there against the physics in double-double): keep both in step.
 //
-// ψ = ψ_ref (CPU, double-double) + δ(p) (here, float32), p = the pixel's offset from the view centre; everything / N.
+// ψ = ψ_ref of the pixel's tile (CPU, double-double) + δ (here, float32): the terms relative to the view centre, the
+// view's series and the tile's own series (about the tile's centre); everything / N.
 // A pixel is on a line when ψ is close to a multiple of Δψ = q · 2^(L + base), L chosen from the local speed so the
 // lines stay ~u_smin pixels apart; odd lines of the level (Δψ / 2 apart) fade in and out with the speed.
 out vec4 frag;
@@ -13,7 +14,7 @@ uniform float u_upp;         // data units per logical pixel
 uniform int u_count;         // element records
 uniform sampler2D u_elems;   // 4 RGBA32F texels per record (the 16 floats of stream_field.cpp: prepareStream)
 uniform sampler2D u_table;   // R32F, 256 × tiles: fmod(ψ_ref of the tile, Δψ_L)
-uniform sampler2D u_tiles;   // 2 RGBA32F texels per tile: (head record of its series or −1, J, 1 / R, 0), (offset, 0, 0)
+uniform sampler2D u_tiles;   // 2 RGBA32F texels per tile: (its series' head record or −1, J, 1 / R, 0), (offset, 0, 0)
 uniform vec2 u_half;         // half the data area, data units
 uniform vec2 u_tileSize;     // a tile, data units
 uniform int u_tilesN;        // tiles per side (STREAM_TILES)
@@ -187,6 +188,32 @@ vec2 coefT(int i, int k) {
     vec4 t = texelFetch(u_elems, ivec2(4 * (i + 1) + k / 2, 0), 0);
     return (k % 2 == 0) ? t.xy : t.zw;
 }
+// a source's angle at the pixel measured from its angle at a centre (d = centre − z0, pp = the pixel's offset from
+// that centre): arg(1 + pp / d), every digit relative
+float relAngle(vec2 d, vec2 pp) {
+    vec2 z = d + pp, q = cdiv(pp, d);
+    return dot(q, q) < 0.09 ? clog1pSeries(q).y : atanF(z.y * d.x - z.x * d.y, z.x * d.x + z.y * d.y);
+}
+// the angle θ_c + dθ beyond ±π: the pixel is across the cut, n quanta less / more
+void countCut(float thc, float dth, float n, inout float jumps) {
+    float th = thc + dth;
+    if (th > PI) jumps -= n;
+    else if (th <= -PI) jumps += n;
+}
+// a series about a centre (head record h: (9, J, 1 / R); its coefficients in the next records), pp = the pixel's
+// offset from the centre, u = pp / R: S(u) = Σ b_j u^j by Horner for Q and Q'; ψ = Im(u Q), w = (Q + u Q') / R
+void seriesAt(int h, vec2 pp, out float psi, out vec2 w) {
+    vec4 head = tex(h, 0);
+    int J = int(head.y);
+    vec2 u = pp * head.z;
+    vec2 qv = coefT(h, J - 1), dq = vec2(0.0);
+    for (int j = J - 1; j >= 1; --j) {
+        dq = cmul(dq, u) + qv;
+        qv = cmul(qv, u) + coefT(h, j - 1);
+    }
+    psi = cmul(u, qv).y;
+    w = (qv + cmul(u, dq)) * head.z;
+}
 
 void main() {
     vec2 dev = gl_FragCoord.xy - u_origin;
@@ -209,7 +236,6 @@ void main() {
         bool flag = t0.y > 0.5;
         vec2 d = t0.zw;
         vec2 z = d + p;
-        vec2 q = cdiv(p, d);
         vec2 w = vec2(0.0);
         float psi = 0.0;
         if (type == 0) {                                   // uniform flow
@@ -221,18 +247,19 @@ void main() {
                 vec2 zr = cmul(z, vec2(t1.z, t2.x));
                 psi = t1.x * atanF(zr.y, zr.x);
             } else {
-                float dth = dot(q, q) < 0.09 ? clog1pSeries(q).y
-                                             : atanF(z.y * d.x - z.x * d.y, z.x * d.x + z.y * d.y);
-                float th = t1.w + dth;
-                if (th > PI) jumps -= t1.y;
-                else if (th <= -PI) jumps += t1.y;
+                float dth = relAngle(d, p);
+                countCut(t1.w, dth, t1.y, jumps);
                 psi = t1.x * dth;
             }
             w = cdiv(vec2(t1.x, 0.0), z);
         } else if (type == 2) {                            // vortex
-            if (flag) psi = -t1.x * logF(length(z));
-            else psi = -t1.x * (dot(q, q) < 0.09 ? clog1pSeries(q).x
-                                                 : 0.5 * (logF(z.x * z.x + z.y * z.y) - logF(d.x * d.x + d.y * d.y)));
+            if (flag) {
+                psi = -t1.x * logF(length(z));
+            } else {                                       // −g log|1 + p / d|
+                vec2 q = cdiv(p, d);
+                psi = -t1.x * (dot(q, q) < 0.09 ? clog1pSeries(q).x
+                                                : 0.5 * (logF(z.x * z.x + z.y * z.y) - logF(d.x * d.x + d.y * d.y)));
+            }
             w = cdiv(vec2(0.0, -t1.x), z);
         } else if (type == 3) {                            // doublet: A / z − A / d = −A p / (d z)
             vec2 A = t1.xy;
@@ -244,7 +271,7 @@ void main() {
             vec2 rot = t2.xy;
             float th, logr;
             if (flag) {                                    // (far: relative to the view centre)
-                vec2 L1 = clog1pSeries(q);
+                vec2 L1 = clog1pSeries(cdiv(p, d));
                 th = t2.z + L1.y;
                 logr = logF(length(z));
                 vec2 E = cexpm1(vec2(n * L1.x, n * L1.y));       // (1 + q)^n − 1
@@ -289,40 +316,21 @@ void main() {
         } else if (type == 8) {                            // a wall: no lines on its solid side
             if (t0.z + p.x * t1.x + p.y * t1.y < 0.0) fluid = false;
         } else if (type == 10) {                           // a source in a series whose cut may cross its disc
-            vec2 pc = flag ? pt : p;                       // (flag: measured from the tile's centre)
-            vec2 zc = d + pc, qc = cdiv(pc, d);
-            float dth = dot(qc, qc) < 0.09 ? clog1pSeries(qc).y
-                                           : atanF(zc.y * d.x - zc.x * d.y, zc.x * d.x + zc.y * d.y);
-            float th = t1.w + dth;
-            if (th > PI) jumps -= t1.y;
-            else if (th <= -PI) jumps += t1.y;
-        } else if (type == 9) {                            // the far elements: one series about the view centre
-            int J = int(t0.y);
-            vec2 u = p * t0.z;
-            vec2 qv = coefT(i, J - 1), dq = vec2(0.0);
-            for (int j = J - 1; j >= 1; --j) {
-                dq = cmul(dq, u) + qv;
-                qv = cmul(qv, u) + coefT(i, j - 1);
-            }
-            psi = cmul(u, qv).y;
-            w = (qv + cmul(u, dq)) * t0.z;
-            i += (J + 7) / 8;
+            countCut(t1.w, relAngle(d, flag ? pt : p), t1.y, jumps);   // (flag: measured from the tile's centre)
+        } else if (type == 9) {                            // the view's series
+            seriesAt(i, p, psi, w);
+            i += (int(t0.y) + 7) / 8;                      // (its coefficients' records)
         }
         psiSum += psi;
         wSum += w;
     }
     if (!fluid) discard;
     if (info0.x >= 0.0) {                                  // the tile's own series
-        int h = int(info0.x);
-        int J = int(info0.y);
-        vec2 u = pt * info0.z;
-        vec2 qv = coefT(h, J - 1), dq = vec2(0.0);
-        for (int j = J - 1; j >= 1; --j) {
-            dq = cmul(dq, u) + qv;
-            qv = cmul(qv, u) + coefT(h, j - 1);
-        }
-        psiSum += cmul(u, qv).y;
-        wSum += (qv + cmul(u, dq)) * info0.z;
+        float psi;
+        vec2 w;
+        seriesAt(int(info0.x), pt, psi, w);
+        psiSum += psi;
+        wSum += w;
     }
     float speed = length(wSum);
     float sp = max(speed, u_floor);

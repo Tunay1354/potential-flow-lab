@@ -386,17 +386,6 @@ void PlotWidget::paintOverlay(QPainter &p) {
         prepareFrame();
     drawElements(p);
     drawAxes(p, axes_[0], axes_[1]);
-    if (!streamWhy_.isEmpty()) {                       // why there are no streamlines (a scene with walls before V2-06)
-        p.save();
-        p.setFont(tickFont_);
-        const QRectF box = QFontMetricsF(tickFont_).boundingRect(streamWhy_).adjusted(-8, -5, 8, 5);
-        const QRectF at(data_.right() - box.width() - 10, data_.top() + 10, box.width(), box.height());
-        p.fillRect(at, theme_->color("panel_bg"));
-        p.setPen(theme_->color("text_muted"));
-        p.drawRect(at);
-        p.drawText(at, Qt::AlignCenter, streamWhy_);
-        p.restore();
-    }
 }
 
 void PlotWidget::drawGrid() {
@@ -446,11 +435,9 @@ bool PlotWidget::dataViewport(int &vx, int &vy, int &vw, int &vh) const {
 }
 
 void PlotWidget::drawStreamlines() {
-    streamWhy_.clear();
     if (!gpu_.ok || !showStreamlines_)
         return;
     const StreamFrame f = prepareStream(elements_, images_, view_, streamSettings_);
-    streamWhy_ = QString::fromStdString(f.why);
     int vx, vy, vw, vh;
     if (!f.draw || !dataViewport(vx, vy, vw, vh))
         return;

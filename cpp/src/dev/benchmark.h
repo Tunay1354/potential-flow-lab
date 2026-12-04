@@ -35,7 +35,6 @@ public:
 
     Benchmark(plot::PlotWidget *plot, double secondsPerRow, QObject *parent = nullptr);
     void start();
-    bool running() const { return running_; }
     QJsonObject result() const { return result_; }
     QString resultText() const;                    // a table for the results window
     double totalSeconds() const;

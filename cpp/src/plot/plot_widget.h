@@ -168,7 +168,6 @@ private:
     QTimer *stillTimer_ = nullptr;
     StreamSettings streamSettings_;
     bool showStreamlines_ = true;
-    QString streamWhy_;                 // why there are no streamlines (shown on the plot)
     std::unique_ptr<QOpenGLVertexArrayObject> vao_;
     FrameMeter meter_{1.0};
     QElapsedTimer clock_;

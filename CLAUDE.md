@@ -36,8 +36,8 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > PC measures speed).
 > **V2-05 notes:** streamlines = per-pixel multi-level ψ contours: `plot/stream_field` (CPU set-up in double + the
 > shader's float32 C++ twin `streamPixel` / `streamCoverage`), `cpp/shaders/streamlines.frag` (keep it in step with the
-> twin: the element texel layout, every formula), `plot/stream_gl` (GPU pass). GPU atan / log / exp / sin have ~1e-7
-> ABSOLUTE error → far forms use short series below 1e-2 (both sides). `test_stream` = twin vs double physics;
+> twin: the element texel layout, every formula), `plot/stream_gl` (GPU pass). (Since V2-06b no GPU built-in atan / log /
+> exp / sin in ψ / w: own functions, see below.) `test_stream` = twin vs the physics (double-double since V2-06b);
 > `test_gpu` = GPU picture vs twin (skips on the offscreen platform; on the server run it by hand: `DISPLAY=:99
 > QT_QPA_PLATFORM=xcb ../flowy-build/linux-dev/test_gpu`; on Windows it runs natively in ctest).
 > **V2-06 notes:** `physics/images` = 1.x images.py exactly (golden `v206_images.json`); the plot builds the image
@@ -50,7 +50,7 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > F_far(c + p) − F_far(c) = Σ b_j (p/R)^j with b_j summed in double on the CPU, coefficients in the following records
 > (8 per record; the loop skips them). Reason: in a slow wall corner the images' terms nearly cancel and summing them
 > per pixel in float32 was noisier than the line spacing. Any new far form: add it to the series, never as a separate
-> float32 term that may cancel. A source whose cut can cross the view stays separate.
+> float32 term that may cancel. (A source whose cut may cross the view: since V2-06b in the series too, + an ST_CUT record.)
 > **V2-06b notes:** ψ_ref and the series' coefficients are double-double (`physics/ddouble.h`: + − × ÷ only, atan2 / log /
 > exp / sincos / stable cot & log sin to ~1e-31): in a symmetric corner (w ∝ z³) the line spacing reaches ~1e-20 of ψ. The
 > series takes every source / vortex / doublet AND channel-row copy farther than 1.6 × the half diagonal (J ≤ 64; rows:
@@ -64,6 +64,9 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > record float 9). Slow floor 2⁻¹²; lines fade below it (gone at half of it). Check any
 > change with a twin-vs-dd-truth pixel sweep (test_stream `slowCornersMatchTheExactLinesPixelByPixel`; a wider sweep
 > lived in the session scratchpad: all presets + synthetic corners × Fit … 10 000×, 39 M pixels, 0 differ).
+> **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
+> records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
+> `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.
 
 ---------------------------------------------------------------------------------------------------------------
 ## 1. The project in one paragraph

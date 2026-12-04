@@ -204,7 +204,6 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
         int kind;                    // 0: coef log z (a source: s, a vortex: −i g), 1: A / z
         cplx coef;
         cdd d;                       // (series centre) − z0, exact
-        double ratio;                // R / |d|
     };
     std::vector<FarTerm> farTerms;
     std::vector<std::vector<FarTerm>> tileTerms(NT);
@@ -348,7 +347,7 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
         };
         const int jg = atCentre ? STREAM_TAYLOR_MAX + 1 : termsNeeded(size(std::abs(d)), ratio);
         if (jg <= STREAM_TAYLOR_MAX) {                   // far from the view: the view's series
-            farTerms.push_back({kind, coef, dD, ratio});
+            farTerms.push_back({kind, coef, dD});
             J = std::max(J, jg);
             psiG += value(dD);
             cutRecord(dD, ratio, false, ALL_TILES);
@@ -360,7 +359,7 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
             const double distT = std::abs(physics::toComplex(dT));
             const int jt = termsNeeded(size(distT), Rt / distT);
             if (jt <= STREAM_TAYLOR_MAX) {
-                tileTerms[size_t(ti)].push_back({kind, coef, dT, Rt / distT});
+                tileTerms[size_t(ti)].push_back({kind, coef, dT});
                 tileJ[size_t(ti)] = std::max(tileJ[size_t(ti)], jt);
                 psiT[size_t(ti)] += value(dT);
                 cutRecord(dT, Rt / distT, true, 1 << ti);
@@ -699,6 +698,36 @@ v2 clog1pAny(v2 q) {
     return clogF(v2{1.0f + q.x, q.y});
 }
 
+// a source's angle at the pixel measured from its angle at a centre (d = centre − z0, pp = the pixel's offset from
+// that centre): arg(1 + pp / d), every digit relative
+float relAngle(v2 d, v2 pp) {
+    const v2 z = add(d, pp), q = dvd(pp, d);
+    return q.x * q.x + q.y * q.y < 0.09f ? clog1pSeries(q).y : atanF(z.y * d.x - z.x * d.y, z.x * d.x + z.y * d.y);
+}
+// the angle θ_c + dθ beyond ±π: the pixel is across the cut, n quanta less / more
+void countCut(float thc, float dth, float n, float &jumps) {
+    const float th = thc + dth;
+    if (th > PIF)
+        jumps -= n;
+    else if (th <= -PIF)
+        jumps += n;
+}
+// a series about a centre (head record t, its coefficients in the next records, 8 per record), pp = the pixel's
+// offset from the centre, u = pp / R: S(u) = Σ b_j u^j by Horner for Q(u) = Σ b_j u^(j−1) and Q'; S = u Q,
+// w = S' / R = (Q + u Q') / R
+void seriesAt(const float *t, v2 pp, float &psi, v2 &w) {
+    const int J = int(t[1]);
+    const v2 u = scl(pp, t[2]);
+    const float *b = t + 16;
+    v2 qv{b[2 * (J - 1)], b[2 * (J - 1) + 1]}, dq{0.0f, 0.0f};
+    for (int j = J - 1; j >= 1; --j) {
+        dq = add(mul(dq, u), qv);
+        qv = add(mul(qv, u), v2{b[2 * (j - 1)], b[2 * (j - 1) + 1]});
+    }
+    psi = mul(u, qv).y;
+    w = scl(add(qv, mul(u, dq)), t[2]);
+}
+
 }  // namespace
 
 StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
@@ -721,7 +750,6 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
         const bool flag = t[1] > 0.5f;
         const v2 d{t[2], t[3]};
         const v2 z = add(d, p);                  // the element's offset to the pixel
-        const v2 q = dvd(p, d);                  // (relative forms: p / d)
         v2 w{0, 0};
         float psi = 0;
         if (type == ST_UNIFORM) {
@@ -734,22 +762,20 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
                 const v2 zr = mul(z, v2{t[6], t[8]});
                 psi = t[4] * atanF(zr.y, zr.x);
             } else {
-                float dth = q.x * q.x + q.y * q.y < 0.09f ? clog1pSeries(q).y
-                                                          : atanF(z.y * d.x - z.x * d.y, z.x * d.x + z.y * d.y);
-                const float th = t[7] + dth;
-                if (th > PIF)
-                    out.jumps -= t[5];
-                else if (th <= -PIF)
-                    out.jumps += t[5];
+                const float dth = relAngle(d, p);
+                countCut(t[7], dth, t[5], out.jumps);
                 psi = t[4] * dth;
             }
             w = dvd(v2{t[4], 0}, z);
         } else if (type == ST_VORTEX) {
-            if (flag)
+            if (flag) {
                 psi = -t[4] * logF(len(z));
-            else
-                psi = -t[4] * (q.x * q.x + q.y * q.y < 0.09f ? clog1pSeries(q).x
-                                                             : 0.5f * (logF(z.x * z.x + z.y * z.y) - logF(d.x * d.x + d.y * d.y)));
+            } else {                                     // −g log|1 + p / d|
+                const v2 q = dvd(p, d);
+                psi = -t[4] * (q.x * q.x + q.y * q.y < 0.09f
+                                   ? clog1pSeries(q).x
+                                   : 0.5f * (logF(z.x * z.x + z.y * z.y) - logF(d.x * d.x + d.y * d.y)));
+            }
             w = dvd(v2{0, -t[4]}, z);
         } else if (type == ST_DOUBLET) {
             const v2 A{t[4], t[5]};
@@ -761,7 +787,7 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
             float th;
             float logr;
             if (flag) {                                  // (far: relative to the view centre)
-                const v2 L1 = clog1pSeries(q);
+                const v2 L1 = clog1pSeries(dvd(p, d));
                 th = t[10] + L1.y;
                 logr = logF(len(z));
                 // F(z) / N − F(c) / N = F(c) / N · ((1 + q)^n − 1)
@@ -807,47 +833,21 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
         } else if (type == ST_WALL) {
             if (t[2] + p.x * t[4] + p.y * t[5] < 0.0f)   // the signed distance from the wall
                 out.fluid = false;
-        } else if (type == ST_CUT) {                     // (the same angle as a source's relative form: decision only)
-            const v2 pc = flag ? pt : p;                 // (flag: measured from the tile's centre)
-            const v2 zc = add(d, pc), qc = dvd(pc, d);
-            const float dth = qc.x * qc.x + qc.y * qc.y < 0.09f ? clog1pSeries(qc).y
-                                                              : atanF(zc.y * d.x - zc.x * d.y, zc.x * d.x + zc.y * d.y);
-            const float th = t[7] + dth;
-            if (th > PIF)
-                out.jumps -= t[5];
-            else if (th <= -PIF)
-                out.jumps += t[5];
-        } else if (type == ST_TAYLOR) {
-            // S(u) = Σ b_j u^j, u = p / R: Horner for Q(u) = Σ b_j u^(j−1) and Q'; S = u Q, S' = Q + u Q'
-            const int J = int(t[1]);
-            const v2 u = scl(p, t[2]);
-            const float *b = t + 16;                     // the coefficients: the next records, 8 per record
-            v2 qv{b[2 * (J - 1)], b[2 * (J - 1) + 1]}, dq{0.0f, 0.0f};
-            for (int j = J - 1; j >= 1; --j) {
-                dq = add(mul(dq, u), qv);
-                qv = add(mul(qv, u), v2{b[2 * (j - 1)], b[2 * (j - 1) + 1]});
-            }
-            psi = mul(u, qv).y;
-            w = scl(add(qv, mul(u, dq)), t[2]);
-            i += (J + 7) / 8;
+        } else if (type == ST_CUT) {                     // (flag: measured from the tile's centre)
+            countCut(t[7], relAngle(d, flag ? pt : p), t[5], out.jumps);
+        } else if (type == ST_TAYLOR) {                  // the view's series
+            seriesAt(t, p, psi, w);
+            i += (int(t[1]) + 7) / 8;                    // (its coefficients' records)
         }
         out.psi += psi;
         out.wx += w.x;
         out.wy += w.y;
     }
-    // the tile's own series
-    if (info[0] >= 0.0f) {
-        const float *t = &f.elements[size_t(info[0]) * 16];
-        const int J = int(t[1]);
-        const v2 u = scl(pt, t[2]);
-        const float *b = t + 16;
-        v2 qv{b[2 * (J - 1)], b[2 * (J - 1) + 1]}, dq{0.0f, 0.0f};
-        for (int j = J - 1; j >= 1; --j) {
-            dq = add(mul(dq, u), qv);
-            qv = add(mul(qv, u), v2{b[2 * (j - 1)], b[2 * (j - 1) + 1]});
-        }
-        const v2 w = scl(add(qv, mul(u, dq)), t[2]);
-        out.psi += mul(u, qv).y;
+    if (info[0] >= 0.0f) {                       // the tile's own series
+        float psi;
+        v2 w;
+        seriesAt(&f.elements[size_t(info[0]) * 16], pt, psi, w);
+        out.psi += psi;
         out.wx += w.x;
         out.wy += w.y;
     }
@@ -891,8 +891,8 @@ float streamCoverage(const StreamFrame &f, float x, float y, float areaW, float 
     const float g = std::clamp((frac - 0.35f) / 0.65f, 0.0f, 1.0f);
     const float fade = 1.0f - g * g * (3.0f - 2.0f * g);
     const float covO = std::clamp(0.5f * lw + 0.5f - dOdd * toPx, 0.0f, 1.0f) * fade;
-    // right at a stagnation point (slower than the floor) the lines fade out, gone at half of it: there any rounding of ψ is
-    // a large shift on screen (ψ error / speed)
+    // right at a stagnation point (slower than the floor) the lines fade out, gone at half of it: there any rounding
+    // of ψ is a large shift on screen (ψ error / speed)
     const float still = std::clamp(2.0f * speed / f.slowFloor - 1.0f, 0.0f, 1.0f);
     const float cov = std::max(covE, covO) * still;
     return std::isfinite(cov) ? cov : 0.0f;
