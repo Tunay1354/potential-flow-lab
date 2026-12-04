@@ -456,6 +456,30 @@ void MainWindow::buildMenus() {
                                    .arg(makeFont("mono", 9).family(), QString::fromStdString(r.text()).toHtmlEscaped()));
         box.exec();
     });
+    QAction *gpuCheck = help->addAction(QStringLiteral("Check the GPU against the CPU"));
+    connect(gpuCheck, &QAction::triggered, this, [this] {
+        // (V2-06d: the tests check the shader in a bare context; this checks it in the program's own, on this card)
+        const plot::PlotWidget::GpuCheck c = plot_->checkGpuAgainstCpu();
+        QMessageBox box(this);
+        box.setWindowTitle(QStringLiteral("GPU against CPU"));
+        if (!c.ran) {
+            box.setIcon(QMessageBox::Information);
+            box.setText(QStringLiteral("Not checked: %1.").arg(c.note));
+        } else {
+            const bool ok = c.differ <= c.pixels / 2000 && c.meanDiff < 1e-3;
+            box.setIcon(ok ? QMessageBox::Information : QMessageBox::Warning);
+            box.setText(ok ? QStringLiteral("The graphics card draws the streamlines as the CPU computes them.")
+                           : QStringLiteral("The graphics card's streamlines differ from the CPU's."));
+            box.setInformativeText(QStringLiteral("%1 pixels of this view compared: %2 differ (%3 %), mean "
+                                                  "difference %4.\n%5")
+                                       .arg(c.pixels)
+                                       .arg(c.differ)
+                                       .arg(100.0 * c.differ / c.pixels, 0, 'f', 3)
+                                       .arg(c.meanDiff, 0, 'g', 3)
+                                       .arg(plot_->gpuInfo().renderer));
+        }
+        box.exec();
+    });
     QAction *bench = help->addAction(QStringLiteral("Smoothness benchmark…"));
     connect(bench, &QAction::triggered, this, [this] {
         dev::Benchmark probe(plot_, 3.0);

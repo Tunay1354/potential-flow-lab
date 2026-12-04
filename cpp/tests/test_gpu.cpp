@@ -153,6 +153,60 @@ private slots:
         renderer.release();
     }
 
+    void leftoverUnpackStateChangesNothing() {
+        // (V2-06d) in the program, Qt's own drawing (text, icons) may leave a pixel-unpack state in the context — a row
+        // length, skipped rows / pixels, alignment 1: the streamline pass's uploads must not depend on it (the tiles'
+        // level tables came out shifted: seams at the tiles' edges on his PC)
+        if (!ready_)
+            QSKIP("no OpenGL 3.3 here (offscreen test platform)");
+        using T = ElementType;
+        const physics::Scene scene{make(T::Vortex, {{"Gamma", 2.0}, {"y0", 1.0}}),
+                                   make(T::Wall, {{"xw", 0.0}, {"yw", 0.0}, {"theta_w", 0.0}, {"side", 0}})};
+        const int W = 360, H = 220;
+        StreamRenderer renderer;
+        QString error;
+        QVERIFY2(renderer.init(error), qPrintable(error));
+        QOpenGLFramebufferObjectFormat ff;
+        ff.setInternalTextureFormat(GL_RGBA32F);
+        QOpenGLFramebufferObject fbo(W, H, ff);
+        QOpenGLExtraFunctions *gl = ctx_.extraFunctions();
+        View v;
+        v.setPixelSize(W, H);
+        v.setTarget(Rect{-16.5, 14.4, -2.4, 12.2});            // (his screenshot: zoomed out, all 16 tiles differ)
+        StreamSettings st;
+        st.density = 2.0;
+        const StreamFrame f = prepareStream(scene, v, st);
+        QVERIFY(f.draw);
+        gl->glPixelStorei(GL_UNPACK_ROW_LENGTH, 37);
+        gl->glPixelStorei(GL_UNPACK_SKIP_ROWS, 3);
+        gl->glPixelStorei(GL_UNPACK_SKIP_PIXELS, 5);
+        gl->glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        fbo.bind();
+        gl->glViewport(0, 0, W, H);
+        gl->glClearColor(0, 0, 0, 0);
+        gl->glClear(GL_COLOR_BUFFER_BIT);
+        renderer.draw(f, 0, 0, float(W), float(H), 1.0f, QColor(255, 255, 255));
+        std::vector<float> rgba(size_t(W) * H * 4);
+        gl->glReadPixels(0, 0, W, H, GL_RGBA, GL_FLOAT, rgba.data());
+        fbo.release();
+        GLint rowLength = 0;
+        gl->glGetIntegerv(GL_UNPACK_ROW_LENGTH, &rowLength);
+        gl->glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        gl->glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+        gl->glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+        gl->glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        QCOMPARE(rowLength, 37);                                  // (and the state is put back as it was)
+        int bad = 0;
+        for (int row = 0; row < H; ++row)
+            for (int x = 0; x < W; ++x) {
+                const float g = rgba[(size_t(row) * W + x) * 4 + 3];
+                const float c = streamCoverage(f, x + 0.5f, float(H - 1 - row) + 0.5f, float(W), float(H), 1.0f);
+                bad += std::abs(g - c) > 0.25f ? 1 : 0;
+            }
+        QVERIFY2(bad <= W * H / 2000, qPrintable(QStringLiteral("%1 pixels differ").arg(bad)));
+        renderer.release();
+    }
+
     void dynamicResolutionDrawsTheSameLines() {
         // half the resolution, stretched: the same lines, a little softer (compared with the sharp twin, loosely)
         if (!ready_)

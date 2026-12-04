@@ -64,6 +64,12 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > record float 9). Slow floor 2⁻¹²; lines fade below it (gone at half of it). Check any
 > change with a twin-vs-dd-truth pixel sweep (test_stream `slowCornersMatchTheExactLinesPixelByPixel`; a wider sweep
 > lived in the session scratchpad: all presets + synthetic corners × Fit … 10 000×, 39 M pixels, 0 differ).
+> **V2-06d notes:** Qt's own drawing in the window may leave pixel-unpack state (GL_UNPACK_ROW_LENGTH …) in the GL
+> context: `StreamRenderer::draw` sets the defaults around its uploads and keeps every texture ONE row (a 2D table
+> was read shifted: seams at the tiles on his NVIDIA; tests never saw it). Help → Check the GPU against the CPU /
+> `Flowy scene --gpu-check [--view …] [--density D]` = the GPU in the program's own context vs the twin, on HIS card:
+> ask him for it whenever the picture looks wrong only on his PC. One flow term alone (a sector, a lone source …):
+> floor STREAM_SLOW_FLOOR_ALONE = 2⁻⁴⁰ (nothing can cancel).
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

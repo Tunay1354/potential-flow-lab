@@ -10,6 +10,7 @@
 
 #include <QFile>
 #include <QFontMetricsF>
+#include <QOpenGLFramebufferObject>
 #include <QMouseEvent>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLTimerQuery>
@@ -432,6 +433,48 @@ bool PlotWidget::dataViewport(int &vx, int &vy, int &vw, int &vh) const {
     vw = x1 - x0;
     vh = yBottom - yTop;
     return vw > 0 && vh > 0;
+}
+
+PlotWidget::GpuCheck PlotWidget::checkGpuAgainstCpu() {
+    GpuCheck r;
+    if (!gpu_.ok || !streams_) {
+        r.note = QStringLiteral("no OpenGL 3.3 streamline renderer here");
+        return r;
+    }
+    const StreamFrame f = prepareStream(elements_, images_, view_, streamSettings_);
+    const int W = view_.pixelWidth(), H = view_.pixelHeight();
+    if (!f.draw || W <= 0 || H <= 0) {
+        r.note = QStringLiteral("no streamlines in this view");
+        return r;
+    }
+    makeCurrent();                                 // (this window's context: whatever state Qt's drawing left in it)
+    QOpenGLFramebufferObjectFormat ff;
+    ff.setInternalTextureFormat(GL_RGBA32F);
+    QOpenGLFramebufferObject fbo(W, H, ff);
+    fbo.bind();
+    glViewport(0, 0, W, H);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    streams_->draw(f, 0, 0, float(W), float(H), 1.0f, QColor(255, 255, 255));
+    std::vector<float> rgba(size_t(W) * H * 4);
+    glReadPixels(0, 0, W, H, GL_RGBA, GL_FLOAT, rgba.data());
+    fbo.release();
+    QOpenGLFramebufferObject::bindDefault();
+    doneCurrent();
+    double sum = 0.0;
+    for (int row = 0; row < H; ++row)
+        for (int x = 0; x < W; ++x) {
+            const float gpu = rgba[(size_t(row) * W + x) * 4 + 3];
+            const float cpu = streamCoverage(f, x + 0.5f, float(H - 1 - row) + 0.5f, float(W), float(H), 1.0f);
+            const float d = std::abs(gpu - cpu);
+            sum += d;
+            r.differ += d > 0.25f ? 1 : 0;
+        }
+    r.ran = true;
+    r.pixels = W * H;
+    r.meanDiff = sum / r.pixels;
+    update();
+    return r;
 }
 
 void PlotWidget::drawStreamlines() {

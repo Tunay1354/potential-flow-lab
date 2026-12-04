@@ -46,6 +46,9 @@ inline constexpr double STREAM_SERIES_RATIO = 0.625;  // farther than 1.6 × a s
 inline constexpr double STREAM_SERIES_TOL = 1e-3;     // the series' truncation error: below this × the finest spacing
 inline constexpr double STREAM_SLOW_FLOOR = 0.000244140625;   // 2^-12: slower than this × the view's 90 % speed, the
                                                       // lines spread out (V2-06b: was 1.2 %, slow corners were empty)
+inline constexpr double STREAM_SLOW_FLOOR_ALONE = 9.094947017729282e-13;   // 2^-40: the same with one flow term alone
+                                                      // (a sector flow): no terms that could cancel, its own form is
+                                                      // exact relative to itself — lines right into its vertex (V2-06d)
 inline constexpr double STREAM_ROW_RELATIVE = 0.05;   // a view smaller than this × a row's period: relative forms
 
 enum StreamType : int {

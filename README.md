@@ -26,14 +26,15 @@ MSVC 2022 64-bit** (resmi Qt installer, `C:\Qt`).
 5. C++ testleri: Ctrl+Shift+P → "Tasks: Run Task" → **Flowy 2.0: tests**.
 6. Akıcılık ölçümü (V2-04'ten): Run and Debug'da **"Flowy 2.0: benchmark (screen refresh)"** veya **"(unlimited)"** →
    ~2 dk kendi kendine pan / zoom yapar (fareye dokunma), sonuç penceresi + `C:\flowy-build\benchmark-*.json`.
-   Program içinde: **Help → Smoothness benchmark…**; hareket ederken **F3** = frame rate meter.
+   Program içinde: **Help → Smoothness benchmark…**; hareket ederken **F3** = frame rate meter; **Help → Check the GPU
+   against the CPU**: o anki görünüm ekran kartında çizilip C++ hesabıyla piksel piksel karşılaştırılır.
 
 Şu anki 2.0 penceresi (V2-06): ahşap header + menüler, "engine room" kartında OpenGL plot (sol sürükle = pan,
 tekerlek / sağ sürükle = zoom, **F** = Fit, zoom 10 000× limitli; grid, eksenler, elemanların sembolleri ve duvarlar,
 **streamline'lar** her pikselde çok seviyeli ψ çizgileri olarak, duvarlı sahnelerde method of images ile; kart
 zorlanırsa dynamic resolution), preset seçici, STREAMLINES (Show, Density, Line width), sahnenin elemanları + scene
 check + wall images, **View → Frame rate**: ekranın yenileme hızı (vsync) / Unlimited. Komut satırı: `Flowy [sahne.pflow] [--theme dark] [--fps unlimited] [--fps-meter]
-[--view x0,x1,y0,y1] [--benchmark DOSYA [--seconds S] [--quit]] [--screenshot DOSYA]`.
+[--view x0,x1,y0,y1] [--density D] [--benchmark DOSYA [--seconds S] [--quit]] [--screenshot DOSYA] [--gpu-check]`.
 
 | Klasör / dosya | İçerik |
 |---|---|

@@ -155,7 +155,9 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
     f.base = float(base);
     f.upp = float(upp);
     f.sminPx = float(smin);
-    f.slowFloor = float(STREAM_SLOW_FLOOR * p90 / N);
+    // the floor: a guard against the float32 error of terms that nearly cancel; one term alone has none
+    const double slowFloor = system.flows.size() == 1 ? STREAM_SLOW_FLOOR_ALONE : STREAM_SLOW_FLOOR;
+    f.slowFloor = float(slowFloor * p90 / N);
     f.lineWidthPx = float(settings.lineWidth);
     f.cx = c.real();
     f.cy = c.imag();
@@ -208,7 +210,7 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
     std::vector<FarTerm> farTerms;
     std::vector<std::vector<FarTerm>> tileTerms(NT);
     std::vector<int> tileJ(NT, 2);
-    const double floorSpacing = smin * upp * STREAM_SLOW_FLOOR * p90 / N;        // the finest spacing drawn (/ N)
+    const double floorSpacing = smin * upp * slowFloor * p90 / N;                // the finest spacing drawn (/ N)
     const double seriesTol = STREAM_SERIES_TOL * floorSpacing;
     // the terms the series needs for a term of size `mag` at R / |d| = ratio (its share of the error: below
     // STREAM_SERIES_TOL × the finest spacing over all the plain terms); more than STREAM_TAYLOR_MAX: its own form
@@ -509,6 +511,7 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
     f.tables.assign(size_t(NT) * STREAM_LEVELS, 0.0f);
     f.refHi.assign(NT, 0.0);
     f.refLo.assign(NT, 0.0);
+    std::vector<float> viewTable;                        // (tiles with no terms of their own: ψ_ref = psiG)
     for (int ti = 0; ti < NT; ++ti) {
         float *info = &f.tiles[size_t(ti) * 8];
         info[0] = -1.0f;                                 // the head record of its series (none: −1)
@@ -524,8 +527,16 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
         const dd ref = psiG + psiT[size_t(ti)];
         f.refHi[size_t(ti)] = ref.hi;
         f.refLo[size_t(ti)] = ref.lo;
+        const bool plainTile = psiT[size_t(ti)].hi == 0.0 && psiT[size_t(ti)].lo == 0.0;
+        float *table = &f.tables[size_t(ti) * STREAM_LEVELS];
+        if (plainTile && !viewTable.empty()) {
+            std::copy(viewTable.begin(), viewTable.end(), table);
+            continue;
+        }
         for (int L = 0; L < STREAM_LEVELS; ++L)
-            f.tables[size_t(ti) * STREAM_LEVELS + size_t(L)] = float(physics::fmod(ref, std::ldexp(quantum, L + base)));
+            table[L] = float(physics::fmod(ref, std::ldexp(quantum, L + base)));
+        if (plainTile)
+            viewTable.assign(table, table + STREAM_LEVELS);
     }
     f.draw = f.records > 0;
     return f;

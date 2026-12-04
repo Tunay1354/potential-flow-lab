@@ -95,6 +95,15 @@ public:
 
     // dynamic resolution: the share of the data area's pixels the streamlines were drawn at in the last frame (1 =
     // all), and the GPU time of the last measured streamline pass (ms; −1 = not measured)
+    // the GPU against the CPU (Help → Check the GPU against the CPU): the current view's streamlines drawn by the
+    // graphics card in this window's own OpenGL context, pixel by pixel against the shader's C++ twin
+    struct GpuCheck {
+        bool ran = false;
+        int pixels = 0, differ = 0;            // pixels compared / differing by more than a quarter of full ink
+        double meanDiff = 0.0;
+        QString note;                          // why it did not run
+    };
+    GpuCheck checkGpuAgainstCpu();
     double resolutionScale() const { return lastScale_; }
     double streamPassMs() const { return lastPassMs_; }
 

@@ -69,18 +69,36 @@ void StreamRenderer::draw(const StreamFrame &f, int vx, int vy, float areaW, flo
                           const QColor &colour, float minLinePx) {
     if (!gl_ || !prog_ || !prog_->isLinked() || !f.draw)
         return;
+    // The upload reads our arrays as they are: the pixel-unpack state that Qt's own drawing (text, icons) may have
+    // left in the context — a row length, skipped rows / pixels, a bound unpack buffer — is set to the plain
+    // defaults for these calls and put back afterwards (V2-06d: the tiles' tables came out shifted on his PC).
+    GLint rowLength = 0, skipRows = 0, skipPixels = 0, alignment = 4, unpackBuffer = 0;
+    gl_->glGetIntegerv(GL_UNPACK_ROW_LENGTH, &rowLength);
+    gl_->glGetIntegerv(GL_UNPACK_SKIP_ROWS, &skipRows);
+    gl_->glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &skipPixels);
+    gl_->glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+    gl_->glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &unpackBuffer);
+    gl_->glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    gl_->glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    gl_->glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+    gl_->glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+    gl_->glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     gl_->glActiveTexture(GL_TEXTURE0);
     gl_->glBindTexture(GL_TEXTURE_2D, elemTex_);
-    gl_->glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4 * f.records, 1, 0, GL_RGBA, GL_FLOAT, f.elements.data());
     const int nTiles = STREAM_TILES * STREAM_TILES;
     gl_->glActiveTexture(GL_TEXTURE1);
-    gl_->glBindTexture(GL_TEXTURE_2D, tableTex_);                     // one row of levels per tile
-    gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, STREAM_LEVELS, nTiles, 0, GL_RED, GL_FLOAT, f.tables.data());
+    gl_->glBindTexture(GL_TEXTURE_2D, tableTex_);                     // the tiles' level tables, one after another
+    gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, STREAM_LEVELS * nTiles, 1, 0, GL_RED, GL_FLOAT, f.tables.data());
     gl_->glActiveTexture(GL_TEXTURE2);
     gl_->glBindTexture(GL_TEXTURE_2D, tileTex_);                      // 2 texels per tile
     gl_->glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 2 * nTiles, 1, 0, GL_RGBA, GL_FLOAT, f.tiles.data());
     gl_->glActiveTexture(GL_TEXTURE0);
+    gl_->glPixelStorei(GL_UNPACK_ROW_LENGTH, rowLength);
+    gl_->glPixelStorei(GL_UNPACK_SKIP_ROWS, skipRows);
+    gl_->glPixelStorei(GL_UNPACK_SKIP_PIXELS, skipPixels);
+    gl_->glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
+    gl_->glBindBuffer(GL_PIXEL_UNPACK_BUFFER, GLuint(unpackBuffer));
     gl_->glEnable(GL_BLEND);
     gl_->glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);                 // (premultiplied)
     prog_->bind();

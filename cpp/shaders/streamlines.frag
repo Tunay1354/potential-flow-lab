@@ -13,7 +13,7 @@ uniform float u_dpr;
 uniform float u_upp;         // data units per logical pixel
 uniform int u_count;         // element records
 uniform sampler2D u_elems;   // 4 RGBA32F texels per record (the 16 floats of stream_field.cpp: prepareStream)
-uniform sampler2D u_table;   // R32F, 256 × tiles: fmod(ψ_ref of the tile, Δψ_L)
+uniform sampler2D u_table;   // R32F, one row: 256 per tile, tile after tile: fmod(ψ_ref of the tile, Δψ_L)
 uniform sampler2D u_tiles;   // 2 RGBA32F texels per tile: (its series' head record or −1, J, 1 / R, 0), (offset, 0, 0)
 uniform vec2 u_half;         // half the data area, data units
 uniform vec2 u_tileSize;     // a tile, data units
@@ -340,7 +340,7 @@ void main() {
     int m1 = clamp(int(l0) + 1, 0, 255);
     int e1 = m1 + int(u_base);
     float s1 = u_q * pow2(e1);
-    float v = texelFetch(u_table, ivec2(m1, ti), 0).r + psiSum;
+    float v = texelFetch(u_table, ivec2(ti * 256 + m1, 0), 0).r + psiSum;
     float r1 = v - s1 * floor(v / s1);
     if (jumps != 0.0 && u_jumpWhole == 0) {               // no common quantum: added as they are
         float v2 = r1 + jumps * u_jump;

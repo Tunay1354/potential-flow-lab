@@ -2,6 +2,8 @@
 //   Flowy [scene.pflow] [--theme light|dark] [--fps screen|unlimited]
 //         [--screenshot FILE [--after-ms N]]          a picture of the window, then quit (checks)
 //         [--benchmark FILE [--seconds S] [--quit]]   the smoothness benchmark (Help → Smoothness benchmark)
+//         [--gpu-check]                               Help → Check the GPU against the CPU, printed, then quit
+//         [--view x0,x1,y0,y1] [--density D]          (checks)
 #include "app_info.h"
 #include "system_info.h"
 #include "theme/theme.h"
@@ -14,6 +16,8 @@
 #include <QPixmap>
 #include <QScreen>
 #include <QTimer>
+
+#include <cstdio>
 
 
 #ifdef Q_OS_WIN
@@ -56,7 +60,13 @@ int main(int argc, char **argv) {
     QCommandLineOption viewOpt(QStringLiteral("view"), QStringLiteral("show this region: x0,x1,y0,y1 (checks)"),
                                QStringLiteral("x0,x1,y0,y1"));
     QCommandLineOption meterOpt(QStringLiteral("fps-meter"), QStringLiteral("start with the frame rate meter (F3) on"));
-    args.addOptions({themeOpt, fpsOpt, shotOpt, afterOpt, benchOpt, secondsOpt, quitOpt, viewOpt, meterOpt});
+    QCommandLineOption gpuCheckOpt(QStringLiteral("gpu-check"),
+                                   QStringLiteral("draw the view on the GPU, compare with the CPU, print, quit "
+                                                  "(exit code 0: the same, 1: they differ, 2: not checked)"));
+    QCommandLineOption densityOpt(QStringLiteral("density"), QStringLiteral("streamline density for this run (checks)"),
+                                  QStringLiteral("D"));
+    args.addOptions({themeOpt, fpsOpt, shotOpt, afterOpt, benchOpt, secondsOpt, quitOpt, viewOpt, meterOpt, gpuCheckOpt,
+                     densityOpt});
     args.addPositionalArgument(QStringLiteral("scene"), QStringLiteral("a .pflow scene to open"),
                                QStringLiteral("[scene.pflow]"));
     args.process(app);
@@ -79,6 +89,28 @@ int main(int argc, char **argv) {
     }
     if (args.isSet(meterOpt))
         host.window()->setMeterOn(true);
+    if (args.isSet(densityOpt)) {
+        flowy::plot::StreamSettings st = host.window()->plot()->streamSettings();
+        st.density = args.value(densityOpt).toDouble();
+        host.window()->plot()->setStreamSettings(st);
+    }
+    if (args.isSet(gpuCheckOpt)) {
+        host.window()->resize(1536, 830);
+        host.window()->show();
+        QTimer::singleShot(1500, &app, [&] {             // (after a few frames: Qt's own drawing has run)
+            const auto c = host.window()->plot()->checkGpuAgainstCpu();
+            if (!c.ran) {
+                std::printf("GPU check: not checked (%s)\n", qPrintable(c.note));
+                app.exit(2);
+                return;
+            }
+            const bool ok = c.differ <= c.pixels / 2000 && c.meanDiff < 1e-3;
+            std::printf("GPU check: %d of %d pixels differ, mean %.3g: %s\n", c.differ, c.pixels, c.meanDiff,
+                        ok ? "the same" : "DIFFERENT");
+            app.exit(ok ? 0 : 1);
+        });
+        return app.exec();
+    }
     if (args.isSet(shotOpt)) {
         host.window()->resize(1536, 830);                  // the owner's screen (1920 × 1080 at 125 %)
         host.window()->show();
