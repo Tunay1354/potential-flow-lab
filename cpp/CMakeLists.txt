@@ -52,7 +52,7 @@ add_library(flowy_core STATIC
     src/plot/frame_hud.h src/plot/frame_hud.cpp
     src/plot/stream_field.h src/plot/stream_field.cpp
     src/plot/stream_gl.h src/plot/stream_gl.cpp
-    src/plot/plot_widget.h src/plot/plot_widget.cpp
+    src/plot/plot_widget.h src/plot/plot_widget.cpp src/plot/gpu_report.cpp
     src/window/main_window.h src/window/main_window.cpp
     src/window/window_host.h src/window/window_host.cpp
     src/dev/compare_1x.h src/dev/compare_1x.cpp

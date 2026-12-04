@@ -70,6 +70,13 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > `Flowy scene --gpu-check [--view …] [--density D]` = the GPU in the program's own context vs the twin, on HIS card:
 > ask him for it whenever the picture looks wrong only on his PC. One flow term alone (a sector, a lone source …):
 > floor STREAM_SLOW_FLOOR_ALONE = 2⁻⁴⁰ (nothing can cancel).
+> **V2-06e notes:** seams at the tiles still on his RTX 3050 after V2-06d (walls; a source / its images near the VIEW's
+> edge; they slide when panning); never on the server. Help → **Save a GPU report…** / `--gpu-report DIR`
+> (`plot/gpu_report.cpp`): the next frame (sharp) also draws, inside `paintGL`'s native painting = the window's own GL
+> state, the shader with `u_debug` 1–3 (ψ / w / jumps; tile + 1 / level / table value / tile head; J / 1/R / offset)
+> into an RGBA32F FBO + a copy like the window's (its GL_SAMPLES, its origin) + the window's own resolved picture;
+> compared with `streamProbe` (the twin's steps) tile by tile. Verdict: data read wrong / arithmetic / window path.
+> `frame.json` = the whole StreamFrame (rebuild the exact frame on the server from his report).
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

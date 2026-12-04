@@ -352,7 +352,11 @@ void PlotWidget::paintGL() {
         glClearColor(float(bg.redF()), float(bg.greenF()), float(bg.blueF()), 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         drawGrid();
+        if (capture_ && !capture_->done)
+            captureState();
         drawStreamlines();
+        if (capture_ && !capture_->done)
+            captureStreams();                  // (Help → Save a GPU report: gpu_report.cpp)
         p.endNativePainting();
         paintOverlay(p);
         if (!gpu_.ok) {

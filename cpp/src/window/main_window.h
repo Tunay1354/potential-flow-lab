@@ -4,6 +4,7 @@
 // bar) replaces the card from V2-13 on.
 #pragma once
 
+#include "plot/plot_widget.h"
 #include "plot/view.h"
 
 #include <QMainWindow>
@@ -67,6 +68,8 @@ public:
     // the smoothness benchmark (dev/benchmark.h): results to `file` (empty: next to the program); a window with the
     // table at the end unless quitAfter (then the program closes: command line)
     void runBenchmark(const QString &file, double secondsPerRow, bool quitAfter);
+    // Help → Save a GPU report (V2-06e): the scene with this view (scene.pflow) + the plot's report into dir
+    plot::PlotWidget::GpuReport saveGpuReport(const QString &dir);
 
 signals:
     void reopenRequested(bool unlimited);          // View → Frame rate changed: main.cpp builds a new window

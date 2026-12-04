@@ -66,7 +66,7 @@ void StreamRenderer::release() {
 }
 
 void StreamRenderer::draw(const StreamFrame &f, int vx, int vy, float areaW, float areaH, float dpr,
-                          const QColor &colour, float minLinePx) {
+                          const QColor &colour, float minLinePx, int debug) {
     if (!gl_ || !prog_ || !prog_->isLinked() || !f.draw)
         return;
     // The upload reads our arrays as they are: the pixel-unpack state that Qt's own drawing (text, icons) may have
@@ -123,6 +123,9 @@ void StreamRenderer::draw(const StreamFrame &f, int vx, int vy, float areaW, flo
     prog_->setUniformValue("u_width", f.lineWidthPx);
     prog_->setUniformValue("u_minLine", minLinePx);
     prog_->setUniformValue("u_color", QVector3D(float(colour.redF()), float(colour.greenF()), float(colour.blueF())));
+    prog_->setUniformValue("u_debug", debug);
+    if (debug != 0)
+        gl_->glDisable(GL_BLEND);                                     // (the values themselves)
     {
         QOpenGLVertexArrayObject::Binder bind(vao_.get());
         gl_->glDrawArrays(GL_TRIANGLES, 0, 3);

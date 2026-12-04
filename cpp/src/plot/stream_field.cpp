@@ -865,11 +865,12 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
     return out;
 }
 
-float streamCoverage(const StreamFrame &f, float x, float y, float areaW, float areaH, float dpr) {
-    const float px = (x - 0.5f * areaW) * f.upp, py = (0.5f * areaH - y) * f.upp;
-    const StreamPixel s = streamPixel(f, px, py);
+StreamProbe streamProbe(const StreamFrame &f, float px, float py, float dpr) {
+    StreamProbe r;
+    r.pixel = streamPixel(f, px, py);
+    const StreamPixel &s = r.pixel;
     if (!s.fluid)
-        return 0.0f;
+        return r;
     const float speed = std::sqrt(s.wx * s.wx + s.wy * s.wy);
     const float sp = std::max(speed, f.slowFloor);
     const float lev = std::log2(f.sminPx * f.upp * sp / f.q) - f.base;
@@ -878,7 +879,10 @@ float streamCoverage(const StreamFrame &f, float x, float y, float areaW, float 
     const int m1 = std::clamp(int(l0) + 1, 0, STREAM_LEVELS - 1);
     const int e1 = m1 + int(f.base);
     const float s1 = f.q * pow2(e1);
-    const float v = f.tables[size_t(s.tile) * STREAM_LEVELS + size_t(m1)] + s.psi;
+    r.m1 = m1;
+    r.s1 = s1;
+    r.table = f.tables[size_t(s.tile) * STREAM_LEVELS + size_t(m1)];
+    const float v = r.table + s.psi;
     float r1 = v - s1 * std::floor(v / s1);                       // GLSL mod()
     if (s.jumps != 0.0f && !f.jumpsWhole) {
         // the cuts crossed, strengths with no common quantum: added as they are (the lines do not meet across the
@@ -906,7 +910,13 @@ float streamCoverage(const StreamFrame &f, float x, float y, float areaW, float 
     // of ψ is a large shift on screen (ψ error / speed)
     const float still = std::clamp(2.0f * speed / f.slowFloor - 1.0f, 0.0f, 1.0f);
     const float cov = std::max(covE, covO) * still;
-    return std::isfinite(cov) ? cov : 0.0f;
+    r.coverage = std::isfinite(cov) ? cov : 0.0f;
+    return r;
+}
+
+float streamCoverage(const StreamFrame &f, float x, float y, float areaW, float areaH, float dpr) {
+    const float px = (x - 0.5f * areaW) * f.upp, py = (0.5f * areaH - y) * f.upp;
+    return streamProbe(f, px, py, dpr).coverage;
 }
 
 }  // namespace flowy::plot

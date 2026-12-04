@@ -3,6 +3,7 @@
 //         [--screenshot FILE [--after-ms N]]          a picture of the window, then quit (checks)
 //         [--benchmark FILE [--seconds S] [--quit]]   the smoothness benchmark (Help → Smoothness benchmark)
 //         [--gpu-check]                               Help → Check the GPU against the CPU, printed, then quit
+//         [--gpu-report DIR]                          Help → Save a GPU report into DIR, then quit
 //         [--view x0,x1,y0,y1] [--density D]          (checks)
 #include "app_info.h"
 #include "system_info.h"
@@ -63,10 +64,14 @@ int main(int argc, char **argv) {
     QCommandLineOption gpuCheckOpt(QStringLiteral("gpu-check"),
                                    QStringLiteral("draw the view on the GPU, compare with the CPU, print, quit "
                                                   "(exit code 0: the same, 1: they differ, 2: not checked)"));
+    QCommandLineOption gpuReportOpt(QStringLiteral("gpu-report"),
+                                    QStringLiteral("save a GPU report of the view into DIR, quit (exit code 0: the card "
+                                                   "draws as the CPU, 1: it differs, 2: no report)"),
+                                    QStringLiteral("dir"));
     QCommandLineOption densityOpt(QStringLiteral("density"), QStringLiteral("streamline density for this run (checks)"),
                                   QStringLiteral("D"));
     args.addOptions({themeOpt, fpsOpt, shotOpt, afterOpt, benchOpt, secondsOpt, quitOpt, viewOpt, meterOpt, gpuCheckOpt,
-                     densityOpt});
+                     gpuReportOpt, densityOpt});
     args.addPositionalArgument(QStringLiteral("scene"), QStringLiteral("a .pflow scene to open"),
                                QStringLiteral("[scene.pflow]"));
     args.process(app);
@@ -108,6 +113,22 @@ int main(int argc, char **argv) {
             std::printf("GPU check: %d of %d pixels differ, mean %.3g: %s\n", c.differ, c.pixels, c.meanDiff,
                         ok ? "the same" : "DIFFERENT");
             app.exit(ok ? 0 : 1);
+        });
+        return app.exec();
+    }
+    if (args.isSet(gpuReportOpt)) {
+        host.window()->resize(1536, 830);
+        host.window()->show();
+        const QString dir = args.value(gpuReportOpt);
+        QTimer::singleShot(1500, &app, [&, dir] {
+            const auto r = host.window()->saveGpuReport(dir);
+            if (!r.ran) {
+                std::printf("GPU report: none (%s)\n", qPrintable(r.note));
+                app.exit(2);
+                return;
+            }
+            std::printf("GPU report in %s:\n%s\n", qPrintable(dir), qPrintable(r.summary));
+            app.exit(r.same ? 0 : 1);
         });
         return app.exec();
     }

@@ -19,6 +19,7 @@
 #include <QSlider>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -28,13 +29,16 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QPainter>
 #include <QScreen>
 #include <QScrollArea>
 #include <QSettings>
 #include <QStatusBar>
 #include <QSurfaceFormat>
+#include <QStandardPaths>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -480,6 +484,32 @@ void MainWindow::buildMenus() {
         }
         box.exec();
     });
+    QAction *gpuReport = help->addAction(QStringLiteral("Save a GPU report…"));
+    connect(gpuReport, &QAction::triggered, this, [this] {
+        // (V2-06e: what this card computes for the view on the screen, saved to send for a check)
+        const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+        const QString dir = QDir(docs).filePath(
+            QStringLiteral("%1 GPU report/%2")
+                .arg(QLatin1String(app_info::APP_NAME), QDateTime::currentDateTime().toString(QStringLiteral(
+                                                            "yyyy-MM-dd_HH-mm-ss"))));
+        const plot::PlotWidget::GpuReport r = saveGpuReport(dir);
+        QMessageBox box(this);
+        box.setWindowTitle(QStringLiteral("GPU report"));
+        if (!r.ran) {
+            box.setIcon(QMessageBox::Information);
+            box.setText(QStringLiteral("No report: %1.").arg(r.note));
+            box.exec();
+            return;
+        }
+        box.setIcon(r.same ? QMessageBox::Information : QMessageBox::Warning);
+        box.setText(QStringLiteral("Saved in %1").arg(QDir::toNativeSeparators(dir)));
+        box.setInformativeText(r.summary);
+        QPushButton *open = box.addButton(QStringLiteral("Open the folder"), QMessageBox::AcceptRole);
+        box.addButton(QMessageBox::Close);
+        box.exec();
+        if (box.clickedButton() == open)
+            QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+    });
     QAction *bench = help->addAction(QStringLiteral("Smoothness benchmark…"));
     connect(bench, &QAction::triggered, this, [this] {
         dev::Benchmark probe(plot_, 3.0);
@@ -505,6 +535,22 @@ void MainWindow::buildMenus() {
                                     QString::fromUtf8(app_info::APP_SUBTITLE), infoText().toHtmlEscaped()
                                                                                    .replace('\n', "<br>")));
     });
+}
+
+plot::PlotWidget::GpuReport MainWindow::saveGpuReport(const QString &dir) {
+    QDir().mkpath(dir);
+    if (sceneDoc_) {
+        try {
+            model::SceneDocument doc = *sceneDoc_;                    // (a copy: the open scene stays as it is)
+            const plot::Rect v = plot_->view();
+            doc.view = model::View{v.x0, v.x1, v.y0, v.y1};
+            model::saveScene(std::filesystem::path(QDir(dir).filePath(QStringLiteral("scene.pflow")).toStdU16String()),
+                             doc);
+        } catch (const model::SceneFileError &) {
+            // (the report itself still has the frame)
+        }
+    }
+    return plot_->saveGpuReport(dir);
 }
 
 void MainWindow::runBenchmark(const QString &fileIn, double secondsPerRow, bool quitAfter) {

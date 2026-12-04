@@ -28,6 +28,8 @@ uniform float u_floor;       // slowest speed counted (normalised)
 uniform float u_width;       // line width, logical px
 uniform float u_minLine;     // at least this wide (device px): 0, or ~1.2 when drawn at a lowered resolution
 uniform vec3 u_color;
+uniform int u_debug;         // 0: the lines; 1–3: this pixel's values, for Help → Save a GPU report (V2-06e):
+                             // 1 (ψ, w, jumps), 2 (tile + 1, level, table value, tile's head), 3 (J, 1 / R, offset)
 
 const float PI = 3.14159265358979;
 
@@ -340,7 +342,11 @@ void main() {
     int m1 = clamp(int(l0) + 1, 0, 255);
     int e1 = m1 + int(u_base);
     float s1 = u_q * pow2(e1);
-    float v = texelFetch(u_table, ivec2(ti * 256 + m1, 0), 0).r + psiSum;
+    float tableValue = texelFetch(u_table, ivec2(ti * 256 + m1, 0), 0).r;
+    if (u_debug == 1) { frag = vec4(psiSum, wSum.x, wSum.y, jumps); return; }
+    if (u_debug == 2) { frag = vec4(float(ti) + 1.0, float(m1), tableValue, info0.x); return; }   // (0: discarded)
+    if (u_debug == 3) { frag = vec4(info0.y, info0.z, info1.x, info1.y); return; }
+    float v = tableValue + psiSum;
     float r1 = v - s1 * floor(v / s1);
     if (jumps != 0.0 && u_jumpWhole == 0) {               // no common quantum: added as they are
         float v2 = r1 + jumps * u_jump;

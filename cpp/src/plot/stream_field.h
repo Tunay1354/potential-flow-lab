@@ -116,6 +116,14 @@ struct StreamPixel {
 
 // the shader's per-pixel work, in float32 like the GPU: p = offset from the view centre in data units
 StreamPixel streamPixel(const StreamFrame &f, float px, float py);
+// the shader's whole work for one pixel (p = offset from the view centre, data units), with its steps: the level m1, its
+// spacing s1 (/ N) and the table value it reads (Help → Save a GPU report compares them with the card's, V2-06e)
+struct StreamProbe {
+    StreamPixel pixel;
+    int m1 = -1;                 // −1: not fluid (no line)
+    float s1 = 0.0f, table = 0.0f, coverage = 0.0f;
+};
+StreamProbe streamProbe(const StreamFrame &f, float px, float py, float dpr);
 // the line coverage (0 … 1) of the pixel whose centre is (x, y) logical px from the data area's top left
 float streamCoverage(const StreamFrame &f, float x, float y, float areaW, float areaH, float dpr);
 

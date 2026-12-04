@@ -93,8 +93,6 @@ public:
     void setStreamlinesShown(bool on);
     bool streamlinesShown() const { return showStreamlines_; }
 
-    // dynamic resolution: the share of the data area's pixels the streamlines were drawn at in the last frame (1 =
-    // all), and the GPU time of the last measured streamline pass (ms; −1 = not measured)
     // the GPU against the CPU (Help → Check the GPU against the CPU): the current view's streamlines drawn by the
     // graphics card in this window's own OpenGL context, pixel by pixel against the shader's C++ twin
     struct GpuCheck {
@@ -104,6 +102,20 @@ public:
         QString note;                          // why it did not run
     };
     GpuCheck checkGpuAgainstCpu();
+    // Help → Save a GPU report (V2-06e): the next frame's streamlines are also drawn into pictures of their own, in the
+    // window's own OpenGL state at that moment — the shader's values per pixel (ψ, w, cut crossings, the pixel's tile,
+    // its level and the table value it reads), a copy drawn exactly like the window's (multisampled, at its origin) —
+    // and compared pixel by pixel, tile by tile with the C++ twin. Into dir: report.txt, pictures, mismatches.csv and
+    // frame.json (the frame's records, tiles and tables: the same frame can be rebuilt on another computer).
+    struct GpuReport {
+        bool ran = false;
+        bool same = false;                     // the card computes what the twin computes, everywhere
+        QString summary;                       // a few lines for the message box
+        QString note;                          // why it did not run
+    };
+    GpuReport saveGpuReport(const QString &dir);
+    // dynamic resolution: the share of the data area's pixels the streamlines were drawn at in the last frame (1 =
+    // all), and the GPU time of the last measured streamline pass (ms; −1 = not measured)
     double resolutionScale() const { return lastScale_; }
     double streamPassMs() const { return lastPassMs_; }
 
@@ -169,6 +181,23 @@ private:
     std::unique_ptr<QOpenGLShaderProgram> grid_;
     std::unique_ptr<StreamRenderer> streams_;
     std::unique_ptr<QOpenGLTimerQuery> timer_;
+    // a GPU report's pictures, taken inside one frame (gpu_report.cpp)
+    struct GpuCapture {
+        bool done = false;
+        QString note;
+        StreamFrame f;
+        int vx = 0, vy = 0, vw = 0, vh = 0, fullW = 0, fullH = 0, samples = 0;
+        float areaW = 0, areaH = 0, dpr = 1;
+        double scale = 1.0;
+        std::vector<float> pass[4];            // RGBA32F, vw × vh, bottom row first: the shader with u_debug 0 … 3
+        std::vector<unsigned char> msaa;       // RGBA8: white lines drawn like the window's (its samples, its origin)
+        std::vector<unsigned char> window;     // RGBA8: the window's own grid + lines of this frame (before the axes)
+        QStringList state;                     // the OpenGL state the window's streamlines were drawn in
+        QStringList errors;                    // glGetError after each step
+    };
+    std::unique_ptr<GpuCapture> capture_;      // set: the next frame takes the pictures
+    void captureState();
+    void captureStreams();
     bool timerBusy_ = false;
     float timerScale_ = 1.0f;
     double resScale_ = 1.0, lastScale_ = 1.0, lastPassMs_ = -1.0;

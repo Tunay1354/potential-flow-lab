@@ -32,8 +32,11 @@ public:
     bool init(QString &error);
     void release();                              // (context current) the GPU objects
     // the viewport (device px, GL: y from the bottom) must be the data area; areaW / areaH = its logical size
+    // debug 1–3 (Help → Save a GPU report): instead of the lines, each pixel's values in an RGBA32F target, no
+    // blending — 1: (ψ − ψ_ref, w.x, w.y, jumps), 2: (tile, level, table value, tile's series head), 3: (tile's J,
+    // 1 / R, offset x, offset y)
     void draw(const StreamFrame &f, int vx, int vy, float areaW, float areaH, float dpr, const QColor &colour,
-              float minLinePx = 0.0f);
+              float minLinePx = 0.0f, int debug = 0);
     // the same at scale × the resolution (scale < 1: an offscreen picture, stretched into the viewport vx, vy, vw, vh
     // of the framebuffer `target`); scale >= 1 draws directly
     void drawScaled(const StreamFrame &f, int vx, int vy, int vw, int vh, float areaW, float areaH, float dpr,
