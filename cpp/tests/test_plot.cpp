@@ -12,6 +12,7 @@
 #include "theme/theme.h"
 
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QImage>
 #include <QPainter>
 #include <QSignalSpy>
@@ -295,6 +296,62 @@ private slots:
             w.paintOverlay(p);
         }
         QCOMPARE(at(0.0, 0.0), t.color("el_sink"));
+    }
+
+    void stagnationPointsOnThePlot() {
+        // V2-08: worked out in the background for 3 × the view; a click selects a point (its dividing lines, its box),
+        // a click elsewhere deselects; panning inside the region keeps them, a zoom in of 3 × searches again
+        PlotWidget w;
+        w.resize(1000, 600);
+        const Theme &t = Theme::light();
+        w.applyTheme(t);
+        QElapsedTimer clock;
+        clock.start();
+        w.setElements(liftingCylinder());
+        w.fitView();
+        QTRY_VERIFY_WITH_TIMEOUT(!w.featuresPending(), 20000);
+        std::fprintf(stderr, "test_plot: lifting cylinder's stagnation points in %lld ms\n",
+                     static_cast<long long>(clock.elapsed()));
+        const auto &f = w.features();
+        QCOMPARE(int(f.points.size()), 2);
+        for (const auto &p : f.points)
+            QCOMPARE(int(p.kind), int(physics::StagnationKind::Body));
+        QVERIFY(!f.dividing.empty());
+        // a click on the first point selects it, a click on empty fluid deselects
+        const auto &v = w.viewModel();
+        const QRectF d = w.dataRect();
+        const QPoint at(int(std::lround(d.left() + v.toPx(f.points[0].z.real()))),
+                        int(std::lround(d.top() + v.toPy(f.points[0].z.imag()))));
+        QTest::mouseClick(&w, Qt::LeftButton, {}, at + QPoint(3, -2));
+        QVERIFY(w.selectedStagnation() && *w.selectedStagnation() == 0);
+        QImage img(w.size(), QImage::Format_ARGB32_Premultiplied);
+        img.fill(t.color("plot_bg"));
+        {
+            QPainter p(&img);
+            w.prepareFrame();
+            w.paintOverlay(p);
+        }
+        QCOMPARE(img.pixelColor(at), t.color("stagnation"));          // the marker: a ring with a cross (its centre)
+        int ink = 0;                                                  // its dividing lines and its box are drawn
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x)
+                ink += img.pixelColor(x, y) == t.color("dividing_streamline") ? 1 : 0;
+        QVERIFY2(ink > 200, qPrintable(QString::number(ink)));
+        QTest::mouseClick(&w, Qt::LeftButton, {}, QPoint(int(d.left()) + 30, int(d.top()) + 30));
+        QVERIFY(!w.selectedStagnation());
+        // a pan inside the searched region: nothing to do; a zoom in of 3 ×: searched again at the finer scale
+        w.setView({-3.5, 3.5, -2.0, 2.0});
+        QVERIFY(!w.featuresPending());
+        const Rect r = w.view();
+        w.setView({r.x0 / 3, r.x1 / 3, r.y0 / 3, r.y1 / 3});
+        QVERIFY(w.featuresPending());
+        QTRY_VERIFY_WITH_TIMEOUT(!w.featuresPending(), 20000);
+        QCOMPARE(int(w.features().points.size()), 2);
+        // a new scene: the old points go at once
+        w.setElements({make(ElementType::Uniform, {{"V", 1.0}}), make(ElementType::Source, {{"m", 1.0}})});
+        QVERIFY(w.features().points.empty());
+        QTRY_VERIFY_WITH_TIMEOUT(!w.featuresPending(), 20000);
+        QCOMPARE(int(w.features().points.size()), 1);
     }
 
     void presetsOpenOnThePlot() {

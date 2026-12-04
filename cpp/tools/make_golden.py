@@ -16,6 +16,9 @@ v204_view.json    — V2-04: the axes' ticks and numbers (pyqtgraph's AxisItem, 
                      ranges / lengths; Fit and the zoom limits of presets and random scenes (canvas.fit_range,
                      scene_zoom_limits); the wall drawing geometry (app/geometry.py: fluid polygon, visible wall
                      pieces, sector shading and sides) for presets and random wall / sector scenes in several views.
+v208_stagnation.json — V2-08: stagnation points (kinds) and dividing streamlines (physics/stagnation.py:
+                     flow_features as the 1.x plot calls it: 3× the view at the view's scale; features_with_context),
+                     where the fluid comes from (origin.py: trace_origin, open_elements) for presets and random scenes.
 v207_maps.json    — V2-07: the colour maps' bands (app/canvas/contours.py: nice_step, speed_bands, cp_bands with the
                      themes' colours) for random |V| / Cp samples and edge cases.
 """
@@ -531,12 +534,92 @@ def maps_golden():
     return {"steps": steps, "cases": cases}
 
 
+def _line_samples(ln, every=8):
+    """A dividing streamline in the golden data: every 8th point and the last (the C++ side checks that each lies on
+    its line), with the number of points."""
+    idx = list(range(0, len(ln), every))
+    if idx[-1] != len(ln) - 1:
+        idx.append(len(ln) - 1)
+    return {"n": int(len(ln)), "pts": [[float(ln[i, 0]), float(ln[i, 1])] for i in idx]}
+
+
+def _features_json(f):
+    return {"points": [{"z": cjson(p.z), "kind": p.kind} for p in f.points],
+            "dividing": [_line_samples(ln) for ln in f.dividing], "owners": list(map(int, f.owners)),
+            "inner": [_line_samples(ln) for ln in f.inner], "inner_owners": list(map(int, f.inner_owners))}
+
+
+def stagnation_golden():
+    from types import SimpleNamespace
+    from app.canvas.canvas import PlotCanvas
+    from physics.field import active
+    from physics.origin import bodies_box, open_elements, trace_origin
+    from physics.stagnation import features_with_context, flow_features
+    rng = random.Random(SEED + 8)
+    scenes = []
+    for folder in sorted(os.listdir(os.path.join(ROOT, "presets"))):
+        for fn in sorted(os.listdir(os.path.join(ROOT, "presets", folder))):
+            doc = scene_file.load_scene(os.path.join(ROOT, "presets", folder, fn))
+            scenes.append((f"{folder}/{fn}", doc.elements))
+    for k in range(16):
+        scenes.append((f"random {k}", random_check_scene(rng)))
+    cases = []
+    for name, els in scenes:
+        ns = SimpleNamespace(elements=els)
+        (x0, x1), (y0, y1) = PlotCanvas.fit_range(ns)
+        views = [(x0, x1, y0, y1)]
+        sing = [complex(p) for p in field.singular_points(els)]
+        for _ in range(2):                                     # zoomed in 3 … 30× near a singular point
+            c = rng.choice(sing) if sing and rng.random() < 0.7 else complex(rng.uniform(x0, x1), rng.uniform(y0, y1))
+            f = 10 ** rng.uniform(0.5, 1.5)
+            hw, hh = 0.5 * (x1 - x0) / f, 0.5 * (y1 - y0) / f
+            c += complex(rng.uniform(-hw, hw), rng.uniform(-hh, hh))
+            views.append((c.real - hw, c.real + hw, c.imag - hh, c.imag + hh))
+        for vx0, vx1, vy0, vy1 in views:
+            W, H = vx1 - vx0, vy1 - vy0
+            region = (vx0 - W, vx1 + W, vy0 - H, vy1 + H)          # as the 1.x plot (streamlines/cache.py)
+            scale = max(W, H)
+            feats = flow_features(els, region, scale=scale)
+            case = {"name": name, "elements": [el_json(e) for e in els], "region": list(region), "scale": scale}
+            case.update(_features_json(feats))
+            cases.append(case)
+    # with the whole scene's features as context (zoomed into a body's surface: its points are outside the view)
+    context_cases = []
+    for name, els in scenes[:40]:
+        box = bodies_box(active(els))
+        if box is None:
+            continue
+        ctx = flow_features(els, box, scale=max(box[1] - box[0], box[3] - box[2]))
+        if not ctx.dividing:
+            continue
+        ln = ctx.dividing[rng.randrange(len(ctx.dividing))]
+        c = complex(*ln[len(ln) // 2])
+        h = 0.05 * max(box[1] - box[0], box[3] - box[2])
+        region = (c.real - 3 * h, c.real + 3 * h, c.imag - 3 * h, c.imag + 3 * h)
+        feats = features_with_context(els, region, 2 * h, ctx)
+        case = {"name": name, "elements": [el_json(e) for e in els], "region": list(region), "scale": 2 * h,
+                "box": list(box)}
+        case.update(_features_json(feats))
+        context_cases.append(case)
+    # where the fluid comes from: random points of the Fit view, and the open sources / doublets
+    origins = []
+    for name, els in scenes:
+        ns = SimpleNamespace(elements=els)
+        (x0, x1), (y0, y1) = PlotCanvas.fit_range(ns)
+        z = np.array([complex(rng.uniform(x0, x1), rng.uniform(y0, y1)) for _ in range(24)])
+        kinds = trace_origin(els, z, (x0, x1, y0, y1))
+        origins.append({"name": name, "elements": [el_json(e) for e in els], "region": [x0, x1, y0, y1],
+                        "z": [cjson(v) for v in z], "kinds": list(map(int, kinds)),
+                        "open": sorted(map(int, open_elements(els)))})
+    return {"cases": cases, "context": context_cases, "origins": origins}
+
+
 def render() -> dict:
     """{file name: text} of every golden file."""
     out = {}
     for fname, data in (("v203_physics.json", physics_golden()), ("v203_files.json", file_cases()),
                         ("v204_view.json", view_golden()), ("v206_images.json", images_golden()),
-                        ("v207_maps.json", maps_golden())):
+                        ("v207_maps.json", maps_golden()), ("v208_stagnation.json", stagnation_golden())):
         out[fname] = json.dumps(data, ensure_ascii=False, indent=0, allow_nan=False) + "\n"
     return out
 

@@ -27,6 +27,9 @@ add_library(flowy_physics STATIC
     src/physics/images.h src/physics/images.cpp
     src/physics/field.h src/physics/field.cpp
     src/physics/validation.h src/physics/validation.cpp
+    src/physics/tracer.h src/physics/tracer.cpp
+    src/physics/origin.h src/physics/origin.cpp
+    src/physics/stagnation.h src/physics/stagnation.cpp
 )
 target_include_directories(flowy_physics PUBLIC src)
 

@@ -2,6 +2,7 @@
 
 #include "model/json.h"
 #include "model/scene_file.h"
+#include "physics/stagnation.h"
 #include "physics/validation.h"
 #include "plot/field_maps.h"
 #include "theme/theme.h"
@@ -203,6 +204,153 @@ void compareView(const Value &view, Report &r) {
             fail(walls, name + ": number of walls / sectors");
     }
     r.parts.push_back(walls);
+}
+
+// V2-08: stagnation points, dividing streamlines, where the fluid comes from
+double distanceToLine(cplx p, const std::vector<cplx> &line) {
+    double best = INFINITY;
+    for (size_t k = 0; k + 1 < line.size(); ++k) {
+        const cplx a = line[k], d = line[k + 1] - a;
+        const double len2 = std::norm(d);
+        const double t = len2 > 0 ? std::clamp(((p - a) * std::conj(d)).real() / len2, 0.0, 1.0) : 0.0;
+        best = std::min(best, std::abs(p - (a + t * d)));
+    }
+    if (line.size() == 1)
+        best = std::abs(p - line[0]);
+    return best;
+}
+
+physics::StagnationKind kindOf(const std::string &k) {
+    return k == "wall" ? physics::StagnationKind::Wall : k == "vertex" ? physics::StagnationKind::Vertex
+           : k == "body" ? physics::StagnationKind::Body : physics::StagnationKind::Flow;
+}
+
+void compareFeatures(const std::string &name, const Scene &scene, const physics::Box &region,
+                     const physics::FlowFeatures &f, const Value &want, double scale, Comparison &pts,
+                     Comparison &lines, double &worstPt, double &worstLine, int &merged) {
+    // 1.x's points with its noise clouds merged as the C++ side merges them (a triple root in a walled corner)
+    std::vector<physics::StagnationPoint> theirs;
+    for (const Value &p : arr(want, "points"))
+        theirs.push_back({cplxOf(*p.find("z")), kindOf(p.find("kind")->text)});
+    const size_t before = theirs.size();
+    std::vector<double> extent;
+    const physics::ImageSystem sys = buildImageSystem(physics::activeElements(scene));
+    theirs = physics::mergeNoiseClusters(sys, theirs, physics::zeroSpeed(scene, region), &extent);
+    const bool cloud = theirs.size() != before;
+    merged += int(before - theirs.size());
+    ++pts.checked;
+    bool same = f.points.size() == theirs.size();
+    for (size_t k = 0; same && k < theirs.size(); ++k) {
+        const double d = std::abs(f.points[k].z - theirs[k].z);
+        worstPt = std::max(worstPt, (d - extent[k]) / scale);
+        same = d <= 1e-5 * scale + 2.0 * extent[k] && f.points[k].kind == theirs[k].kind;
+    }
+    if (!same) {
+        std::string got;
+        for (const auto &p : f.points)
+            got += " (" + sci(p.z.real()) + ", " + sci(p.z.imag()) + ") " + physics::stagnationKindName(p.kind);
+        std::string exp;
+        for (const auto &p : theirs)
+            exp += " (" + sci(p.z.real()) + ", " + sci(p.z.imag()) + ") " + physics::stagnationKindName(p.kind);
+        fail(pts, name + ":" + got + " | 1.x" + exp);
+        return;
+    }
+    if (cloud)
+        return;                      // (1.x traced lines from every point of the cloud: not comparable one by one)
+    for (int inner = 0; inner < 2; ++inner) {
+        const auto &mine = inner ? f.inner : f.dividing;
+        const auto &owners = inner ? f.innerOwners : f.owners;
+        const auto &wl = arr(want, inner ? "inner" : "dividing");
+        const auto &wo = arr(want, inner ? "inner_owners" : "owners");
+        ++lines.checked;
+        if (mine.size() != wl.size()) {
+            fail(lines, name + ": " + std::to_string(mine.size()) + (inner ? " inner" : "") + " dividing lines, 1.x "
+                            + std::to_string(wl.size()));
+            continue;
+        }
+        for (size_t i = 0; i < wl.size(); ++i) {
+            ++lines.checked;
+            if (owners[i] != int(wo[i].number)) {
+                fail(lines, name + ": line " + std::to_string(i) + " belongs to another point");
+                continue;
+            }
+            double d = 0;
+            for (const Value &q : arr(wl[i], "pts"))
+                d = std::max(d, distanceToLine(cplxOf(q), mine[i]));
+            // (and the other way: the line's ends lie on 1.x's line, it is not much longer)
+            std::vector<cplx> oldLine;
+            for (const Value &q : arr(wl[i], "pts"))
+                oldLine.push_back(cplxOf(q));
+            d = std::max({d, distanceToLine(mine[i].front(), oldLine), distanceToLine(mine[i].back(), oldLine)});
+            d /= scale;
+            worstLine = std::max(worstLine, d);
+            if (!(d <= 5e-3))
+                fail(lines, name + ": line " + std::to_string(i) + " off by " + sci(d) + " of the view");
+        }
+    }
+}
+
+void compareStagnation(const Value &data, Report &r) {
+    Comparison pts, lines, origins;
+    pts.what = "Stagnation points: positions and kinds (presets, random scenes, 3 views each)";
+    lines.what = "Dividing streamlines (and the branches into bodies)";
+    origins.what = "Where the fluid comes from (trace_origin) and the open sources / doublets";
+    double worstPt = 0, worstLine = 0;
+    int merged = 0;
+    auto sceneOf = [](const Value &c) {
+        Scene scene;
+        for (const Value &e : arr(c, "elements"))
+            scene.push_back(elementOf(e));
+        return scene;
+    };
+    auto boxOf = [](const Value &c, const char *key) {
+        const auto &b = arr(c, key);
+        return physics::Box{b[0].number, b[1].number, b[2].number, b[3].number};
+    };
+    for (const Value &c : arr(data, "cases")) {
+        const double scale = c.find("scale")->number;
+        const Scene scene = sceneOf(c);
+        const physics::FlowFeatures f = physics::flowFeatures(scene, boxOf(c, "region"), true, scale);
+        compareFeatures(c.find("name")->text, scene, boxOf(c, "region"), f, c, scale, pts, lines, worstPt, worstLine,
+                        merged);
+    }
+    for (const Value &c : arr(data, "context")) {
+        const Scene scene = sceneOf(c);
+        const physics::Box box = boxOf(c, "box");
+        const physics::FlowFeatures ctx = physics::flowFeatures(scene, box, true, box.size());
+        const double scale = c.find("scale")->number;
+        const physics::FlowFeatures f = physics::featuresWithContext(scene, boxOf(c, "region"), scale, ctx);
+        compareFeatures(c.find("name")->text + " (zoomed, with the scene's features)", scene, boxOf(c, "region"), f,
+                        c, scale, pts, lines, worstPt, worstLine, merged);
+    }
+    for (const Value &c : arr(data, "origins")) {
+        const Scene scene = physics::activeElements(sceneOf(c));
+        const physics::ImageSystem sys = buildImageSystem(scene);
+        std::vector<cplx> z;
+        for (const Value &v : arr(c, "z"))
+            z.push_back(cplxOf(v));
+        const auto kinds = physics::traceOrigin(scene, sys, z, boxOf(c, "region"));
+        const auto &want = arr(c, "kinds");
+        for (size_t k = 0; k < z.size(); ++k) {
+            ++origins.checked;
+            if (int(kinds[k]) != int(want[k].number))
+                fail(origins, c.find("name")->text + ": point " + std::to_string(k) + " " + std::to_string(int(kinds[k]))
+                                  + ", 1.x " + std::to_string(int(want[k].number)));
+        }
+        const std::set<int> open = physics::openElements(scene, sys);
+        std::set<int> wantOpen;
+        for (const Value &v : arr(c, "open"))
+            wantOpen.insert(int(v.number));
+        ++origins.checked;
+        if (open != wantOpen)
+            fail(origins, c.find("name")->text + ": other open elements");
+    }
+    pts.note = "largest difference " + sci(worstPt) + " of the view; " + std::to_string(merged)
+               + " of 1.x's points were rounding-noise copies of a corner's triple root (merged)";
+    lines.note = "largest distance " + sci(worstLine) + " of the view";
+    r.parts.push_back(pts);
+    r.parts.push_back(lines);
+    r.parts.push_back(origins);
 }
 
 // V2-07: the colour maps' bands (1.x contours.py) — nice_step, speed_bands, cp_bands with both themes' colours
@@ -490,6 +638,12 @@ Report compareWith1x() {
     if (!readJson("v207_maps.json", maps, r.error))
         return r;
     compareMaps(maps, r);
+
+    // ---- V2-08: stagnation points and dividing streamlines
+    Value stag;
+    if (!readJson("v208_stagnation.json", stag, r.error))
+        return r;
+    compareStagnation(stag, r);
     return r;
 }
 

@@ -72,6 +72,13 @@ double layoutValue(const char *key) {
     return 0.0;
 }
 
+bool hasLayoutValue(const char *key) {
+    for (const auto &e : LAYOUT_NUMBERS)
+        if (qstrcmp(e.key, key) == 0)
+            return true;
+    return false;
+}
+
 const MarkerStyle &markerStyle(const char *key) {
     for (const auto &m : MARKER_STYLES)
         if (qstrcmp(m.key, key) == 0)
