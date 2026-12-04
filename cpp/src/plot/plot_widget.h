@@ -121,6 +121,12 @@ public:
     // edge along the surfaces; worked out with the stagnation points for the same regions
     void setBodiesShown(bool on);
     bool bodiesShown() const { return showBodies_; }
+    void setMarkersShown(bool on);             // V2-13: the elements' symbols
+    bool markersShown() const { return showMarkers_; }
+    void setWallsShown(bool on);               // V2-13: walls and the sector's sides (their lines and shading)
+    bool wallsShown() const { return showWalls_; }
+    void setGridShown(bool on);                // V2-13: the background grid
+    bool gridShown() const { return showGrid_; }
     const BodyShapes *bodies() const;          // the view's level's (nullptr: not worked out)
     FieldStyle fieldStyle() const;             // the theme's colours of the per-pixel layers
 
@@ -285,6 +291,7 @@ private:
     long levelSerial_ = 0;
     bool computing_ = false, contextTried_ = false;
     bool showBodies_ = false;
+    bool showMarkers_ = true, showWalls_ = true, showGrid_ = true;   // V2-13: Layers → Element markers, Walls, Background grid
     std::shared_ptr<const physics::BodyMap> hint_;   // the whole scene's coarse body map (1.x scene_map)
     int bodiesMissing() const;                 // a level whose bodies are wanted now (the view's, then the scene's)
     int sceneGeneration_ = 0;

@@ -60,6 +60,7 @@ double layoutValue(const char *key);                      // LAYOUT[…] (number
 bool hasLayoutValue(const char *key);
 const MarkerStyle &markerStyle(const char *key);          // MARKERS[key], or MARKERS["default"]
 QStringList fontFamilies(const char *kind);               // "families", "mono", "heading"
+QString firstFamily(const char *kind);                     // the first of them that is installed
 
 // Loads the fonts bundled in the program (assets/fonts, SIL OFL) once; returns the families that were added.
 QStringList loadBundledFonts();

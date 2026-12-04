@@ -1,15 +1,24 @@
 #include "window/main_window.h"
 
 #include "app_info.h"
+#include "chrome/cards.h"
 #include "chrome/header.h"
+#include "chrome/icons.h"
+#include "chrome/palette.h"
 #include "dev/benchmark.h"
 #include "dev/compare_1x.h"
 #include "model/scene_file.h"
+#include "physics/field.h"
 #include "physics/validation.h"
+#include "plot/frame_meter.h"
 #include "plot/plot_widget.h"
 #include "system_info.h"
+#include "theme/stylesheet.h"
 #include "theme/theme.h"
 #include "verify/report.h"
+#include "window/gpu_panel.h"
+#include "window/panels.h"
+#include "window/plot_card.h"
 
 #include <mutex>
 
@@ -17,33 +26,36 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
-#include <QComboBox>
-#include <QGridLayout>
-#include <QSlider>
+#include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDockWidget>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLayout>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
-#include <QPushButton>
 #include <QPainter>
+#include <QPushButton>
+#include <QRegularExpression>
 #include <QScreen>
-#include <QScrollArea>
 #include <QSettings>
+#include <QSlider>
+#include <QStandardPaths>
 #include <QStatusBar>
 #include <QSurfaceFormat>
-#include <QStandardPaths>
 #include <QThreadPool>
 #include <QTimer>
+#include <QToolButton>
+#include <QTreeWidget>
 #include <QUrl>
-#include <QVBoxLayout>
 
 #include <cmath>
 
@@ -57,37 +69,28 @@
 
 namespace flowy {
 
-// Drafting paper behind everything: the window colour with a faint 24 px grid.
-class PaperArea : public QWidget {
-public:
-    using QWidget::QWidget;
-    void setTheme(const Theme *t) {
-        theme_ = t;
-        update();
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override {
-        if (!theme_)
-            return;
-        QPainter p(this);
-        p.fillRect(rect(), theme_->color("window_bg"));
-        p.setPen(QPen(theme_->color("paper_grid"), 1));
-        const int step = int(layoutValue("paper_grid_px"));
-        for (int x = 0; x < width(); x += step)
-            p.drawLine(x, 0, x, height());
-        for (int y = 0; y < height(); y += step)
-            p.drawLine(0, y, width(), y);
-    }
-
-private:
-    const Theme *theme_ = nullptr;
-};
-
 namespace {
 
-// the card's "Same as 1.x" line: worked out once per run, in the background (it takes seconds since the stagnation
-// points and the bodies are compared too, V2-10); the windows show "comparing …" until then (refreshLive picks it up).
+constexpr int LAYOUT_STATE_VERSION = 2013;      // bump when the dock layout changes (an old saved layout is ignored)
+constexpr int DEFAULT_ELEMENTS_HEIGHT = 260;    // px: the Elements panel of the default layout
+
+QSettings settings() {
+    return QSettings(QString::fromUtf8(app_info::ORGANIZATION), QString::fromUtf8(app_info::SETTINGS_NAME));
+}
+
+QString later(const char *package) {
+    return QStringLiteral("Comes with %1 (Flowy 2.0 is built package by package)").arg(QLatin1String(package));
+}
+
+QAction *disabledAction(QMenu *m, const QString &text, const char *package) {
+    QAction *a = m->addAction(text);
+    a->setEnabled(false);
+    a->setToolTip(later(package));
+    a->setStatusTip(later(package));
+    return a;
+}
+
+// the "Same as 1.x" line: worked out once per run, in the background (it takes seconds); "comparing …" until then.
 // FLOWY_NO_1X_COMPARE: not at all (the tests: test_physics compares).
 struct CompareState {
     std::mutex m;
@@ -113,382 +116,252 @@ QString compareLineNow() {
             st.done = true;
         });
     }
-    return s.done ? s.line : QStringLiteral("comparing … (Help → Compare with 1.x shows the details)");
+    return s.done ? s.line : QStringLiteral("comparing … (Help → Developer → Compare with 1.x shows the details)");
 }
 
-QString g6(double x) {
-    return QString::number(x, 'g', 6);
+QString count(int n, const char *word) {
+    return QStringLiteral("%1 %2%3").arg(n).arg(QLatin1String(word)).arg(n > 1 ? QStringLiteral("s") : QString());
 }
+
+QString fixed(double v, int width = 7) {           // 1.x f"{v:7.3f}"
+    return QStringLiteral("%1").arg(v, width, 'f', 3);
+}
+
+// the element types in the palette's order, with their short names (1.x PALETTE_NAMES) and specs
+struct PaletteType {
+    const char *key, *shortName, *name, *description;
+};
+const PaletteType PALETTE[] = {
+    {"uniform", "Uniform", "Uniform flow",
+     "Freestream of speed V∞ at angle α measured from the +x axis. α = 90° gives a vertical flow."},
+    {"source", "Source", "Source / sink",
+     "Strength |m| = volume flow rate per unit depth. A source pushes fluid out (m > 0), a sink pulls it in (m < 0)."},
+    {"vortex", "Vortex", "Vortex",
+     "Point vortex with circulation |Γ|. Counter-clockwise rotation is Γ > 0, clockwise is Γ < 0 (course convention)."},
+    {"doublet", "Doublet", "Doublet",
+     "Doublet of strength μ (μ = mε/π). δ rotates the doublet axis; δ = 0 is the orientation used in the course notes."},
+    {"sector", "Sector", "Sector (wedge) flow",
+     "Flow inside a wedge with vertex z₀; the walls are at θ₁ and θ₂ and the opening angle β = θ₂ − θ₁ is measured "
+     "counter-clockwise (0° < β ≤ 360°). Only defined inside the wedge."},
+    {"wall", "Wall", "Symmetry wall",
+     "Straight impermeable wall (V·n = 0) enforced with the method of images. Fluid exists only on the chosen side."},
+};
+
 }  // namespace
 
+// ------------------------------------------------------------------------------------------------ building
 MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(parent) {
-    setWindowTitle(QStringLiteral("%1 %2").arg(QString::fromUtf8(app_info::APP_NAME),
-                                               QString::fromUtf8(app_info::APP_VERSION)));
-    resize(1400, 860);
-    paper_ = new PaperArea(this);
-    setCentralWidget(paper_);
-    auto *lay = new QVBoxLayout(paper_);
-    lay->setContentsMargins(0, 0, 0, int(layoutValue("gap")));
-    lay->setSpacing(0);
-    header_ = new HeaderBar(paper_);
-    lay->addWidget(header_);
+    resize(int(layoutValue("window_size.0")), int(layoutValue("window_size.1")));
+    // header: the wooden plank (logo, name, file, GPU box) + the ruler with the menus
+    header_ = new HeaderBar(this);
+    setMenuWidget(header_);
+    // the plot card on the paper, the element palette beside it
+    card_ = new PlotCard(this);
+    desk_ = new QWidget(this);
+    auto *deskLay = new QHBoxLayout(desk_);
+    const int g = int(layoutValue("gap"));
+    deskLay->setContentsMargins(g, 0, g - 4, g);          // (4 = the dock separator)
+    deskLay->setSpacing(g);
+    deskLay->addWidget(card_, 1);
+    setCentralWidget(desk_);
+    // the side panels: left or right of the plot, stacked (no floating, no tabs); nested (a second column)
+    setDockOptions(QMainWindow::AnimatedDocks | QMainWindow::AllowNestedDocks);
+    elements_ = new ElementsPanel;
+    dockElements_ = makeDock(QStringLiteral("Elements"), elements_);
+    dockElements_->widget()->setMinimumHeight(int(layoutValue("elements_panel_min_height")));
+    settings_ = new SettingsPanel;
+    dockSettings_ = makeDock(QStringLiteral("Plot settings"), settings_);
+    defaultDockLayout();
+    gpuPanel_ = new GpuPanel(plot(), this);                // over the window's right part (not a side panel)
 
-    // the engine room card
-    card_ = new QWidget(paper_);
-    card_->setObjectName(QStringLiteral("Card"));
-    card_->setAttribute(Qt::WA_StyledBackground);
-    card_->setMaximumWidth(1600);
-    auto *cardLay = new QVBoxLayout(card_);
-    cardLay->setContentsMargins(18, 12, 18, 12);
-    cardLay->setSpacing(8);
-    cardTitle_ = new QLabel(QStringLiteral("Engine room — %1").arg(QString::fromUtf8(app_info::STAGE)), card_);
-    cardTitle_->setFont(makeFont("heading", fontSize("heading_size_pt") + 2, QFont::Bold, true, 118));
-    info_ = new QLabel(card_);
-    info_->setFont(makeFont("mono", fontSize("mono_size_pt") - 0.5));
-    info_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    plot_ = new plot::PlotWidget(card_);
-    plot_->setMinimumSize(560, 300);
-    plot_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    live_ = new QLabel(QStringLiteral("starting the graphics card …"), card_);
-    live_->setFont(makeFont("mono", fontSize("mono_size_pt")));
-    live_->setTextFormat(Qt::RichText);
+    buildPalette();
+    buildMenus();
+    buildStatusBar();
+    connectPanels();
 
-    // right: the preset picker and the opened scene (its elements and the scene check)
-    auto *side = new QWidget(card_);
-    side->setFixedWidth(380);
-    auto *sideLay = new QVBoxLayout(side);
-    sideLay->setContentsMargins(0, 0, 0, 0);
-    sideLay->setSpacing(8);
-    presets_ = new QComboBox(side);
-    presets_->setFont(makeFont("families", fontSize("size_pt")));
-    presets_->setMaxVisibleItems(30);
-    sideLay->addWidget(presets_);
-    sideLay->addWidget(buildStreamControls(side));
-    sideLay->addWidget(buildLayerControls(side));
-    scene_ = new QLabel(side);
-    scene_->setFont(makeFont("mono", fontSize("mono_size_pt") - 0.5));
-    scene_->setTextFormat(Qt::RichText);
-    scene_->setWordWrap(true);
-    scene_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    scene_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    auto *sceneScroll = new QScrollArea(side);           // (a scene with many elements scrolls)
-    sceneScroll->setWidget(scene_);
-    sceneScroll->setWidgetResizable(true);
-    sceneScroll->setFrameShape(QFrame::NoFrame);
-    sceneScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    sceneScroll->setStyleSheet(QStringLiteral("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }"));
-    sideLay->addWidget(sceneScroll, 1);
-
-    auto *middle = new QHBoxLayout;
-    middle->setSpacing(14);
-    middle->addWidget(plot_, 1);
-    middle->addWidget(side);
-    cardLay->addWidget(cardTitle_);
-    cardLay->addWidget(info_);
-    cardLay->addLayout(middle, 1);
-    cardLay->addWidget(live_);
-    auto *row = new QHBoxLayout;
-    row->setContentsMargins(int(layoutValue("gap")), 0, int(layoutValue("gap")), 0);
-    row->addStretch(1);
-    row->addWidget(card_, 100);
-    row->addStretch(1);
-    lay->addLayout(row, 1);
-
-    status_ = new QLabel(QStringLiteral("%1 %2 · C++ · %3")
-                             .arg(QString::fromUtf8(app_info::APP_NAME), QString::fromUtf8(app_info::APP_VERSION),
-                                  QString::fromUtf8(app_info::STAGE)));
-    status_->setFont(makeFont("mono", 9));
-    statusBar()->addPermanentWidget(status_);
-
-    connect(plot_, &plot::PlotWidget::gpuReady, this, &MainWindow::onGpuReady);
-    connect(plot_, &plot::PlotWidget::zoomLimitReached, this, &MainWindow::zoomLimit);
+    connect(plot(), &plot::PlotWidget::gpuReady, this, &MainWindow::onGpuReady);
+    connect(plot(), &plot::PlotWidget::zoomLimitReached, this, &MainWindow::zoomLimit);
+    connect(plot(), &plot::PlotWidget::viewChanged, this, &MainWindow::updateViewTexts);
+    connect(plot(), &plot::PlotWidget::cursorMoved, this, [this] { probe_->setText(probeText()); });
     liveTimer_ = new QTimer(this);
-    liveTimer_->setInterval(100);
+    liveTimer_->setInterval(250);
     connect(liveTimer_, &QTimer::timeout, this, &MainWindow::refreshLive);
     liveTimer_->start();
 
-    compareLine_ = compareLineNow();                // (in the background; refreshLive takes the result)
-    buildMenus();
-    fillPresets();
-    connect(presets_, &QComboBox::activated, this, [this](int index) {
-        const QString path = presets_->itemData(index).toString();
-        if (!path.isEmpty())
-            openScene(path);
-    });
+    compareLine_ = compareLineNow();                       // (in the background; refreshLive takes the result)
     applyTheme(Theme::byName(themeName));
+    sceneChanged();
+    updateViewTexts();
+    restoreLayout();                                       // the panels as the user left them last time
 }
 
 MainWindow::~MainWindow() = default;
 
-// ------------------------------------------------------------------------------------------------ scenes
-void MainWindow::fillPresets() {
-    presets_->clear();
-    presets_->addItem(QStringLiteral("Presets: pick a scene …"));
-    const QDir root(QString::fromUtf8(dev::repoDir().c_str()) + QStringLiteral("/presets"));
-    for (const QString &folder : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
-        const QDir dir(root.filePath(folder));
-        for (const QString &fn : dir.entryList({QStringLiteral("*.pflow")}, QDir::Files, QDir::Name))
-            presets_->addItem(QStringLiteral("%1 · %2").arg(folder, QFileInfo(fn).completeBaseName()),
-                              QFileInfo(dir.filePath(fn)).canonicalFilePath());
-    }
+plot::PlotWidget *MainWindow::plot() const { return card_->plot(); }
+
+QDockWidget *MainWindow::makeDock(const QString &title, QWidget *body) {
+    // a side panel: a card with a double frame; its title bar (heading over a rule) moves it
+    auto *d = new QDockWidget(title, this);
+    d->setObjectName(title);
+    d->setWidget(new PanelBody(body));
+    d->setTitleBarWidget(new PanelTitle(title));
+    d->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetClosable);    // no floating
+    d->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);              // never above / below
+    connect(d, &QDockWidget::dockLocationChanged, this, [this, d] { placeDockCard(d); });
+    connect(d, &QDockWidget::topLevelChanged, this, [this, d] { placeDockCard(d); });
+    addDockWidget(Qt::RightDockWidgetArea, d);
+    placeDockCard(d);
+    return d;
 }
 
-void MainWindow::openScene(const QString &path) {
-    try {
-        sceneDoc_ = std::make_shared<model::SceneDocument>(
-            model::loadScene(std::filesystem::path(path.toStdU16String())));
-        sceneDocPath_ = path;
-    } catch (const model::SceneFileError &e) {
-        QMessageBox::warning(this, QStringLiteral("Open"), QString::fromUtf8(e.what()));
-        return;
-    }
-    plot_->setElements(sceneDoc_->elements);
-    applySceneSettings(*sceneDoc_);
-    if (sceneDoc_->view)
-        plot_->setView({sceneDoc_->view->x0, sceneDoc_->view->x1, sceneDoc_->view->y0, sceneDoc_->view->y1});
-    else
-        plot_->fitView();
-    const int idx = presets_->findData(QFileInfo(path).canonicalFilePath());
-    presets_->setCurrentIndex(idx >= 0 ? idx : 0);
-    showScene();
-}
-
-void MainWindow::showScene() {
-    if (!theme_)
-        return;
-    if (!sceneDoc_) {
-        scene_->setText(QStringLiteral("<b>SCENE</b><br><span style='color:%1'>Pick a preset above or File → Open… a "
-                                       ".pflow scene: its elements are drawn on the plot (symbols and walls) and "
-                                       "listed here with the scene check, computed by the C++ physics.</span>")
-                            .arg(theme_->value("text_muted")));
-        return;
-    }
-    const model::SceneDocument &d = *sceneDoc_;
-    QString html = QStringLiteral("<b>SCENE</b> &nbsp;%1<br><span style='color:%2'>%3</span><br><br>")
-                       .arg(QString::fromStdString(d.title).toHtmlEscaped(), theme_->value("text_muted"),
-                            QFileInfo(sceneDocPath_).fileName().toHtmlEscaped());
-    for (size_t k = 0; k < d.elements.size(); ++k) {
-        const physics::Element &e = d.elements[k];
-        html += QStringLiteral("<span style='color:%1'>[%2] %3</span><br>&nbsp;&nbsp;%4<br>")
-                    .arg(e.enabled ? theme_->value("text") : theme_->value("text_disabled"))
-                    .arg(k + 1)
-                    .arg(QString::fromUtf8(e.info().name).toHtmlEscaped(),
-                         QString::fromStdString(physics::summary(e)).toHtmlEscaped());
-    }
-    const auto issues = physics::checkScene(d.elements);
-    html += QStringLiteral("<br><b>SCENE CHECK</b><br>");
-    if (issues.empty())
-        html += QStringLiteral("OK: no errors, warnings or notes<br>");
-    for (const auto &iss : issues) {
-        const QString colour = iss.isError() ? theme_->value("danger") : theme_->value("text");
-        html += QStringLiteral("<span style='color:%1'>%2%3: %4</span><br>")
-                    .arg(colour, QString::fromLatin1(physics::severityName(iss.issue.severity)),
-                         iss.index ? QStringLiteral(" [%1]").arg(*iss.index + 1) : QString(),
-                         QString::fromStdString(iss.issue.message).toHtmlEscaped());
-    }
-    if (physics::imagesNeeded(d.elements)) {             // the method of images (V2-06)
-        const physics::ImageSystem sys = physics::buildImageSystem(d.elements);
-        const QString what = sys.periodic ? QStringLiteral("rows of images summed in closed form (a channel)")
-                                          : QStringLiteral("%1 image%2").arg(sys.nImages).arg(sys.nImages == 1 ? "" : "s");
-        html += QStringLiteral("<br><b>WALL IMAGES</b><br>%1, %2<br>")
-                    .arg(what, sys.exact() ? QStringLiteral("exact") : QStringLiteral("only approximate"));
-    }
-    if (!d.warnings.empty()) {
-        html += QStringLiteral("<br><b>FILE</b><br>");
-        for (const auto &w : d.warnings)
-            html += QString::fromStdString(w).toHtmlEscaped() + QStringLiteral("<br>");
-    }
-    scene_->setText(html);
-}
-
-void MainWindow::zoomLimit(bool closer) {
-    statusBar()->showMessage(closer ? QStringLiteral("Zoom limit: 10 000× closer than Fit. Closer in, the flow only "
-                                                     "looks straighter.")
-                                    : QStringLiteral("Zoom limit: 10 000× wider than Fit. Further out, the scene is "
-                                                     "only a dot."),
-                             5000);
-}
-
-// ------------------------------------------------------------------------------------------------ streamlines
-// 1.x's sliders (app/canvas/settings.py SLIDERS): density = 0.2 × position (1 … 10), line width = 0.6 + 0.4 × position,
-// arrow density = 0.5 + 0.5 × position (1 … 5); "Direction arrows" (1.x app/panels.py)
-QWidget *MainWindow::buildStreamControls(QWidget *parent) {
-    auto *box = new QWidget(parent);
-    auto *grid = new QGridLayout(box);
-    grid->setContentsMargins(0, 4, 0, 4);
-    grid->setHorizontalSpacing(10);
-    grid->setVerticalSpacing(4);
-    auto *title = new QLabel(QStringLiteral("<b>STREAMLINES</b>"), box);
-    showLines_ = new QCheckBox(QStringLiteral("Show"), box);
-    showLines_->setChecked(true);
-    connect(showLines_, &QCheckBox::toggled, plot_, &plot::PlotWidget::setStreamlinesShown);
-    grid->addWidget(title, 0, 0);
-    grid->addWidget(showLines_, 0, 1, 1, 2, Qt::AlignRight);
-    auto slider = [&](int row, const QString &name, int lo, int hi, QLabel *&value) {
-        auto *label = new QLabel(name, box);
-        auto *sl = new QSlider(Qt::Horizontal, box);
-        sl->setRange(lo, hi);
-        sl->setPageStep(1);
-        value = new QLabel(box);
-        value->setMinimumWidth(52);
-        grid->addWidget(label, row, 0);
-        grid->addWidget(sl, row, 1);
-        grid->addWidget(value, row, 2);
-        return sl;
-    };
-    density_ = slider(1, QStringLiteral("Density"), 1, 10, densityValue_);
-    width_ = slider(2, QStringLiteral("Line width"), 1, 5, widthValue_);
-    arrows_ = new QCheckBox(QStringLiteral("Direction arrows"), box);
-    arrows_->setChecked(true);
-    grid->addWidget(arrows_, 3, 0, 1, 3);
-    arrowDensity_ = slider(4, QStringLiteral("Arrow density"), 1, 5, arrowDensityValue_);
-    grid->setColumnStretch(1, 1);
-    auto apply = [this] {
-        plot::StreamSettings st = plot_->streamSettings();
-        st.density = std::round(0.2 * density_->value() * 1e9) / 1e9;
-        st.lineWidth = std::round((0.6 + 0.4 * width_->value()) * 1e9) / 1e9;
-        st.arrows = arrows_->isChecked();
-        st.arrowDensity = 0.5 + 0.5 * arrowDensity_->value();
-        densityValue_->setText(QStringLiteral("%1×").arg(st.density, 0, 'g', 3));
-        widthValue_->setText(QStringLiteral("%1 px").arg(st.lineWidth, 0, 'g', 3));
-        arrowDensityValue_->setText(QStringLiteral("%1×").arg(st.arrowDensity, 0, 'g', 3));
-        arrowDensity_->setEnabled(st.arrows);
-        plot_->setStreamSettings(st);
-    };
-    connect(density_, &QSlider::valueChanged, this, apply);
-    connect(width_, &QSlider::valueChanged, this, apply);
-    connect(arrows_, &QCheckBox::toggled, this, apply);
-    connect(arrowDensity_, &QSlider::valueChanged, this, apply);
-    density_->setValue(5);                          // 1.x's defaults: density 1, line width 1.4 px, arrows on, 1×
-    width_->setValue(2);
-    arrowDensity_->setValue(1);
-    apply();
-    return box;
-}
-
-// 1.x Plot settings → Layers (app/canvas/canvas.py LAYERS, in its order); |V| and Cp bands are one or the other
-QWidget *MainWindow::buildLayerControls(QWidget *parent) {
-    auto *box = new QWidget(parent);
-    auto *lay = new QVBoxLayout(box);
-    lay->setContentsMargins(0, 4, 0, 4);
-    lay->setSpacing(3);
-    lay->addWidget(new QLabel(QStringLiteral("<b>LAYERS</b>"), box));
-    showDividing_ = new QCheckBox(QStringLiteral("All dividing streamlines"), box);
-    showStagnation_ = new QCheckBox(QStringLiteral("Stagnation points"), box);
-    showStagnation_->setChecked(true);
-    showDividing_->setToolTip(QStringLiteral("Those of a selected stagnation point (click it) are always shown"));
-    lay->addWidget(showDividing_);
-    lay->addWidget(showStagnation_);
-    connect(showDividing_, &QCheckBox::toggled, plot_, &plot::PlotWidget::setAllDividingShown);
-    connect(showStagnation_, &QCheckBox::toggled, plot_, &plot::PlotWidget::setStagnationShown);
-    showPhi_ = new QCheckBox(QStringLiteral("Equipotential lines (φ)"), box);
-    showSpeed_ = new QCheckBox(QStringLiteral("Speed |V| (color bands)"), box);
-    showCp_ = new QCheckBox(QStringLiteral("Pressure coefficient Cp (color bands)"), box);
-    showBodies_ = new QCheckBox(QStringLiteral("Solid bodies (filled)"), box);
-    for (QCheckBox *c : {showPhi_, showSpeed_, showCp_, showBodies_})
-        lay->addWidget(c);
-    connect(showBodies_, &QCheckBox::toggled, plot_, &plot::PlotWidget::setBodiesShown);
-    connect(showPhi_, &QCheckBox::toggled, plot_, &plot::PlotWidget::setEquipotentialsShown);
-    auto mapChanged = [this](QCheckBox *on) {
-        if (on->isChecked())                       // (one map at a time, as 1.x)
-            (on == showSpeed_ ? showCp_ : showSpeed_)->setChecked(false);
-        plot_->setMap(showSpeed_->isChecked() ? plot::MapKind::Speed
-                      : showCp_->isChecked()  ? plot::MapKind::Cp
-                                              : plot::MapKind::None);
-    };
-    connect(showSpeed_, &QCheckBox::toggled, this, [this, mapChanged] { mapChanged(showSpeed_); });
-    connect(showCp_, &QCheckBox::toggled, this, [this, mapChanged] { mapChanged(showCp_); });
-    return box;
-}
-
-void MainWindow::setFieldLayers(bool streamlines, bool equipotentials, plot::MapKind map, bool stagnation,
-                                bool dividing, bool arrows, bool bodies) {
-    showLines_->setChecked(streamlines);
-    showBodies_->setChecked(bodies);
-    arrows_->setChecked(arrows);
-    showStagnation_->setChecked(stagnation);
-    showDividing_->setChecked(dividing);
-    showPhi_->setChecked(equipotentials);
-    showSpeed_->setChecked(map == plot::MapKind::Speed);
-    showCp_->setChecked(map == plot::MapKind::Cp);
-}
-
-void MainWindow::applySceneSettings(const model::SceneDocument &doc) {
-    // the plot settings saved with a scene (1.x writes them all): those of the streamlines so far
-    for (const auto &[key, v] : doc.settings) {
-        if (v.isBool) {
-            if (key == "show_arrows")
-                arrows_->setChecked(v.b);
-            continue;
+void MainWindow::placeDockCard(QDockWidget *d) {
+    // the paper between the card and the window's edge, depending on where the dock is
+    const int g = int(layoutValue("gap"));
+    QMargins title, body;
+    if (!d->isFloating()) {
+        if (dockWidgetArea(d) == Qt::LeftDockWidgetArea) {
+            title = {g, 0, 0, 0};
+            body = {g, 0, 0, g};
+        } else {
+            title = {0, 0, g, 0};
+            body = {0, 0, g, g};
         }
-        if (key == "arrow_density")
-            arrowDensity_->setValue(std::clamp(int(std::lround((v.x - 0.5) / 0.5)), 1, 5));
-        if (key == "density")
-            density_->setValue(std::clamp(int(std::lround(v.x / 0.2)), 1, 10));
-        else if (key == "line_width")
-            width_->setValue(std::clamp(int(std::lround((v.x - 0.6) / 0.4)), 1, 5));
+    }
+    static_cast<DockPart *>(d->titleBarWidget())->setOuter(title);
+    static_cast<DockPart *>(d->widget())->setOuter(body);
+}
+
+void MainWindow::defaultDockLayout() {
+    // Elements above Plot settings on the right; the heights again once the window has its final size
+    for (QDockWidget *d : {dockElements_, dockSettings_})
+        removeDockWidget(d);
+    addDockWidget(Qt::RightDockWidgetArea, dockElements_);
+    addDockWidget(Qt::RightDockWidgetArea, dockSettings_);
+    splitDockWidget(dockElements_, dockSettings_, Qt::Vertical);
+    for (QDockWidget *d : {dockElements_, dockSettings_}) {
+        d->show();
+        placeDockCard(d);
+    }
+    const int w = int(layoutValue("right_panel_width"));
+    resizeDocks({dockElements_, dockSettings_}, {w, w}, Qt::Horizontal);
+    defaultHeights();
+    layoutIsDefault_ = true;
+}
+
+void MainWindow::defaultHeights() {
+    if (dockWidgetArea(dockElements_) != dockWidgetArea(dockSettings_))
+        return;
+    resizeDock(dockElements_, DEFAULT_ELEMENTS_HEIGHT, Qt::Vertical);
+}
+
+void MainWindow::resizeDock(QDockWidget *d, int size, Qt::Orientation o) {
+    // resizeDocks, made exact: Qt shares the room out in its own way, so ask, look, correct (a few px)
+    int ask = size;
+    for (int i = 0; i < 4; ++i) {
+        resizeDocks({d}, {ask}, o);
+        if (!d->isVisible())
+            return;
+        layout()->activate();
+        const int now = o == Qt::Vertical ? d->height() : d->width();
+        if (std::abs(size - now) <= 1)
+            return;
+        ask += size - now;
     }
 }
 
-// ------------------------------------------------------------------------------------------------ state
-void MainWindow::setMeterOn(bool on) {
-    hudAction_->setChecked(on);                    // (toggled → the plot's meter)
-    plot_->setHudVisible(on);
+void MainWindow::resetLayout() {
+    defaultDockLayout();
+    setPaletteSide(QStringLiteral("left"));
+    for (const QString &k : settings_->sectionKeys())
+        settings_->setSectionVisible(k, true);
+    QTimer::singleShot(0, this, [this] { defaultHeights(); });
+    flash(QStringLiteral("Layout reset."));
 }
 
-WindowState MainWindow::state() const {
-    WindowState s;
-    s.theme = theme_->name();
-    s.scene = sceneDoc_;
-    s.scenePath = sceneDocPath_;
-    s.view = plot_->viewModel().target();
-    s.hud = plot_->hudVisible();
-    s.density = density_->value();
-    s.lineWidth = width_->value();
-    s.arrows = arrows_->isChecked();
-    s.arrowDensity = arrowDensity_->value();
-    s.streamlines = showLines_->isChecked();
-    s.equipotentials = showPhi_->isChecked();
-    s.stagnation = showStagnation_->isChecked();
-    s.dividing = showDividing_->isChecked();
-    s.bodies = showBodies_->isChecked();
-    s.map = int(plot_->map());
-    s.maximized = isMaximized();
-    s.geometry = geometry();
-    return s;
+void MainWindow::saveLayout() {
+    QSettings s = settings();
+    s.setValue(QStringLiteral("layout/version"), LAYOUT_STATE_VERSION);
+    s.setValue(QStringLiteral("layout/state"), saveState(LAYOUT_STATE_VERSION));
+    s.setValue(QStringLiteral("layout/palette_side"), paletteSide_);
+    s.setValue(QStringLiteral("layout/hidden_sections"), settings_->hiddenSections().join(QLatin1Char(',')));
 }
 
-void MainWindow::restoreState(const WindowState &s) {
-    applyTheme(Theme::byName(s.theme));
-    sceneDoc_ = s.scene;
-    sceneDocPath_ = s.scenePath;
-    if (sceneDoc_)
-        plot_->setElements(sceneDoc_->elements);
-    plot_->setView(s.view);
-    plot_->setHudVisible(s.hud);
-    hudAction_->setChecked(s.hud);
-    density_->setValue(s.density);
-    width_->setValue(s.lineWidth);
-    arrows_->setChecked(s.arrows);
-    arrowDensity_->setValue(s.arrowDensity);
-    showLines_->setChecked(s.streamlines);
-    showPhi_->setChecked(s.equipotentials);
-    showStagnation_->setChecked(s.stagnation);
-    showDividing_->setChecked(s.dividing);
-    showBodies_->setChecked(s.bodies);
-    showSpeed_->setChecked(s.map == int(plot::MapKind::Speed));
-    showCp_->setChecked(s.map == int(plot::MapKind::Cp));
-    const int idx = presets_->findData(QFileInfo(s.scenePath).canonicalFilePath());
-    presets_->setCurrentIndex(idx >= 0 ? idx : 0);
-    if (!s.maximized)
-        setGeometry(s.geometry);
-    showScene();
+void MainWindow::restoreLayout() {
+    // the panels, the palette's side and the hidden sections as saved when the window was closed; a missing, old or
+    // invalid saved layout leaves the default one
+    QSettings s = settings();
+    if (s.value(QStringLiteral("layout/version")).toInt() != LAYOUT_STATE_VERSION)
+        return;
+    const QByteArray state = s.value(QStringLiteral("layout/state")).toByteArray();
+    if (!state.isEmpty() && QMainWindow::restoreState(state, LAYOUT_STATE_VERSION)) {
+        layoutIsDefault_ = false;
+        for (QDockWidget *d : {dockElements_, dockSettings_}) {
+            const Qt::DockWidgetArea a = dockWidgetArea(d);
+            if (d->isFloating() || (a != Qt::LeftDockWidgetArea && a != Qt::RightDockWidgetArea)) {
+                defaultDockLayout();               // never a forbidden place
+                break;
+            }
+        }
+        for (QDockWidget *d : {dockElements_, dockSettings_})
+            placeDockCard(d);
+    }
+    setPaletteSide(s.value(QStringLiteral("layout/palette_side"), QStringLiteral("left")).toString());
+    const QStringList hidden = s.value(QStringLiteral("layout/hidden_sections")).toString().split(QLatin1Char(','));
+    for (const QString &k : settings_->sectionKeys())
+        settings_->setSectionVisible(k, !hidden.contains(k));
+}
+
+void MainWindow::setPaletteSide(const QString &side) {
+    const QString s = side == QLatin1String("right") ? side : QStringLiteral("left");
+    auto *lay = static_cast<QHBoxLayout *>(desk_->layout());
+    lay->removeWidget(palette_);
+    lay->insertWidget(s == QLatin1String("left") ? 0 : 1, palette_);
+    paletteSide_ = s;
+}
+
+// ------------------------------------------------------------------------------------------------ palette
+void MainWindow::buildPalette() {
+    palette_ = new ElementPalette(desk_);
+    for (const PaletteType &t : PALETTE) {
+        if (qstrcmp(t.key, "wall") == 0)
+            palette_->addSeparator();             // walls are boundaries, not flows
+        auto *act = new QAction(QString::fromLatin1(t.shortName), this);
+        act->setObjectName(QStringLiteral("add.%1").arg(QLatin1String(t.key)));
+        act->setToolTip(QStringLiteral("<b>%1</b><br>%2<br><i>%3</i>")
+                            .arg(QString::fromUtf8(t.name), QString::fromUtf8(t.description), later("V2-14")));
+        act->setEnabled(false);                   // (the Add dialog and dragging onto the plot: V2-14)
+        palette_->addAction(act, QString::fromLatin1(t.key));
+    }
+    setPaletteSide(QStringLiteral("left"));
+    drop_ = new DropIndicator(desk_);
+    auto target = [this](QPoint global) {
+        return desk_->mapFromGlobal(global).x() < desk_->width() / 2 ? QStringLiteral("left") : QStringLiteral("right");
+    };
+    auto slot = [this](const QString &side) {
+        const QMargins m = desk_->layout()->contentsMargins();
+        const int w = palette_->width(), h = desk_->height() - m.top() - m.bottom();
+        const int x = side == QLatin1String("left") ? m.left() : desk_->width() - m.right() - w;
+        return QRect(x, m.top(), w, h);
+    };
+    connect(palette_, &ElementPalette::dragMoved, this, [this, target, slot](QPoint g) {
+        drop_->setGeometry(slot(target(g)));
+        drop_->raise();
+        drop_->show();
+    });
+    connect(palette_, &ElementPalette::dragFinished, this, [this, target](QPoint g) {
+        drop_->hide();
+        if (target(g) != paletteSide_)
+            setPaletteSide(target(g));
+    });
 }
 
 // ------------------------------------------------------------------------------------------------ menus
 void MainWindow::buildMenus() {
     QMenuBar *bar = header_->menuBar();
-    QMenu *file = bar->addMenu(QStringLiteral("File"));
+
+    // File
+    QMenu *file = bar->addMenu(QStringLiteral("&File"));
+    disabledAction(file, QStringLiteral("New"), "V2-15")->setShortcut(QKeySequence::New);
     QAction *open = file->addAction(QStringLiteral("Open…"));
     open->setShortcut(QKeySequence::Open);
     connect(open, &QAction::triggered, this, [this] {
@@ -500,39 +373,158 @@ void MainWindow::buildMenus() {
         if (!path.isEmpty())
             openScene(path);
     });
+    QMenu *recent = file->addMenu(QStringLiteral("Open recent"));
+    disabledAction(recent, QStringLiteral("(recent files: V2-15)"), "V2-15");
+    file->addSeparator();
+    disabledAction(file, QStringLiteral("Save"), "V2-15")->setShortcut(QKeySequence::Save);
     QAction *saveAs = file->addAction(QStringLiteral("Save as…"));
-    saveAs->setShortcut(QKeySequence::SaveAs);
+    saveAs->setShortcuts({QKeySequence::SaveAs, QKeySequence(QStringLiteral("Ctrl+Shift+S"))});
     connect(saveAs, &QAction::triggered, this, [this] {
         if (!sceneDoc_) {
             QMessageBox::information(this, QStringLiteral("Save as"), QStringLiteral("Open a scene first."));
             return;
         }
-        const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Save the scene as"), sceneDocPath_,
+        const QString start = sceneDocPath_.isEmpty() ? QString::fromStdString(sceneDoc_->title) + QStringLiteral(".pflow")
+                                                      : sceneDocPath_;
+        const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Save the scene as"), start,
                                                           QStringLiteral("Flowy scenes (*.pflow)"));
         if (path.isEmpty())
             return;
         try {
-            const plot::Rect v = plot_->view();                    // (the view as it is now, as 1.x saves it)
+            const plot::Rect v = plot()->view();                    // (the view as it is now, as 1.x saves it)
             sceneDoc_->view = model::View{v.x0, v.x1, v.y0, v.y1};
             model::saveScene(std::filesystem::path(path.toStdU16String()), *sceneDoc_);
-            statusBar()->showMessage(QStringLiteral("Saved: %1").arg(QFileInfo(path).fileName()), 6000);
+            sceneDocPath_ = path;
+            modified_ = false;
+            updateTitles();
+            flash(QStringLiteral("Saved: %1").arg(QFileInfo(path).fileName()), 6000);
         } catch (const model::SceneFileError &e) {
             QMessageBox::warning(this, QStringLiteral("Save as"), QString::fromUtf8(e.what()));
         }
     });
     file->addSeparator();
-    QAction *quit = file->addAction(QStringLiteral("Quit"));
+    disabledAction(file, QStringLiteral("Export figure (PNG / SVG / PDF)…"), "V2-18");
+    disabledAction(file, QStringLiteral("Export animation (GIF / MP4)…"), "V2-18");
+    disabledAction(file, QStringLiteral("Export data (CSV)…"), "V2-18");
+    file->addSeparator();
+    disabledAction(file, QStringLiteral("Clear all"), "V2-14");
+    file->addSeparator();
+    QAction *quit = file->addAction(QStringLiteral("Exit"));
     quit->setShortcut(QKeySequence(QStringLiteral("Ctrl+Q")));
     connect(quit, &QAction::triggered, this, &QWidget::close);
 
-    QMenu *view = bar->addMenu(QStringLiteral("View"));
+    // Edit
+    QMenu *edit = bar->addMenu(QStringLiteral("&Edit"));
+    disabledAction(edit, QStringLiteral("Undo"), "V2-14")->setShortcut(QKeySequence::Undo);
+    disabledAction(edit, QStringLiteral("Redo"), "V2-14")->setShortcut(QKeySequence::Redo);
+    edit->addSeparator();
+    disabledAction(edit, QStringLiteral("Edit selected element…\tEnter"), "V2-14");
+    disabledAction(edit, QStringLiteral("Duplicate selected element"), "V2-14")->setShortcut(QKeySequence(QStringLiteral("Ctrl+D")));
+    disabledAction(edit, QStringLiteral("Delete selected element\tDel"), "V2-14");
+    edit->addSeparator();
+    disabledAction(edit, QStringLiteral("Keyboard shortcuts…"), "V2-19");
+
+    // Elements (rebuilt whenever the scene changes)
+    elementsMenu_ = bar->addMenu(QStringLiteral("E&lements"));
+
+    // View
+    QMenu *view = bar->addMenu(QStringLiteral("&View"));
+    QMenu *layers = view->addMenu(QStringLiteral("Layers"));
+    for (const QString &key : settings_->layerKeys()) {        // the same switches as Plot settings → Layers
+        QCheckBox *box = settings_->layer(key);
+        QAction *a = layers->addAction(box->text());
+        a->setCheckable(true);
+        a->setChecked(box->isChecked());
+        a->setEnabled(box->isEnabled());
+        connect(a, &QAction::toggled, box, &QCheckBox::setChecked);
+        connect(box, &QCheckBox::toggled, a, &QAction::setChecked);
+        layerActions_.insert(key, a);
+    }
+    auto *viewModes = new QActionGroup(this);
+    const std::pair<const char *, const char *> modes[] = {{"static", "Static streamlines"},
+                                                           {"particles", "Particles (animated)"},
+                                                           {"pulses", "Pulses along streamlines (animated)"}};
+    for (const auto &[key, text] : modes) {
+        QAction *a = view->addAction(QString::fromLatin1(text));
+        a->setCheckable(true);
+        a->setChecked(qstrcmp(key, "static") == 0);
+        if (qstrcmp(key, "static") != 0) {
+            a->setEnabled(false);
+            a->setToolTip(later("V2-17"));
+        }
+        viewModes->addAction(a);
+    }
+    disabledAction(view, QStringLiteral("Pause animation"), "V2-17")->setShortcut(QKeySequence(QStringLiteral("Space")));
+    view->addSeparator();
     QAction *fit = view->addAction(QStringLiteral("Fit view"));
     fit->setShortcut(QKeySequence(QStringLiteral("F")));
-    connect(fit, &QAction::triggered, plot_, &plot::PlotWidget::fitView);
+    connect(fit, &QAction::triggered, plot(), &plot::PlotWidget::fitView);
+    QMenu *mouse = view->addMenu(QStringLiteral("Mouse mode"));
+    auto *mouseGroup = new QActionGroup(this);
+    const struct {
+        const char *mode, *text, *key;
+    } mouseModes[] = {{"select", "Select", "V"}, {"move", "Move elements", "M"}, {"pan", "Pan", "H"}};
+    for (const auto &m : mouseModes) {
+        const QString mode = QString::fromLatin1(m.mode);
+        QAction *a = mouse->addAction(QString::fromLatin1(m.text));
+        a->setCheckable(true);
+        a->setChecked(mode == QLatin1String("select"));
+        a->setShortcut(QKeySequence(QString::fromLatin1(m.key)));
+        mouseGroup->addAction(a);
+        modeActions_.insert(mode, a);
+        if (mode == QLatin1String("move")) {
+            a->setEnabled(false);
+            a->setToolTip(later("V2-14"));
+        }
+        connect(a, &QAction::triggered, this, [this, mode] {
+            if (QToolButton *b = card_->bar()->modeButton(mode))
+                b->setChecked(true);
+        });
+        addAction(a);
+    }
+    view->addSeparator();
+    QMenu *panels = view->addMenu(QStringLiteral("Panels"));
+    panels->addAction(dockElements_->toggleViewAction());
+    panels->addAction(dockSettings_->toggleViewAction());
+    disabledAction(panels, QStringLiteral("Surface pressure"), "V2-16");
+    QAction *gpuPanel = panels->addAction(QStringLiteral("Graphics card"));     // = the arrow beside the GPU box
+    gpuPanel->setCheckable(true);
+    connect(gpuPanel, &QAction::toggled, this, &MainWindow::setGpuPanelShown);
+    connect(header_->plank()->gpuMore(), &QToolButton::toggled, gpuPanel, &QAction::setChecked);
+    panels->addSeparator();
+    QMenu *sections = panels->addMenu(QStringLiteral("Plot settings sections"));
+    for (const QString &key : settings_->sectionKeys()) {
+        QAction *a = sections->addAction(settings_->sectionTitle(key));
+        a->setCheckable(true);
+        a->setChecked(true);
+        connect(a, &QAction::toggled, this, [this, key](bool on) { settings_->setSectionVisible(key, on); });
+        sectionActions_.insert(key, a);
+    }
+    // the same menu opens with a right-click on the panel's title
+    QWidget *settingsTitle = dockSettings_->titleBarWidget();
+    settingsTitle->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(settingsTitle, &QWidget::customContextMenuRequested, this,
+            [sections, settingsTitle](QPoint pos) { sections->exec(settingsTitle->mapToGlobal(pos)); });
+    panels->addSeparator();
+    connect(panels->addAction(QStringLiteral("Reset layout")), &QAction::triggered, this, &MainWindow::resetLayout);
+    view->addSeparator();
+    QMenu *themes = view->addMenu(QStringLiteral("Theme"));
+    themeGroup_ = new QActionGroup(this);
+    for (const char *name : {"light", "dark"}) {
+        QAction *a = themes->addAction(name[0] == 'l' ? QStringLiteral("Light") : QStringLiteral("Dark"));
+        a->setCheckable(true);
+        a->setData(QString::fromLatin1(name));
+        themeGroup_->addAction(a);
+        connect(a, &QAction::triggered, this, [this, a] { applyTheme(Theme::byName(a->data().toString())); });
+    }
+    QAction *gpu = disabledAction(view, QStringLiteral("Draw with the graphics card (GPU)"), "V2-20");
+    gpu->setCheckable(true);
+    gpu->setChecked(true);
     hudAction_ = view->addAction(QStringLiteral("Frame rate meter"));
     hudAction_->setShortcut(QKeySequence(QStringLiteral("F3")));
     hudAction_->setCheckable(true);
-    connect(hudAction_, &QAction::toggled, plot_, &plot::PlotWidget::setHudVisible);
+    hudAction_->setToolTip(QStringLiteral("How smooth the plot is: frames per second, the 1 % low and the worst frame"));
+    connect(hudAction_, &QAction::toggled, plot(), &plot::PlotWidget::setHudVisible);
     QMenu *rate = view->addMenu(QStringLiteral("Frame rate"));
     auto *rateGroup = new QActionGroup(this);
     const bool unlimited = QSurfaceFormat::defaultFormat().swapInterval() == 0;
@@ -547,43 +539,52 @@ void MainWindow::buildMenus() {
                 emit reopenRequested(u);       // (the window presents its frames with the setting it was made with)
         });
     }
-    view->addSeparator();
-    themeGroup_ = new QActionGroup(this);
-    for (const char *name : {"light", "dark"}) {
-        QAction *a = view->addAction(QStringLiteral("%1 theme").arg(QString::fromLatin1(name).at(0).toUpper()
-                                                                    + QString::fromLatin1(name + 1)));
-        a->setCheckable(true);
-        a->setData(QString::fromLatin1(name));
-        themeGroup_->addAction(a);
-        connect(a, &QAction::triggered, this, [this, a] { applyTheme(Theme::byName(a->data().toString())); });
-    }
-
-    addActions({open, saveAs, quit, fit, hudAction_});    // (their keys work anywhere in the window, as in 1.x)
-
-    QMenu *help = bar->addMenu(QStringLiteral("Help"));
-    QAction *compare = help->addAction(QStringLiteral("Compare with 1.x…"));
-    connect(compare, &QAction::triggered, this, [this] {
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        const dev::Report r = dev::compareWith1x();
-        QApplication::restoreOverrideCursor();
-        compareLine_ = QString::fromStdString(r.oneLine());
-        {
-            CompareState &st = compareState();
-            std::lock_guard<std::mutex> g(st.m);
-            st.started = st.done = true;                    // (the card keeps this run's result)
-            st.line = compareLine_;
-        }
-        info_->setText(infoText());
-        QMessageBox box(this);
-        box.setWindowTitle(QStringLiteral("Compare with 1.x"));
-        box.setIcon(r.ok() ? QMessageBox::Information : QMessageBox::Warning);
-        box.setText(r.ok() ? QStringLiteral("The C++ program gives the same results as 1.x.")
-                           : QStringLiteral("Some results differ from 1.x:"));
-        box.setInformativeText(QStringLiteral("<pre style='font-family: \"%1\"'>%2</pre>")
-                                   .arg(makeFont("mono", 9).family(), QString::fromStdString(r.text()).toHtmlEscaped()));
-        box.exec();
+    connect(gpuPanel_, &GpuPanel::frameRateChosen, this, [this, unlimited](bool u) {
+        if (u != unlimited)
+            emit reopenRequested(u);
     });
+    QAction *beaver = disabledAction(view, QStringLiteral("Beaver"), "V2-21");
+    beaver->setCheckable(true);
+
+    // Presets: one section per group folder
+    QMenu *presets = bar->addMenu(QStringLiteral("&Presets"));
+    const QDir root(QString::fromUtf8(dev::repoDir().c_str()) + QStringLiteral("/presets"));
+    bool first = true;
+    for (const QString &folder : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+        const QDir dir(root.filePath(folder));
+        QList<QPair<QString, QString>> items;
+        for (const QString &fn : dir.entryList({QStringLiteral("*.pflow")}, QDir::Files, QDir::Name)) {
+            const QString path = QFileInfo(dir.filePath(fn)).canonicalFilePath();
+            QString title;
+            try {
+                title = QString::fromStdString(model::loadScene(std::filesystem::path(path.toStdU16String())).title);
+            } catch (const model::SceneFileError &) {
+                continue;
+            }
+            items.append({title.isEmpty() ? QFileInfo(fn).completeBaseName() : title, path});
+        }
+        if (items.isEmpty())
+            continue;
+        if (!first)
+            presets->addSeparator();
+        first = false;
+        presets->addAction(QString(folder).remove(QRegularExpression(QStringLiteral("^\\d+\\s*"))))->setEnabled(false);
+        for (const auto &[title, path] : items) {
+            QAction *a = presets->addAction(QStringLiteral("    ") + title);
+            connect(a, &QAction::triggered, this, [this, path] { openScene(path); });
+        }
+    }
+    presets->addSeparator();
+    connect(presets->addAction(QStringLiteral("Show presets folder")), &QAction::triggered, this,
+            [root] { QDesktopServices::openUrl(QUrl::fromLocalFile(root.absolutePath())); });
+
+    // Help
+    QMenu *help = bar->addMenu(QStringLiteral("&Help"));
+    disabledAction(help, QStringLiteral("User guide"), "V2-19")->setShortcut(QKeySequence(QStringLiteral("F1")));
+    disabledAction(help, QStringLiteral("Sign conventions"), "V2-19");
     QAction *verifyAction = help->addAction(QStringLiteral("Write the verification report…"));
+    verifyAction->setToolTip(QStringLiteral("Every check of the program against the theory (the dialog with the "
+                                            "explanations: V2-19)"));
     connect(verifyAction, &QAction::triggered, this, [this] {
         // (V2-12: `Flowy --verify DIR` from the window; the verification dialog with its explanations comes in V2-19)
         const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
@@ -606,16 +607,49 @@ void MainWindow::buildMenus() {
         box.setText(code == 0 ? QStringLiteral("Every check holds.") : QStringLiteral("Some checks FAILED."));
         box.setInformativeText(QStringLiteral("<pre style='font-family: \"%1\"'>%2</pre>")
                                    .arg(makeFont("mono", 9).family(), QString::fromStdString(lines).toHtmlEscaped()));
-        QPushButton *open = box.addButton(QStringLiteral("Open the report"), QMessageBox::AcceptRole);
+        QPushButton *openReport = box.addButton(QStringLiteral("Open the report"), QMessageBox::AcceptRole);
         box.addButton(QMessageBox::Close);
         box.exec();
-        if (box.clickedButton() == open)
+        if (box.clickedButton() == openReport)
             QDesktopServices::openUrl(QUrl::fromLocalFile(dir + QStringLiteral("/verification.html")));
     });
-    QAction *gpuCheck = help->addAction(QStringLiteral("Check the GPU against the CPU"));
+    disabledAction(help, QStringLiteral("Keyboard shortcuts…"), "V2-19");
+    QMenu *beaverMenu = help->addMenu(QStringLiteral("Beaver"));
+    disabledAction(beaverMenu, QStringLiteral("Call the beaver (his menu)"), "V2-21");
+    disabledAction(beaverMenu, QStringLiteral("Show me around (tour)"), "V2-22");
+    disabledAction(beaverMenu, QStringLiteral("Questions && answers"), "V2-22");
+    help->addSeparator();
+    disabledAction(help, QStringLiteral("Open log folder"), "V2-15");
+    disabledAction(help, QStringLiteral("Your computer…"), "V2-20");
+
+    // (while 2.0 is built: the developer's tools)
+    QMenu *devMenu = help->addMenu(QStringLiteral("Developer (2.0)"));
+    QAction *compare = devMenu->addAction(QStringLiteral("Compare with 1.x…"));
+    connect(compare, &QAction::triggered, this, [this] {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const dev::Report r = dev::compareWith1x();
+        QApplication::restoreOverrideCursor();
+        compareLine_ = QString::fromStdString(r.oneLine());
+        {
+            CompareState &st = compareState();
+            std::lock_guard<std::mutex> lock(st.m);
+            st.started = st.done = true;                    // (the panel keeps this run's result)
+            st.line = compareLine_;
+        }
+        gpuPanel_->setBuildFacts(infoText());
+        QMessageBox box(this);
+        box.setWindowTitle(QStringLiteral("Compare with 1.x"));
+        box.setIcon(r.ok() ? QMessageBox::Information : QMessageBox::Warning);
+        box.setText(r.ok() ? QStringLiteral("The C++ program gives the same results as 1.x.")
+                           : QStringLiteral("Some results differ from 1.x:"));
+        box.setInformativeText(QStringLiteral("<pre style='font-family: \"%1\"'>%2</pre>")
+                                   .arg(makeFont("mono", 9).family(), QString::fromStdString(r.text()).toHtmlEscaped()));
+        box.exec();
+    });
+    QAction *gpuCheck = devMenu->addAction(QStringLiteral("Check the GPU against the CPU"));
     connect(gpuCheck, &QAction::triggered, this, [this] {
         // (V2-06d: the tests check the shader in a bare context; this checks it in the program's own, on this card)
-        const plot::PlotWidget::GpuCheck c = plot_->checkGpuAgainstCpu();
+        const plot::PlotWidget::GpuCheck c = plot()->checkGpuAgainstCpu();
         QMessageBox box(this);
         box.setWindowTitle(QStringLiteral("GPU against CPU"));
         if (!c.ran) {
@@ -632,11 +666,11 @@ void MainWindow::buildMenus() {
                                        .arg(c.differ)
                                        .arg(100.0 * c.differ / c.pixels, 0, 'f', 3)
                                        .arg(c.meanDiff, 0, 'g', 3)
-                                       .arg(plot_->gpuInfo().renderer));
+                                       .arg(plot()->gpuInfo().renderer));
         }
         box.exec();
     });
-    QAction *gpuReport = help->addAction(QStringLiteral("Save a GPU report…"));
+    QAction *gpuReport = devMenu->addAction(QStringLiteral("Save a GPU report…"));
     connect(gpuReport, &QAction::triggered, this, [this] {
         // (V2-06e: what this card computes for the view on the screen, saved to send for a check)
         const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
@@ -656,15 +690,15 @@ void MainWindow::buildMenus() {
         box.setIcon(r.same ? QMessageBox::Information : QMessageBox::Warning);
         box.setText(QStringLiteral("Saved in %1").arg(QDir::toNativeSeparators(dir)));
         box.setInformativeText(r.summary);
-        QPushButton *open = box.addButton(QStringLiteral("Open the folder"), QMessageBox::AcceptRole);
+        QPushButton *openFolder = box.addButton(QStringLiteral("Open the folder"), QMessageBox::AcceptRole);
         box.addButton(QMessageBox::Close);
         box.exec();
-        if (box.clickedButton() == open)
+        if (box.clickedButton() == openFolder)
             QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
     });
-    QAction *bench = help->addAction(QStringLiteral("Smoothness benchmark…"));
+    QAction *bench = devMenu->addAction(QStringLiteral("Smoothness benchmark…"));
     connect(bench, &QAction::triggered, this, [this] {
-        dev::Benchmark probe(plot_, 3.0);
+        dev::Benchmark probe(plot(), 3.0);
         const auto answer = QMessageBox::question(
             this, QStringLiteral("Smoothness benchmark"),
             QStringLiteral("The plot is moved by itself for about %1 s (%2 scenes × 4 movements: pan, whip pan, "
@@ -678,23 +712,441 @@ void MainWindow::buildMenus() {
             runBenchmark(QString(), 3.0, false);
     });
     help->addSeparator();
-    QAction *about = help->addAction(QStringLiteral("About %1").arg(QString::fromUtf8(app_info::APP_NAME)));
+    QAction *about = help->addAction(QStringLiteral("About"));
     connect(about, &QAction::triggered, this, [this] {
         QMessageBox::about(this, QStringLiteral("About %1").arg(QString::fromUtf8(app_info::APP_NAME)),
                            QStringLiteral("<b>%1 %2</b><br>%3<br><br>The C++ rewrite of Flowy (2.0), being built "
-                                          "package by package (ROADMAP_V2.md).<br>%4")
+                                          "package by package (ROADMAP_V2.md) — now: %4.<br><br>%5")
                                .arg(QString::fromUtf8(app_info::APP_NAME), QString::fromUtf8(app_info::APP_VERSION),
-                                    QString::fromUtf8(app_info::APP_SUBTITLE), infoText().toHtmlEscaped()
-                                                                                   .replace('\n', "<br>")));
+                                    QString::fromUtf8(app_info::APP_SUBTITLE), QString::fromUtf8(app_info::STAGE),
+                                    infoText().toHtmlEscaped().replace('\n', QStringLiteral("<br>"))));
     });
+    addActions({open, saveAs, quit, fit, hudAction_});    // (their keys work anywhere in the window, as in 1.x)
 }
 
+void MainWindow::rebuildElementsMenu() {
+    // the Elements menu (asked for by the assignment): Add, then every element with its actions
+    QMenu *m = elementsMenu_;
+    m->clear();
+    QMenu *add = m->addMenu(QStringLiteral("Add"));
+    for (const PaletteType &t : PALETTE) {
+        QAction *a = add->addAction(elementIcon(QString::fromLatin1(t.key), *theme_, 48),
+                                    QString::fromUtf8(t.name) + QStringLiteral("…"));
+        a->setEnabled(false);
+        a->setToolTip(later("V2-14"));
+    }
+    m->addSeparator();
+    const physics::Scene empty;
+    const physics::Scene &els = sceneDoc_ ? sceneDoc_->elements : empty;
+    m->addAction(els.empty() ? QStringLiteral("No elements — use Add or a preset") : QStringLiteral("Current elements:"))
+        ->setEnabled(false);
+    for (size_t row = 0; row < els.size(); ++row) {
+        const physics::Element &e = els[row];
+        const QString label = QStringLiteral("%1. %2   (%3)%4")
+                                  .arg(row + 1)
+                                  .arg(elementTitle(e), QString::fromStdString(physics::summary(e)),
+                                       e.enabled ? QString() : QStringLiteral("   [hidden]"));
+        QMenu *sub = m->addMenu(elementIcon(e, *theme_), label);
+        disabledAction(sub, QStringLiteral("Edit…"), "V2-14");
+        disabledAction(sub, QStringLiteral("Duplicate"), "V2-14");
+        disabledAction(sub, e.enabled ? QStringLiteral("Hide") : QStringLiteral("Show"), "V2-14");
+        sub->addSeparator();
+        disabledAction(sub, QStringLiteral("Delete"), "V2-14");
+    }
+    m->addSeparator();
+    disabledAction(m, QStringLiteral("Delete all elements"), "V2-14");
+}
+
+// ------------------------------------------------------------------------------------------------ status bar
+void MainWindow::buildStatusBar() {
+    QStatusBar *sb = statusBar();
+    probe_ = new QLabel(QStringLiteral("Move the mouse over the plot"));
+    probe_->setObjectName(QStringLiteral("ProbeLabel"));
+    issue_ = new QToolButton;                       // (a click lists every issue: the popup comes with V2-15)
+    issue_->setAutoRaise(true);
+    issue_->setFocusPolicy(Qt::NoFocus);
+    count_ = new QLabel;
+    sb->addPermanentWidget(probe_);
+    // a message gets the room of the probe text while it is shown
+    connect(sb, &QStatusBar::messageChanged, this, [this](const QString &text) { probe_->setVisible(text.isEmpty()); });
+    sb->addPermanentWidget(issue_);
+    sb->addPermanentWidget(count_);
+}
+
+void MainWindow::flash(const QString &text, int ms) {
+    statusBar()->showMessage(text, ms);
+}
+
+QString MainWindow::probeText() const {
+    const auto c = plot()->cursorData();
+    if (!c || !sceneDoc_)
+        return QStringLiteral("Move the mouse over the plot");
+    const physics::Scene &els = sceneDoc_->elements;
+    const double x = c->x(), y = c->y();
+    const physics::cplx z(x, y);
+    const QString where = QStringLiteral("x = %1   y = %2   │   ").arg(fixed(x), fixed(y));
+    const double upp = plot()->viewModel().unitsPerPixel();
+    for (const physics::StagnationPoint &s : plot()->features().points)
+        if (std::abs(s.z - z) < 6.0 * upp) {
+            const double sx = std::round(s.z.real() * 1e4) / 1e4 + 0.0, sy = std::round(s.z.imag() * 1e4) / 1e4 + 0.0;
+            return where + QStringLiteral("Stagnation point (%1, %2), %3")
+                               .arg(sx, 0, 'f', 4)
+                               .arg(sy, 0, 'f', 4)
+                               .arg(QString::fromLatin1(physics::stagnationWhere(s.kind)));
+        }
+    const plot::Rect shown = plot()->viewModel().shown();
+    for (const physics::cplx &p : physics::singularPoints(els))
+        if (std::abs(z - p) < 0.5 * shown.width() / 200.0)
+            return where + QStringLiteral("singular point (velocity → ∞)");
+    if (!physics::inFluid(els, z))
+        return where + QStringLiteral("outside the fluid region");
+    const physics::cplx w = physics::complexVelocity(els, z);
+    const double u = w.real(), v = -w.imag(), V = std::hypot(u, v);
+    QString text = where + QStringLiteral("u = %1   v = %2   |V| = %3").arg(fixed(u), fixed(v), fixed(V));
+    if (const auto vRef = physics::referenceSpeed(els))
+        text += QStringLiteral("   Cp = %1").arg(fixed(1.0 - (V / *vRef) * (V / *vRef)));
+    else
+        text += QStringLiteral("   Cp: no V_ref");
+    const physics::cplx F = physics::complexPotential(els, z);
+    return text + QStringLiteral("   │   φ = %1   ψ = %2").arg(fixed(F.real()), fixed(F.imag()));
+}
+
+QString MainWindow::issueText() const { return issue_->text(); }
+
+// ------------------------------------------------------------------------------------------------ wiring
+void MainWindow::connectPanels() {
+    CanvasBar *bar = card_->bar();
+    // the bar: Static now; Particles / Pulses (V2-17), Move (V2-14) and Export (V2-18) later
+    for (const char *mode : {"particles", "pulses"}) {
+        bar->viewButton(QString::fromLatin1(mode))->setEnabled(false);
+        bar->viewButton(QString::fromLatin1(mode))->setToolTip(later("V2-17"));
+    }
+    bar->modeButton(QStringLiteral("move"))->setEnabled(false);
+    bar->modeButton(QStringLiteral("move"))->setToolTip(later("V2-14"));
+    bar->exportButton()->setEnabled(false);
+    bar->exportButton()->setToolTip(later("V2-18"));
+    bar->setShortcutHints({{QStringLiteral("select"), QStringLiteral("V")}, {QStringLiteral("pan"), QStringLiteral("H")}});
+    connect(bar->fitButton(), &QToolButton::clicked, plot(), &plot::PlotWidget::fitView);
+    connect(bar, &CanvasBar::modeSelected, this, [this](const QString &mode) {
+        if (QAction *a = modeActions_.value(mode))
+            a->setChecked(true);
+    });
+    // Plot settings → the plot
+    connect(settings_, &SettingsPanel::fitRequested, plot(), &plot::PlotWidget::fitView);
+    connect(settings_, &SettingsPanel::viewEdited, this, [this](double x0, double x1, double y0, double y1) {
+        plot()->setView({x0, x1, y0, y1});
+    });
+    connect(settings_, &SettingsPanel::settingChanged, this, &MainWindow::applySetting);
+    connect(settings_, &SettingsPanel::arrowsChanged, this, [this](bool on) {
+        plot::StreamSettings st = plot()->streamSettings();
+        st.arrows = on;
+        plot()->setStreamSettings(st);
+        settings_->slider(QStringLiteral("arrow_density"))->setEnabled(on);
+    });
+    connect(settings_, &SettingsPanel::layerChanged, this, &MainWindow::layerToggled);
+    connect(settings_, &SettingsPanel::message, this, [this](const QString &t) { flash(t); });
+    connect(settings_, &SettingsPanel::sectionsChanged, this, [this] {
+        const QStringList hidden = settings_->hiddenSections();
+        static_cast<PanelTitle *>(dockSettings_->titleBarWidget())
+            ->note()
+            ->setText(hidden.isEmpty() ? QString() : QStringLiteral("%1 HIDDEN").arg(hidden.size()));
+        for (auto it = sectionActions_.begin(); it != sectionActions_.end(); ++it) {
+            it.value()->blockSignals(true);
+            it.value()->setChecked(settings_->sectionVisible(it.key()));
+            it.value()->blockSignals(false);
+        }
+    });
+    // the plot's settings as the panel shows them (1.x's defaults)
+    plot::StreamSettings st = plot()->streamSettings();
+    st.density = settings_->sliderValue(QStringLiteral("density"));
+    st.lineWidth = settings_->sliderValue(QStringLiteral("line_width"));
+    st.arrowDensity = settings_->sliderValue(QStringLiteral("arrow_density"));
+    st.arrows = settings_->arrows()->isChecked();
+    plot()->setStreamSettings(st);
+    // the GPU box: drawn by the graphics card always (switching to the processor: V2-20)
+    QCheckBox *gpu = header_->plank()->gpu();
+    gpu->setChecked(true);
+    gpu->setEnabled(false);
+    gpu->setToolTip(QStringLiteral("2.0 always draws with the graphics card (switching to the processor: V2-20)"));
+    connect(header_->plank()->gpuMore(), &QToolButton::toggled, this, &MainWindow::setGpuPanelShown);
+}
+
+void MainWindow::applySetting(const QString &key, double value) {
+    plot::StreamSettings st = plot()->streamSettings();
+    if (key == QLatin1String("density"))
+        st.density = value;
+    else if (key == QLatin1String("line_width"))
+        st.lineWidth = value;
+    else if (key == QLatin1String("arrow_density"))
+        st.arrowDensity = value;
+    else
+        return;                                   // (the animations' sliders: V2-17)
+    plot()->setStreamSettings(st);
+}
+
+void MainWindow::layerToggled(const QString &key, bool on) {
+    plot::PlotWidget *p = plot();
+    if (key == QLatin1String("streamlines"))
+        p->setStreamlinesShown(on);
+    else if (key == QLatin1String("dividing"))
+        p->setAllDividingShown(on);
+    else if (key == QLatin1String("stagnation"))
+        p->setStagnationShown(on);
+    else if (key == QLatin1String("equipotential"))
+        p->setEquipotentialsShown(on);
+    else if (key == QLatin1String("markers"))
+        p->setMarkersShown(on);
+    else if (key == QLatin1String("walls"))
+        p->setWallsShown(on);
+    else if (key == QLatin1String("bodies"))
+        p->setBodiesShown(on);
+    else if (key == QLatin1String("grid"))
+        p->setGridShown(on);
+    else if (key == QLatin1String("speed") || key == QLatin1String("cp")) {
+        QCheckBox *speed = settings_->layer(QStringLiteral("speed")), *cp = settings_->layer(QStringLiteral("cp"));
+        if (on)                                   // (one map at a time, as 1.x)
+            (key == QLatin1String("speed") ? cp : speed)->setChecked(false);
+        p->setMap(speed->isChecked() ? plot::MapKind::Speed : cp->isChecked() ? plot::MapKind::Cp : plot::MapKind::None);
+    }
+}
+
+void MainWindow::setFieldLayers(bool streamlines, bool equipotentials, plot::MapKind map, bool stagnation,
+                                bool dividing, bool arrows, bool bodies) {
+    settings_->layer(QStringLiteral("streamlines"))->setChecked(streamlines);
+    settings_->layer(QStringLiteral("bodies"))->setChecked(bodies);
+    settings_->arrows()->setChecked(arrows);
+    settings_->layer(QStringLiteral("stagnation"))->setChecked(stagnation);
+    settings_->layer(QStringLiteral("dividing"))->setChecked(dividing);
+    settings_->layer(QStringLiteral("equipotential"))->setChecked(equipotentials);
+    settings_->layer(QStringLiteral("speed"))->setChecked(map == plot::MapKind::Speed);
+    settings_->layer(QStringLiteral("cp"))->setChecked(map == plot::MapKind::Cp);
+}
+
+// ------------------------------------------------------------------------------------------------ scenes
+void MainWindow::openScene(const QString &path) {
+    // a file of the presets folder opens as a new, unsaved scene (1.x Presets: Save would not overwrite a preset)
+    const QString presets = QFileInfo(QString::fromUtf8(dev::repoDir().c_str()) + QStringLiteral("/presets"))
+                                .canonicalFilePath();
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    const bool preset = !presets.isEmpty() && canonical.startsWith(presets + QLatin1Char('/'));
+    try {
+        sceneDoc_ = std::make_shared<model::SceneDocument>(model::loadScene(std::filesystem::path(path.toStdU16String())));
+    } catch (const model::SceneFileError &e) {
+        QMessageBox::warning(this, QStringLiteral("Open"), QString::fromUtf8(e.what()));
+        return;
+    }
+    if (sceneDoc_->title.empty())
+        sceneDoc_->title = QFileInfo(path).completeBaseName().toStdString();
+    sceneDocPath_ = preset ? QString() : path;
+    modified_ = preset;
+    plot()->setElements(sceneDoc_->elements);
+    if (!preset)
+        applySceneSettings(*sceneDoc_);           // (a preset keeps the plot settings, as in 1.x)
+    if (sceneDoc_->view)
+        plot()->setView({sceneDoc_->view->x0, sceneDoc_->view->x1, sceneDoc_->view->y0, sceneDoc_->view->y1});
+    else
+        plot()->fitView();
+    sceneChanged();
+    flash(preset ? QStringLiteral("Preset: %1").arg(QString::fromStdString(sceneDoc_->title))
+                 : QStringLiteral("Opened: %1").arg(QFileInfo(path).fileName()));
+}
+
+void MainWindow::applySceneSettings(const model::SceneDocument &doc) {
+    // the plot settings saved with a scene (1.x writes them all): those that 2.0 draws so far
+    for (const auto &[key, v] : doc.settings) {
+        const QString k = QString::fromStdString(key);
+        if (v.isBool) {
+            if (k == QLatin1String("show_arrows"))
+                settings_->arrows()->setChecked(v.b);
+            continue;
+        }
+        if (k == QLatin1String("density") || k == QLatin1String("line_width") || k == QLatin1String("arrow_density")
+            || k == QLatin1String("particles") || k == QLatin1String("anim_speed") || k == QLatin1String("trail")
+            || k == QLatin1String("pulse_speed") || k == QLatin1String("pulse_length")
+            || k == QLatin1String("pulse_spacing"))
+            settings_->setSliderValue(k, v.x);
+    }
+}
+
+void MainWindow::sceneChanged() {
+    const physics::Scene empty;
+    const physics::Scene &els = sceneDoc_ ? sceneDoc_->elements : empty;
+    elements_->setElements(els);
+    int shown = 0;
+    for (const physics::Element &e : els)
+        shown += e.enabled ? 1 : 0;
+    static_cast<PanelTitle *>(dockElements_->titleBarWidget())
+        ->note()
+        ->setText(QStringLiteral("%1 ITEM%2").arg(els.size()).arg(els.size() == 1 ? QString() : QStringLiteral("S")));
+    // the scene check: the status bar, and a red strip above the plot for errors
+    const auto issues = physics::checkScene(els);
+    int errors = 0, warnings = 0, notes = 0;
+    QStringList tip;
+    for (const auto &iss : issues) {
+        errors += iss.isError() ? 1 : 0;
+        warnings += iss.issue.severity == physics::Severity::Warning ? 1 : 0;
+        notes += iss.issue.severity == physics::Severity::Info ? 1 : 0;
+        tip << QStringLiteral("%1%2: %3")
+                   .arg(QString::fromLatin1(physics::severityName(iss.issue.severity)),
+                        iss.index ? QStringLiteral(" [%1]").arg(*iss.index + 1) : QString(),
+                        QString::fromStdString(iss.issue.message));
+    }
+    QString text, colour;
+    if (errors) {
+        text = QStringLiteral("✖ ") + count(errors, "error");
+        colour = theme_->value("danger");
+    } else if (warnings) {
+        text = QStringLiteral("⚠ ") + count(warnings, "warning");
+        colour = theme_->value("el_doublet");
+    } else {
+        text = QStringLiteral("✓ scene OK");
+        colour = theme_->value("el_sector");
+    }
+    if (notes && !errors)
+        text += QStringLiteral("  ·  ") + count(notes, "note");
+    issue_->setText(text);
+    issue_->setStyleSheet(QStringLiteral("QToolButton { color: %1; font-weight: 600; border: none; padding: 1px 6px; }"
+                                         "QToolButton:hover { background: %2; border-radius: 3px; }")
+                              .arg(colour, theme_->value("panel_header")));
+    issue_->setToolTip(issues.empty() ? QStringLiteral("No problems found.") : tip.join(QLatin1Char('\n')));
+    QString banner;
+    for (const auto &iss : issues)
+        if (iss.isError()) {
+            banner = QStringLiteral("✖ Not physically consistent — %1%2%3")
+                         .arg(iss.index ? QStringLiteral("[%1] ").arg(*iss.index + 1) : QString(),
+                              QString::fromStdString(iss.issue.message),
+                              errors > 1 ? QStringLiteral("   (+%1 more: see the status bar)").arg(errors - 1) : QString());
+            break;
+        }
+    card_->setBanner(banner);
+    count_->setText(QStringLiteral("%1 elements (%2 shown)").arg(els.size()).arg(shown));
+    updateTitles();
+    rebuildElementsMenu();
+}
+
+void MainWindow::updateTitles() {
+    const bool modified = sceneDoc_ && modified_;
+    const QString star = modified ? QStringLiteral(" *") : QString();
+    const QString title = sceneDoc_ ? QString::fromStdString(sceneDoc_->title) : QStringLiteral("untitled");
+    const QString fileName = QFileInfo(sceneDocPath_).fileName();
+    setWindowTitle(QStringLiteral("%1 — %2%3").arg(QString::fromUtf8(app_info::APP_NAME),
+                                                   fileName.isEmpty() ? title : fileName, star));
+    setWindowFilePath(sceneDocPath_);
+    header_->plank()->sheet()->setSheet(fileName, modified);
+    TitleBlock *tb = card_->titleBlock();
+    tb->set(QStringLiteral("scene"), title);
+    tb->set(QStringLiteral("file"), (fileName.isEmpty() ? QStringLiteral("not saved") : fileName) + star);
+    const int n = sceneDoc_ ? int(sceneDoc_->elements.size()) : 0;
+    tb->set(QStringLiteral("elements"), QStringLiteral("%1  ·  ⊗ %2").arg(n).arg(plot()->features().points.size()));
+}
+
+void MainWindow::updateViewTexts() {
+    const plot::Rect v = plot()->viewModel().shown();
+    shownView_ = v;
+    settings_->setView(v.x0, v.x1, v.y0, v.y1);
+    const double w = std::max(v.width(), v.height());
+    QString text = QStringLiteral("x[%1, %2]  y[%3, %4]")
+                       .arg(viewNumber(v.x0, w, 100.0), viewNumber(v.x1, w, 100.0), viewNumber(v.y0, w, 100.0),
+                            viewNumber(v.y1, w, 100.0));
+    text.replace(QLatin1Char('-'), QStringLiteral("−")).replace(QStringLiteral("e−"), QStringLiteral("e-"));
+    card_->titleBlock()->set(QStringLiteral("view"), text);
+}
+
+void MainWindow::zoomLimit(bool closer) {
+    flash(closer ? QStringLiteral("Zoom limit: 10 000× closer than Fit. Closer in, the flow only looks straighter.")
+                 : QStringLiteral("Zoom limit: 10 000× wider than Fit. Further out, the scene is only a dot."));
+}
+
+// ------------------------------------------------------------------------------------------------ state
+void MainWindow::setMeterOn(bool on) {
+    hudAction_->setChecked(on);                    // (toggled → the plot's meter)
+    plot()->setHudVisible(on);
+}
+
+WindowState MainWindow::state() const {
+    WindowState s;
+    s.theme = theme_->name();
+    s.scene = sceneDoc_;
+    s.scenePath = sceneDocPath_;
+    s.modified = modified_;
+    s.view = plot()->viewModel().target();
+    s.hud = plot()->hudVisible();
+    s.density = settings_->sliderValue(QStringLiteral("density"));
+    s.lineWidth = settings_->sliderValue(QStringLiteral("line_width"));
+    s.arrowDensity = settings_->sliderValue(QStringLiteral("arrow_density"));
+    s.arrows = settings_->arrows()->isChecked();
+    for (const QString &k : settings_->layerKeys())
+        s.layers.insert(k, settings_->layer(k)->isChecked());
+    s.maximized = isMaximized();
+    s.geometry = geometry();
+    s.docks = saveState(LAYOUT_STATE_VERSION);
+    s.paletteSide = paletteSide_;
+    s.hiddenSections = settings_->hiddenSections();
+    return s;
+}
+
+void MainWindow::restoreState(const WindowState &s) {
+    applyTheme(Theme::byName(s.theme));
+    sceneDoc_ = s.scene;
+    sceneDocPath_ = s.scenePath;
+    modified_ = s.modified;
+    if (sceneDoc_)
+        plot()->setElements(sceneDoc_->elements);
+    plot()->setView(s.view);
+    plot()->setHudVisible(s.hud);
+    hudAction_->setChecked(s.hud);
+    settings_->setSliderValue(QStringLiteral("density"), s.density);
+    settings_->setSliderValue(QStringLiteral("line_width"), s.lineWidth);
+    settings_->setSliderValue(QStringLiteral("arrow_density"), s.arrowDensity);
+    settings_->arrows()->setChecked(s.arrows);
+    for (auto it = s.layers.begin(); it != s.layers.end(); ++it)
+        if (QCheckBox *c = settings_->layer(it.key()))
+            c->setChecked(it.value());
+    if (!s.docks.isEmpty() && QMainWindow::restoreState(s.docks, LAYOUT_STATE_VERSION)) {
+        layoutIsDefault_ = false;
+        for (QDockWidget *d : {dockElements_, dockSettings_})
+            placeDockCard(d);
+    }
+    setPaletteSide(s.paletteSide);
+    for (const QString &k : settings_->sectionKeys())
+        settings_->setSectionVisible(k, !s.hiddenSections.contains(k));
+    if (!s.maximized)
+        setGeometry(s.geometry);
+    sceneChanged();
+}
+
+// ------------------------------------------------------------------------------------------------ Graphics card panel
+void MainWindow::setGpuPanelShown(bool on) {
+    QToolButton *more = header_->plank()->gpuMore();
+    if (more->isChecked() != on)
+        more->setChecked(on);
+    if (on) {
+        gpuPanel_->setBuildFacts(infoText());
+        placeGpuPanel();
+        gpuPanel_->show();
+        gpuPanel_->raise();
+    } else {
+        gpuPanel_->hide();
+    }
+}
+
+void MainWindow::placeGpuPanel() {
+    // under the arrow, its right edge near the window's right edge; the notch points at the arrow
+    QToolButton *more = header_->plank()->gpuMore();
+    const QPoint arrow = more->mapTo(this, QPoint(more->width() / 2, more->height()));
+    const int w = gpuPanel_->width();
+    const int x = std::clamp(arrow.x() + 40 - w, 8, std::max(8, width() - w - 4));
+    gpuPanel_->move(x, arrow.y() + 2);
+    gpuPanel_->setNotchX(arrow.x() - x);
+}
+
+// ------------------------------------------------------------------------------------------------ dev tools
 plot::PlotWidget::GpuReport MainWindow::saveGpuReport(const QString &dir) {
     QDir().mkpath(dir);
     if (sceneDoc_) {
         try {
             model::SceneDocument doc = *sceneDoc_;                    // (a copy: the open scene stays as it is)
-            const plot::Rect v = plot_->view();
+            const plot::Rect v = plot()->view();
             doc.view = model::View{v.x0, v.x1, v.y0, v.y1};
             model::saveScene(std::filesystem::path(QDir(dir).filePath(QStringLiteral("scene.pflow")).toStdU16String()),
                              doc);
@@ -702,7 +1154,7 @@ plot::PlotWidget::GpuReport MainWindow::saveGpuReport(const QString &dir) {
             // (the report itself still has the frame)
         }
     }
-    return plot_->saveGpuReport(dir);
+    return plot()->saveGpuReport(dir);
 }
 
 void MainWindow::runBenchmark(const QString &fileIn, double secondsPerRow, bool quitAfter) {
@@ -713,9 +1165,9 @@ void MainWindow::runBenchmark(const QString &fileIn, double secondsPerRow, bool 
                                                  + QStringLiteral("/benchmark-%1.json")
                                                        .arg(QDateTime::currentDateTime().toString(
                                                            QStringLiteral("yyyyMMdd-HHmmss")));
-    const bool hud = plot_->hudVisible();
-    plot_->setHudVisible(true);
-    bench_ = new dev::Benchmark(plot_, secondsPerRow, this);
+    const bool hud = plot()->hudVisible();
+    plot()->setHudVisible(true);
+    bench_ = new dev::Benchmark(plot(), secondsPerRow, this);
     connect(bench_, &dev::Benchmark::progress, this, [this](const QString &what) {
         statusBar()->showMessage(QStringLiteral("Benchmark: %1 …").arg(what));
     });
@@ -727,10 +1179,10 @@ void MainWindow::runBenchmark(const QString &fileIn, double secondsPerRow, bool 
         const QString text = bench_->resultText();
         bench_->deleteLater();
         bench_ = nullptr;
-        plot_->setHudVisible(hud);
-        statusBar()->showMessage(saved ? QStringLiteral("Benchmark saved: %1").arg(QDir::toNativeSeparators(file))
-                                       : QStringLiteral("Benchmark: could not write %1").arg(file),
-                                 15000);
+        plot()->setHudVisible(hud);
+        flash(saved ? QStringLiteral("Benchmark saved: %1").arg(QDir::toNativeSeparators(file))
+                    : QStringLiteral("Benchmark: could not write %1").arg(file),
+              15000);
         if (quitAfter) {
             QCoreApplication::exit(saved ? 0 : 1);
             return;
@@ -749,22 +1201,61 @@ void MainWindow::runBenchmark(const QString &fileIn, double secondsPerRow, bool 
 // ------------------------------------------------------------------------------------------------ look
 void MainWindow::applyTheme(const Theme &theme) {
     theme_ = &theme;
-    paper_->setTheme(&theme);
+    qApp->setStyleSheet(buildStyleSheet(theme));
+    // Qt draws the "panel will go here" band of a dragged dock in the palette's Highlight colour
+    QPalette pal = qApp->palette();
+    pal.setColor(QPalette::Highlight, theme.color("accent_strong"));
+    pal.setColor(QPalette::HighlightedText, theme.color("accent_text"));
+    pal.setColor(QPalette::Link, theme.color("accent"));
+    qApp->setPalette(pal);
     header_->applyTheme(theme);
-    plot_->applyTheme(theme);
-    card_->setStyleSheet(QStringLiteral("QWidget#Card { background: %1; border: 1px solid %2; }"
-                                        "QWidget#Card QLabel { color: %3; background: transparent; }")
-                             .arg(theme.value("panel_bg"), theme.value("ink"), theme.value("text")));
-    statusBar()->setStyleSheet(QStringLiteral("QStatusBar { background: %1; border-top: 1px solid %2; color: %3; }"
-                                              "QStatusBar::item { border: none; }"
-                                              "QStatusBar QLabel { padding: 0 10px; color: %3; }")
-                                   .arg(theme.value("status_bg"), theme.value("border"), theme.value("text")));
+    for (QDockWidget *d : {dockElements_, dockSettings_}) {
+        static_cast<DockPart *>(d->titleBarWidget())->setTheme(&theme);
+        static_cast<DockPart *>(d->widget())->setTheme(&theme);
+    }
+    for (QToolButton *b : palette_->findChildren<QToolButton *>())
+        if (QAction *a = b->defaultAction())
+            a->setIcon(paletteIcon(b->property("element_key").toString(), theme.color("text")));
+    palette_->applyTheme(theme);
+    drop_->setTheme(&theme);
+    card_->applyTheme(theme);
+    elements_->applyTheme(theme);
+    gpuPanel_->applyTheme(theme);
     for (QAction *a : themeGroup_->actions())
         a->setChecked(a->data().toString() == theme.name());
-    info_->setText(infoText());
-    showScene();
-    refreshLive();
+    if (sceneDoc_ || elementsMenu_)
+        sceneChanged();
+    update();
     colourTitleBar();
+}
+
+void MainWindow::paintEvent(QPaintEvent *) {
+    if (!theme_)
+        return;
+    QPainter p(this);
+    paintPaperGrid(p, rect(), *theme_);
+}
+
+void MainWindow::resizeEvent(QResizeEvent *e) {
+    QMainWindow::resizeEvent(e);
+    if (gpuPanel_ && gpuPanel_->isVisible())
+        placeGpuPanel();
+}
+
+void MainWindow::showEvent(QShowEvent *e) {
+    QMainWindow::showEvent(e);
+    if (!shownOnce_) {
+        shownOnce_ = true;
+        if (layoutIsDefault_) {                   // the default heights, at the final size (after a maximize too)
+            defaultHeights();
+            QTimer::singleShot(50, this, [this] { defaultHeights(); });
+        }
+    }
+}
+
+void MainWindow::closeEvent(QCloseEvent *e) {
+    saveLayout();
+    QMainWindow::closeEvent(e);
 }
 
 QString MainWindow::infoText() const {
@@ -773,6 +1264,7 @@ QString MainWindow::infoText() const {
                 .arg(QString::fromUtf8(app_info::APP_NAME), QString::fromUtf8(app_info::APP_VERSION), buildType(),
                      compilerName(), qtVersions())
                 .arg(computeThreads());
+    rows << QStringLiteral("Stage        %1").arg(QString::fromUtf8(app_info::STAGE));
     rows << QStringLiteral("Screen       %1 · frames: %2 (View → Frame rate)")
                 .arg(screenSummary(), QSurfaceFormat::defaultFormat().swapInterval() != 0
                                           ? QStringLiteral("screen refresh (vsync)")
@@ -785,45 +1277,34 @@ QString MainWindow::infoText() const {
 void MainWindow::onGpuReady(const GpuInfo &info) {
     gpuLine_ = info.ok ? QStringLiteral("%1 — OpenGL %2").arg(info.renderer, info.version)
                        : QStringLiteral("NO OpenGL 3.3: %1 (%2)").arg(info.renderer, info.error.left(120));
-    info_->setText(infoText());
-}
-
-QString MainWindow::liveText() const {
-    if (!theme_)
-        return {};
-    const QScreen *s = screen();
-    const double hz = s ? s->refreshRate() : 60.0;
-    plot::FrameMeter &meter = plot_->meter();
-    const double now = plot_->now();
-    const double fps = meter.fps(now);
-    const plot::FrameSummary sum = meter.summary(now - 1.0, now, 0.5);
-    QString frames;
-    if (fps < 1.5) {
-        frames = QStringLiteral("<span style='color:%1'>still</span>").arg(theme_->value("text_muted"));
-    } else {
-        const bool smooth = sum.low1.value_or(0.0) >= 45.0;
-        frames = QStringLiteral("<span style='color:%1'><b>%2 fps</b></span> · worst %3 ms")
-                     .arg(smooth ? theme_->value("text") : theme_->value("danger"))
-                     .arg(fps, 0, 'f', 0)
-                     .arg(sum.worstMs.value_or(0.0), 0, 'f', 1);
-    }
-    const plot::Rect v = plot_->view();
-    QString text = QStringLiteral("%1 · screen %2 Hz &nbsp;|&nbsp; view centre (%3, %4), width %5, %6× Fit")
-                       .arg(frames)
-                       .arg(qRound(hz))
-                       .arg(g6(v.cx()), g6(v.cy()), g6(v.width()))
-                       .arg(QString::number(plot_->zoomVsFit(), 'g', 4));
-    if (const auto c = plot_->cursorData())
-        text += QStringLiteral(" &nbsp;|&nbsp; x = %1, y = %2").arg(g6(c->x()), g6(c->y()));
-    return text;
+    gpuPanel_->setCard(info);
+    gpuPanel_->setBuildFacts(infoText());
 }
 
 void MainWindow::refreshLive() {
-    if (theme_)
-        live_->setText(liveText());
-    if (const QString line = compareLineNow(); line != compareLine_ && theme_) {
+    // the counts in the status bar (with the frame rate while the plot moves), the title block's ⊗ count, the panel
+    if (!theme_)
+        return;
+    plot::FrameMeter &meter = plot()->meter();
+    const double fps = meter.fps(plot()->now());
+    const physics::Scene empty;
+    const physics::Scene &els = sceneDoc_ ? sceneDoc_->elements : empty;
+    int shown = 0;
+    for (const physics::Element &e : els)
+        shown += e.enabled ? 1 : 0;
+    count_->setText(QStringLiteral("%1 elements (%2 shown)  |  %3")
+                        .arg(els.size())
+                        .arg(shown)
+                        .arg(fps < 1.5 ? QStringLiteral("still") : QStringLiteral("%1 fps").arg(fps, 0, 'f', 0)));
+    if (const plot::Rect v = plot()->viewModel().shown();
+        v.x0 != shownView_.x0 || v.x1 != shownView_.x1 || v.y0 != shownView_.y0 || v.y1 != shownView_.y1)
+        updateViewTexts();                        // (the plot's size changed the shown range: no viewChanged then)
+    const int n = int(els.size());
+    card_->titleBlock()->set(QStringLiteral("elements"),
+                             QStringLiteral("%1  ·  ⊗ %2").arg(n).arg(plot()->features().points.size()));
+    if (const QString line = compareLineNow(); line != compareLine_) {
         compareLine_ = line;
-        info_->setText(infoText());
+        gpuPanel_->setBuildFacts(infoText());
     }
 }
 

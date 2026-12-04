@@ -123,7 +123,7 @@ QStringList loadBundledFonts() {
     return added;
 }
 
-static QString firstFamily(const char *kind) {
+QString firstFamily(const char *kind) {
     const QStringList wanted = fontFamilies(kind);
     const QStringList have = QFontDatabase::families();
     const QSet<QString> haveSet(have.begin(), have.end());

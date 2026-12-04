@@ -1,6 +1,7 @@
 // main.cpp — Flowy 2.0 (C++). Run:
 //   Flowy [scene.pflow] [--theme light|dark] [--fps screen|unlimited]
-//         [--screenshot FILE [--after-ms N]]          a picture of the window, then quit (checks)
+//         [--screenshot FILE [--after-ms N] [--gpu-panel]]   a picture of the window (with the Graphics card
+//                                                     panel), then quit (checks)
 //         [--benchmark FILE [--seconds S] [--quit]]   the smoothness benchmark (Help → Smoothness benchmark)
 //         [--gpu-check]                               Help → Check the GPU against the CPU, printed, then quit
 //         [--gpu-report DIR]                          Help → Save a GPU report into DIR, then quit
@@ -86,9 +87,11 @@ int main(int argc, char **argv) {
                                  QStringLiteral("write the verification report (HTML, Markdown, CSV, figures) into DIR, "
                                                 "quit: exit code 0 = every check OK"),
                                  QStringLiteral("dir"));
+    QCommandLineOption gpuPanelOpt(QStringLiteral("gpu-panel"),
+                                   QStringLiteral("--screenshot: with the Graphics card panel open"));
     QCommandLineOption noFiguresOpt(QStringLiteral("no-figures"), QStringLiteral("--verify: without the figures"));
     args.addOptions({themeOpt, fpsOpt, shotOpt, afterOpt, benchOpt, secondsOpt, quitOpt, viewOpt, meterOpt, gpuCheckOpt,
-                     gpuReportOpt, densityOpt, layersOpt, selftestOpt, verifyOpt, noFiguresOpt});
+                     gpuReportOpt, densityOpt, layersOpt, selftestOpt, verifyOpt, noFiguresOpt, gpuPanelOpt});
     args.addPositionalArgument(QStringLiteral("scene"), QStringLiteral("a .pflow scene to open"),
                                QStringLiteral("[scene.pflow]"));
     args.process(app);
@@ -173,6 +176,8 @@ int main(int argc, char **argv) {
     if (args.isSet(shotOpt)) {
         host.window()->resize(1536, 830);                  // the owner's screen (1920 × 1080 at 125 %)
         host.window()->show();
+        if (args.isSet(gpuPanelOpt))
+            QTimer::singleShot(200, &app, [&] { host.window()->setGpuPanelShown(true); });
         const QString file = args.value(shotOpt);
         QTimer::singleShot(args.value(afterOpt).toInt(), &app, [&, file] {
             // what is on the screen (QWidget::grab() would paint the plot's overlay under its OpenGL picture)

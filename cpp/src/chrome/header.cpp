@@ -3,11 +3,14 @@
 #include "app_info.h"
 #include "theme/theme.h"
 
+#include <QCheckBox>
+#include <QFontMetricsF>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenuBar>
 #include <QPainter>
 #include <QPainterPath>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -55,6 +58,73 @@ QPixmap logoPixmap(const Theme &theme, int size, qreal dpr) {
     return pm;
 }
 
+// ------------------------------------------------------------------------------------------------ sheet tag
+namespace {
+constexpr double PILL_H = 26, PAD = 14, GAP = 10, DOT_R = 4;
+QFont sheetLabelFont() { return makeFont("mono", 7.5, QFont::DemiBold, true, 130); }
+QFont sheetNameFont(bool untitled) {
+    QFont f = makeFont("mono", fontSize("menu_size_pt") + 1, untitled ? QFont::Normal : QFont::DemiBold);
+    f.setItalic(untitled);
+    return f;
+}
+}  // namespace
+
+SheetTag::SheetTag(QWidget *parent) : QWidget(parent) {
+    setFixedHeight(int(PILL_H) + 4);
+    setSheet(QString(), false);
+}
+
+void SheetTag::setSheet(const QString &name, bool modified) {
+    name_ = name;
+    modified_ = modified;
+    setToolTip((name.isEmpty() ? QStringLiteral("Not saved yet") : name)
+               + (modified ? QStringLiteral(" — unsaved changes") : QString()));
+    updateGeometry();
+    update();
+}
+
+void SheetTag::applyTheme(const Theme &theme) {
+    theme_ = &theme;
+    update();
+}
+
+QSize SheetTag::sizeHint() const {
+    const bool untitled = name_.isEmpty();
+    const double labelW = QFontMetricsF(sheetLabelFont()).horizontalAdvance(QStringLiteral("SHEET"));
+    const double textW = QFontMetricsF(sheetNameFont(untitled)).horizontalAdvance(untitled ? QStringLiteral("untitled") : name_);
+    return QSize(int(PAD + labelW + GAP + textW + GAP + 2 * DOT_R + PAD + 1), int(PILL_H) + 4);
+}
+
+void SheetTag::paintEvent(QPaintEvent *) {
+    if (!theme_)
+        return;
+    const Theme &t = *theme_;
+    const bool untitled = name_.isEmpty();
+    const QString text = untitled ? QStringLiteral("untitled") : name_;
+    const QFont label = sheetLabelFont(), nameFont = sheetNameFont(untitled);
+    const double labelW = QFontMetricsF(label).horizontalAdvance(QStringLiteral("SHEET"));
+    const double textW = QFontMetricsF(nameFont).horizontalAdvance(text);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const double w = width(), h = PILL_H, y0 = 0.5 * (height() - h);
+    p.setPen(Qt::NoPen);
+    p.setBrush(t.color("sheet_bg"));
+    p.drawRoundedRect(QRectF(0.5, y0, w - 1.0, h), h / 2, h / 2);
+    double x = PAD;
+    p.setFont(label);
+    p.setPen(t.color("sheet_label"));
+    p.drawText(QRectF(x, y0, labelW + 2, h), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("SHEET"));
+    x += labelW + GAP;
+    p.setFont(nameFont);
+    p.setPen(t.color("sheet_text"));
+    p.drawText(QRectF(x, y0, textW + 2, h), Qt::AlignVCenter | Qt::AlignLeft, text);
+    if (modified_) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(t.color("sheet_dot"));
+        p.drawEllipse(QPointF(x + textW + GAP + DOT_R, y0 + 0.5 * h), DOT_R, DOT_R);
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ plank
 Plank::Plank(QWidget *parent) : QWidget(parent) {
     setFixedHeight(int(layoutValue("plank_height")));
@@ -67,23 +137,37 @@ Plank::Plank(QWidget *parent) : QWidget(parent) {
     title_->setFont(makeFont("mono", fontSize("title_size_pt"), QFont::DemiBold, true, 114));
     subtitle_ = new QLabel(QString::fromUtf8(app_info::APP_SUBTITLE).toUpper(), this);
     subtitle_->setObjectName(QStringLiteral("PlankMuted"));
-    stage_ = new QLabel(QStringLiteral("2.0 · %1").arg(QString::fromUtf8(app_info::STAGE)), this);
-    stage_->setObjectName(QStringLiteral("PlankMuted"));
-    stage_->setFont(makeFont("mono", fontSize("mono_size_pt"), QFont::Medium));
+    sheet_ = new SheetTag(this);                   // on the right (the beaver sits above Help)
     lay->addWidget(logo_);
     lay->addWidget(title_);
     lay->addWidget(subtitle_);
     lay->addStretch(1);
-    lay->addWidget(stage_);
+    lay->addWidget(sheet_);
+    lay->addSpacing(18);
+    gpu_ = new QCheckBox(QStringLiteral("GPU"), this);
+    gpu_->setObjectName(QStringLiteral("PlankGpu"));
+    gpu_->setFont(makeFont("mono", fontSize("menu_size_pt"), QFont::DemiBold, true, 110));
+    gpu_->setCursor(Qt::PointingHandCursor);
+    gpu_->setFocusPolicy(Qt::NoFocus);            // (Space belongs to the plot: pause)
+    lay->addWidget(gpu_);
+    lay->addSpacing(-8);
+    gpuMore_ = new QToolButton(this);             // opens / closes the Graphics card panel
+    gpuMore_->setObjectName(QStringLiteral("PlankGpuMore"));
+    gpuMore_->setCheckable(true);
+    gpuMore_->setText(QStringLiteral("\u25be"));
+    gpuMore_->setFont(makeFont("mono", fontSize("menu_size_pt") + 2, QFont::DemiBold));
+    gpuMore_->setCursor(Qt::PointingHandCursor);
+    gpuMore_->setFocusPolicy(Qt::NoFocus);
+    gpuMore_->setToolTip(QStringLiteral("Graphics card: frame rate, frames per second, what the program runs on"));
+    connect(gpuMore_, &QToolButton::toggled, this,
+            [this](bool on) { gpuMore_->setText(on ? QStringLiteral("\u25b4") : QStringLiteral("\u25be")); });
+    lay->addWidget(gpuMore_);
 }
 
 void Plank::applyTheme(const Theme &theme) {
     theme_ = &theme;
     logo_->setPixmap(logoPixmap(theme, int(layoutValue("logo_px")), devicePixelRatioF()));
-    const QString text = theme.value("plank_text"), muted = theme.value("plank_text_muted");
-    title_->setStyleSheet(QStringLiteral("color: %1;").arg(text));
-    subtitle_->setStyleSheet(QStringLiteral("color: %1;").arg(muted));
-    stage_->setStyleSheet(QStringLiteral("color: %1;").arg(muted));
+    sheet_->applyTheme(theme);
     update();
 }
 

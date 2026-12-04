@@ -377,7 +377,8 @@ void PlotWidget::paintGL() {
         const QColor bg = theme_->color("plot_bg");
         glClearColor(float(bg.redF()), float(bg.greenF()), float(bg.blueF()), 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
-        drawGrid();
+        if (showGrid_)
+            drawGrid();
         if (capture_ && !capture_->done)
             captureState();
         drawStreamlines();
@@ -611,6 +612,21 @@ void PlotWidget::setStreamSettings(const StreamSettings &s) {
     update();
 }
 
+void PlotWidget::setMarkersShown(bool on) {
+    showMarkers_ = on;
+    update();
+}
+
+void PlotWidget::setWallsShown(bool on) {
+    showWalls_ = on;
+    update();
+}
+
+void PlotWidget::setGridShown(bool on) {
+    showGrid_ = on;
+    update();
+}
+
 void PlotWidget::setStreamlinesShown(bool on) {
     showStreamlines_ = on;
     update();
@@ -664,6 +680,10 @@ void PlotWidget::drawWalls(QPainter &p, const Rect &r) {
         fill.setAlpha(light ? 38 : 55);
         p.fillPath(path, fill);
     };
+    if (!showWalls_) {
+        walls.clear();
+        sectors.clear();
+    }
     if (!walls.empty())
         shade(ShadeMode::Cut, fluidPolygon(walls, r), theme_->color("el_wall"));
     for (const Element &s : sectors) {
@@ -671,7 +691,8 @@ void PlotWidget::drawWalls(QPainter &p, const Rect &r) {
         shade(sh.mode, sh.polygon, theme_->color("el_sector"));
     }
     // 2) the symbols (under the walls, as in 1.x)
-    drawMarkers(p);
+    if (showMarkers_)
+        drawMarkers(p);
     // 3) the lines: a wall where it borders the fluid, the sector sides; hatch marks on the solid side, a fixed
     //    number per view diagonal (1.x: 70), anchored on the wall itself so they move with it when panning
     const double spacing = std::hypot(view_.shown().width(), view_.shown().height()) / layoutValue("wall_hatch_count");
@@ -890,7 +911,8 @@ QImage PlotWidget::renderImage(double dpr) {
     img.setDevicePixelRatio(dpr);
     img.fill(theme_->color("plot_bg"));
     QPainter p(&img);
-    drawGridOnCpu(p);
+    if (showGrid_)
+        drawGridOnCpu(p);
     drawFieldOnCpu(p, dpr);
     paintOverlay(p);
     drawLegend(p);

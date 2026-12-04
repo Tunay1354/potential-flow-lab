@@ -52,7 +52,11 @@ add_library(flowy_core STATIC
     src/app_info.h
     src/system_info.h src/system_info.cpp
     src/theme/theme.h src/theme/theme.cpp src/theme/theme_data.inc
+    src/theme/stylesheet.h src/theme/stylesheet.cpp
     src/chrome/header.h src/chrome/header.cpp
+    src/chrome/cards.h src/chrome/cards.cpp
+    src/chrome/icons.h src/chrome/icons.cpp
+    src/chrome/palette.h src/chrome/palette.cpp
     src/plot/view.h src/plot/view.cpp
     src/plot/ticks.h src/plot/ticks.cpp
     src/plot/grid.h src/plot/grid.cpp
@@ -70,6 +74,9 @@ add_library(flowy_core STATIC
     src/verify/report.h src/verify/report.cpp
     src/plot/plot_widget.h src/plot/plot_widget.cpp src/plot/gpu_report.cpp
     src/window/main_window.h src/window/main_window.cpp
+    src/window/plot_card.h src/window/plot_card.cpp
+    src/window/panels.h src/window/panels.cpp
+    src/window/gpu_panel.h src/window/gpu_panel.cpp
     src/window/window_host.h src/window/window_host.cpp
     src/dev/compare_1x.h src/dev/compare_1x.cpp
     src/dev/benchmark.h src/dev/benchmark.cpp

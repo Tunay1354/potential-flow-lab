@@ -133,6 +133,16 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > positions ~1e-7 of the view; measured ≤ 1.5e-5°). Golden `v212_verification.json` (1.x's 108 rows; reworded rows compared by
 > verdict). Help → Write the verification report… / `Flowy --verify DIR [--no-figures]`. (make_golden rewrites
 > v211_surface.json's particle part differently each run — 1.x respawns at random: do not commit that file unless it changed on purpose.)
+> **V2-13 notes:** the window = 1.x's shell: `window/main_window` (menus as 1.x, docks Elements / Plot settings via `makeDock` +
+> `chrome/cards` PanelTitle / PanelBody, `placeDockCard` margins, layout saved in QSettings "layout/*" (version 2013), palette side,
+> hidden sections), `window/plot_card` (CanvasBar + banner + PlotWidget + TitleBlock), `window/panels` (ElementsPanel with the
+> wrapping row delegate, SettingsPanel: sections, sliders = 1.x SLIDERS, layers = 1.x LAYERS), `window/gpu_panel` (▾: the old
+> engine-room facts live there and in About), `theme/stylesheet` (= 1.x build_stylesheet, set on qApp; the combobox chevron is a
+> PNG drawn into the temp folder: no SVG plugin needed). Features of later packages are present but DISABLED with
+> `later("V2-NN")` tooltips — enable them in their package. Dev tools: Help → Developer (2.0). A preset opens as a new unsaved
+> scene (no settings applied, "untitled •"); a file opens with its settings. PlotWidget got setMarkersShown / setWallsShown /
+> setGridShown. `--screenshot F --gpu-panel` shows the ▾ panel. 1.x screenshots for comparison: §6's offscreen recipe +
+> `w.load_preset(preset)`.
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

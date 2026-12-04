@@ -26,21 +26,24 @@ MSVC 2022 64-bit** (resmi Qt installer, `C:\Qt`).
 5. C++ testleri: Ctrl+Shift+P → "Tasks: Run Task" → **Flowy 2.0: tests**.
 6. Akıcılık ölçümü (V2-04'ten): Run and Debug'da **"Flowy 2.0: benchmark (screen refresh)"** veya **"(unlimited)"** →
    ~2 dk kendi kendine pan / zoom yapar (fareye dokunma), sonuç penceresi + `C:\flowy-build\benchmark-*.json`.
-   Program içinde: **Help → Smoothness benchmark…**; hareket ederken **F3** = frame rate meter; **Help → Check the GPU
+   Program içinde: **Help → Developer (2.0) → Smoothness benchmark…**; hareket ederken **F3** = frame rate meter; **Help → Developer (2.0) → Check the GPU
    against the CPU**: o anki görünüm ekran kartında çizilip C++ hesabıyla piksel piksel karşılaştırılır.
-   **Help → Save a GPU report…** (V2-06e): aynı karşılaştırma tile tile, kartın ara değerleriyle (ψ, hız, tile, tablo),
+   **Help → Developer (2.0) → Save a GPU report…** (V2-06e): aynı karşılaştırma tile tile, kartın ara değerleriyle (ψ, hız, tile, tablo),
    pencerenin kendi OpenGL durumunda; Belgeler\Flowy GPU report\<tarih> klasörüne (report.txt, diff.png, frame.json …).
 
-Şu anki 2.0 penceresi (V2-12): ahşap header + menüler, "engine room" kartında OpenGL plot (sol sürükle = pan,
+Şu anki 2.0 penceresi (V2-13): **1.x'in penceresi** — ahşap header (SHEET pill, GPU kutusu, ▾ Graphics card
+paneli: hangi kart, canlı fps, Frame rate, program bilgileri), cetvelde File · Edit · Elements · View · Presets · Help,
+solda ADD paleti (başlığından sürükle: öbür yana geçer), ortada plot kartı (Static / Particles / Pulses, Select / Move /
+Pan, Fit, Export; altta SCENE · ELEMENTS · VIEW · FILE), sağda Elements ve Plot settings dock'ları (sola / sağa taşınır,
+yerleşim saklanır, View → Panels → Reset layout), status bar (fare altındaki u, v, |V|, Cp, φ, ψ; scene check; fps).
+Henüz gelmeyen özelliklerin düğmeleri soluk, tooltip'inde paketi yazıyor. Plot: OpenGL (sol sürükle = pan,
 tekerlek / sağ sürükle = zoom, **F** = Fit, zoom 10 000× limitli; grid, eksenler, elemanların sembolleri ve duvarlar,
 **streamline'lar** her pikselde çok seviyeli ψ çizgileri olarak, duvarlı sahnelerde method of images ile; kart
 zorlanırsa dynamic resolution; **φ çizgileri** (kesikli, streamline'larla akış ağı) ve **\|V\| / Cp renk bantları** +
 legend da her pikselde; streamline'larda **yön okları** (pan'de kaymıyor, zoom'da yumuşakça girip çıkıyor);
 **stagnation point'ler** (⊗, tıkla = seç: koordinatlar + dividing streamline'lar), arka planda
-hesaplanıyor), **Solid bodies** (body'lerin içi dolu + taralı, kenarı yüzey boyunca), preset seçici, STREAMLINES (Show, Density, Line width, Direction arrows, Arrow density), LAYERS (All dividing streamlines, Stagnation
-points, φ, \|V\|, Cp, Solid bodies), sahnenin elemanları + scene
-check + wall images, **View → Frame rate**: ekranın yenileme hızı (vsync) / Unlimited. Komut satırı: `Flowy [sahne.pflow] [--theme dark] [--fps unlimited] [--fps-meter]
-[--view x0,x1,y0,y1] [--density D] [--benchmark DOSYA [--seconds S] [--quit]] [--screenshot DOSYA] [--gpu-check] [--gpu-report KLASÖR] [--layers streamlines,arrows,phi,speed|cp,stagnation,dividing,bodies] [--selftest] [--verify KLASÖR [--no-figures]]`.
+hesaplanıyor), **Solid bodies** (body'lerin içi dolu + taralı, kenarı yüzey boyunca), **View → Frame rate**: ekranın yenileme hızı (vsync) / Unlimited. Komut satırı: `Flowy [sahne.pflow] [--theme dark] [--fps unlimited] [--fps-meter]
+[--view x0,x1,y0,y1] [--density D] [--benchmark DOSYA [--seconds S] [--quit]] [--screenshot DOSYA [--gpu-panel]] [--gpu-check] [--gpu-report KLASÖR] [--layers streamlines,arrows,phi,speed|cp,stagnation,dividing,bodies] [--selftest] [--verify KLASÖR [--no-figures]]`.
 **Help → Write the verification report…** (V2-12): 1.x'in doğrulama raporu (108 kontrol: analitik formüller, ödevin 10
 sahnesi, accuracy) Belgeler\\Flowy verification\\<tarih> klasörüne — `verification.html` (figürler içinde, satıra tıkla →
 nasıl hesaplandığı), `.md`, `.csv`, `figures\\`; "Open the report" tarayıcıda açar.
@@ -48,14 +51,14 @@ nasıl hesaplandığı), `.md`, `.csv`, `figures\\`; "Open the report" tarayıc�
 | Klasör / dosya | İçerik |
 |---|---|
 | `cpp/CMakeLists.txt`, `cpp/CMakePresets.json` | C++ projesi; `windows-dev` (onun PC'si), `linux-dev` (sunucu), `windows-ci` |
-| `cpp/src/` | `main.cpp`, `app_info.h` (isim / sürüm), `theme/` (renkler, fontlar, boyutlar, eleman sembolleri), `chrome/` (header), `window/` (pencere; `window_host` = Frame rate değişince pencereyi yeniden kurar) |
+| `cpp/src/` | `main.cpp`, `app_info.h` (isim / sürüm), `theme/` (renkler, fontlar, boyutlar, eleman sembolleri; `stylesheet` = 1.x'in Qt stylesheet'i), `chrome/` (header + SHEET pill + GPU kutusu, `cards` (kağıt, çift çerçeveli kartlar, title block), `icons` (kodla çizilen ikonlar), `palette` (ADD paleti)), `window/` (pencere: `main_window` (menüler, dock'lar, status bar, yerleşim), `plot_card` (bar + plot + title block), `panels` (Elements, Plot settings), `gpu_panel` (▾ Graphics card), `window_host` = Frame rate değişince pencereyi yeniden kurar) |
 | `cpp/src/physics/` (V2-08 … V2-11) | `tracer` (1.x free_trace: RK4 + durma kuralları), `origin` (akışkan nereden geliyor = body'nin tanımı), `stagnation` (Newton, türler, dividing streamline'lar), `bodies` (1.x body_map, surface_pieces), `surface` (body / wall yüzeyleri, Cp, pressure force, Kutta–Joukowski), `particles` (parçacıklar, travel times), `numpy_sum.h` (NumPy'nin toplama sırası) |
-| `cpp/src/plot/` | plot motoru: `view` (görünüm double'da, Fit, zoom limitleri), `ticks` (pyqtgraph eksenleri), `grid` (shader'daki data grid), `wall_geometry` (1.x `app/geometry.py`), `frame_meter` + `frame_hud` (F3), `stream_field` (streamline'ların CPU tarafı + shader'ın C++ ikizi; φ çizgileri = i·F'nin ψ'si, `quarterTurn`), `field_maps` (\|V\| / Cp bantları, 1.x `contours.py`), `field_render` (bir karenin bütün piksel katmanları + CPU renderer), `stream_gl` (hepsini GPU'da çizen geçiş), `body_shapes` (Solid bodies'in dolgusu ve kenarı), `gpu_report` (Help → Save a GPU report), `plot_widget` (OpenGL: her kare baştan) |
+| `cpp/src/plot/` | plot motoru: `view` (görünüm double'da, Fit, zoom limitleri), `ticks` (pyqtgraph eksenleri), `grid` (shader'daki data grid), `wall_geometry` (1.x `app/geometry.py`), `frame_meter` + `frame_hud` (F3), `stream_field` (streamline'ların CPU tarafı + shader'ın C++ ikizi; φ çizgileri = i·F'nin ψ'si, `quarterTurn`), `field_maps` (\|V\| / Cp bantları, 1.x `contours.py`), `field_render` (bir karenin bütün piksel katmanları + CPU renderer), `stream_gl` (hepsini GPU'da çizen geçiş), `body_shapes` (Solid bodies'in dolgusu ve kenarı), `gpu_report` (Help → Developer (2.0) → Save a GPU report), `plot_widget` (OpenGL: her kare baştan) |
 | `cpp/shaders/` | GPU programları (GLSL): `fullscreen.vert`, `grid.frag`, `streamlines.frag`, `upscale.frag` (dynamic resolution) — programın içine gömülür |
 | `cpp/src/physics/` | elemanlar, method of images (`images`: köşeler, kanallar kapalı formda), superposition, sahne kontrolü (Qt'siz; 1.x `physics/`'in C++ hali); `ddouble` (double-double: ~32 basamak, streamline'ların referans değerleri) |
 | `cpp/src/model/` | `.pflow` okuma / yazma (1.x ile byte byte aynı), JSON |
 | `cpp/src/physics/verification`, `cpp/src/verify/` (V2-12) | doğrulama raporu: analitik formüller (`physics/verification`), programın sonuçları (`program_checks`: çizilen çizgiler `plot/drawn_lines` ile ölçülür, tam ψ `plot/stream_truth`), rapor (`report`: HTML / MD / CSV + figürler) |
-| `cpp/src/dev/` | 2.0 bitene kadar: 1.x ile karşılaştırma (Help → Compare with 1.x), smoothness benchmark (Help → Smoothness benchmark) |
+| `cpp/src/dev/` | 2.0 bitene kadar: 1.x ile karşılaştırma (Help → Developer (2.0) → Compare with 1.x), smoothness benchmark (Help → Developer (2.0) → Smoothness benchmark) |
 | `cpp/tests/golden/`, `cpp/tools/make_golden.py` | 1.x'in hesapladığı referans sonuçlar (C++ testleri bunlarla karşılaştırır); `python cpp/tools/make_golden.py` yeniden üretir |
 | `cpp/tests/` | C++ testleri (Qt Test, `ctest`); `test_gpu` ekran kartında çizilen resmi (streamline'lar, φ çizgileri, renk bantları) C++ ikiziyle / CPU renderer'la karşılaştırır (Windows'ta gerçek kartta) |
 | `cpp/tools/gen_theme.py` | 1.x'in `app/theme.py`'sinden `cpp/src/theme/theme_data.inc`'i üretir (tema değişince çalıştır) |

@@ -8,6 +8,17 @@
 #include "plot/plot_widget.h"
 #include "window/main_window.h"
 #include "window/window_host.h"
+#include "chrome/cards.h"
+#include "chrome/header.h"
+#include "chrome/palette.h"
+#include "window/panels.h"
+#include "window/plot_card.h"
+
+#include <QCheckBox>
+#include <QDockWidget>
+#include <QMenuBar>
+#include <QToolButton>
+#include <QTreeWidget>
 
 #include <QFontDatabase>
 #include <QFontInfo>
@@ -81,6 +92,76 @@ private slots:
         QVERIFY(!w.theme().isDark());
         QVERIFY(w.infoText().contains(QStringLiteral("Qt")));
         QVERIFY(w.infoText().contains(QString::fromUtf8(app_info::APP_VERSION)));
+    }
+
+    void windowShellAsIn1x() {
+        // V2-13: the shell of 1.x's window — the menus on the ruler, the palette, the plot card with its title block,
+        // the two side panels, the status bar; a preset fills them
+        loadBundledFonts();
+        MainWindow w(QStringLiteral("light"));
+        QStringList menus;
+        for (QAction *a : w.findChild<QMenuBar *>(QStringLiteral("RulerMenu"))->actions())
+            menus << a->text().remove(QLatin1Char('&'));
+        QCOMPARE(menus, (QStringList{QStringLiteral("File"), QStringLiteral("Edit"), QStringLiteral("Elements"),
+                                     QStringLiteral("View"), QStringLiteral("Presets"), QStringLiteral("Help")}));
+        const auto docks = w.findChildren<QDockWidget *>();
+        QCOMPARE(docks.size(), 2);
+        for (QDockWidget *d : docks)
+            QCOMPARE(w.dockWidgetArea(d), Qt::RightDockWidgetArea);
+        QCOMPARE(w.findChild<ElementPalette *>()->findChildren<QToolButton *>().size(), 6);
+        QCOMPARE(w.card()->titleBlock()->value(QStringLiteral("file")), QStringLiteral("not saved"));
+
+        // a preset: a new, unsaved scene
+        w.openScene(QString::fromUtf8(dev::repoDir().c_str()) + QStringLiteral("/presets/2 Bodies/01_rankine_half_body.pflow"));
+        QCOMPARE(w.card()->titleBlock()->value(QStringLiteral("scene")), QStringLiteral("Rankine half-body"));
+        QCOMPARE(w.card()->titleBlock()->value(QStringLiteral("file")), QStringLiteral("not saved *"));
+        QVERIFY(w.windowTitle().contains(QStringLiteral("Rankine half-body")));
+        QCOMPARE(w.elementsPanel()->tree()->topLevelItemCount(), 2);
+        QCOMPARE(w.elementsPanel()->tree()->topLevelItem(1)->text(0), QStringLiteral("2. Source"));
+        QVERIFY(w.issueText().contains(QStringLiteral("scene OK")));
+        QVERIFY(w.card()->banner().isEmpty());
+
+        // Plot settings → the plot
+        SettingsPanel *sp = w.settingsPanel();
+        sp->layer(QStringLiteral("grid"))->setChecked(false);
+        QVERIFY(!w.plot()->gridShown());
+        sp->layer(QStringLiteral("markers"))->setChecked(false);
+        QVERIFY(!w.plot()->markersShown());
+        sp->layer(QStringLiteral("speed"))->setChecked(true);
+        sp->layer(QStringLiteral("cp"))->setChecked(true);              // (one map at a time)
+        QVERIFY(!sp->layer(QStringLiteral("speed"))->isChecked());
+        QCOMPARE(w.plot()->map(), plot::MapKind::Cp);
+        sp->setSliderValue(QStringLiteral("density"), 1.6);
+        QCOMPARE(w.plot()->streamSettings().density, 1.6);
+        QVERIFY(!sp->layer(QStringLiteral("surface"))->isEnabled());   // (V2-16)
+
+        // the layout: palette side, hidden sections, reset
+        w.setPaletteSide(QStringLiteral("right"));
+        QCOMPARE(w.paletteSide(), QStringLiteral("right"));
+        sp->setSectionVisible(QStringLiteral("computation"), false);
+        QCOMPARE(sp->hiddenSections(), QStringList{QStringLiteral("computation")});
+        const WindowState st = w.state();
+        QCOMPARE(st.paletteSide, QStringLiteral("right"));
+        QVERIFY(!st.layers.value(QStringLiteral("grid")));
+        w.resetLayout();
+        QCOMPARE(w.paletteSide(), QStringLiteral("left"));
+        QVERIFY(sp->hiddenSections().isEmpty());
+        w.restoreState(st);
+        QCOMPARE(w.paletteSide(), QStringLiteral("right"));
+        QVERIFY(!w.plot()->gridShown());
+
+        // a scene with an error: the red strip and the status bar
+        model::SceneDocument bad;
+        bad.title = "two sectors";
+        bad.elements = {physics::Element::make(physics::ElementType::Sector),
+                        physics::Element::make(physics::ElementType::Sector)};   // (only one sector flow at a time)
+        const QString path = QDir::temp().filePath(QStringLiteral("flowy-test-bad.pflow"));
+        model::saveScene(std::filesystem::path(path.toStdU16String()), bad);
+        w.openScene(path);
+        QVERIFY(w.issueText().contains(QStringLiteral("error")));
+        QVERIFY(w.card()->banner().startsWith(QStringLiteral("✖ Not physically consistent")));
+        QCOMPARE(w.card()->titleBlock()->value(QStringLiteral("file")), QStringLiteral("flowy-test-bad.pflow"));
+        QFile::remove(path);
     }
 
     void frameRateSettingMakesANewWindowWithTheSameScene() {
