@@ -77,6 +77,12 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > into an RGBA32F FBO + a copy like the window's (its GL_SAMPLES, its origin) + the window's own resolved picture;
 > compared with `streamProbe` (the twin's steps) tile by tile. Verdict: data read wrong / arithmetic / window path.
 > `frame.json` = the whole StreamFrame (rebuild the exact frame on the server from his report).
+> **V2-06f = the cause** (his 10 reports): NVIDIA's compiler DROPPED THE LOOP'S FIRST RECORD when it carried a tile mask
+> (for loop + `continue` on the mask + the index stepped inside the body for a series). The card's ψ / w = the frame
+> without record 0, in exactly record 0's mask tiles. Now a plain `while` loop: no `continue`, index stepped once at the
+> end, mask tested in float. Keep the shader's control flow that simple. Replaying his `frame.json`s on the server's GPU
+> (scratch tool: load → StreamRenderer::draw debug passes → cmp) proves "no change" bit by bit; test_gpu
+> `firstRecordWithATileMask` = his views (it runs on HIS card in ctest on Windows).
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

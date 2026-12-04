@@ -153,6 +153,74 @@ private slots:
         renderer.release();
     }
 
+    void firstRecordWithATileMask() {
+        // (V2-06f) his GPU reports (4 Dec, RTX 3050): when the FIRST record of the loop was a source / vortex with a
+        // tile mask, his card's compiler dropped it (ψ / w = the frame without record 0, in exactly that record's
+        // tiles: seams at the tiles' edges). Mesa never did. His seven views, at his data area's size: on Windows this
+        // runs on his card.
+        if (!ready_)
+            QSKIP("no OpenGL 3.3 here (offscreen test platform)");
+        using T = ElementType;
+        const physics::Scene vortex60{make(T::Wall, {{"theta_w", 0.0}, {"side", 0}}),
+                                      make(T::Wall, {{"theta_w", 60.0}, {"side", 1}}),
+                                      make(T::Vortex, {{"Gamma", 2.0}, {"x0", 1.6}, {"y0", 0.6}})};
+        const physics::Scene corner90{make(T::Wall, {{"theta_w", 0.0}, {"side", 0}}),
+                                      make(T::Wall, {{"theta_w", 90.0}, {"side", 1}}),
+                                      make(T::Source, {{"m", 2.0}, {"x0", 1.0}, {"y0", 1.0}})};
+        const physics::Scene nearWall{make(T::Wall, {{"theta_w", 0.0}, {"side", 0}}),
+                                      make(T::Vortex, {{"Gamma", 2.0}, {"y0", 1.0}})};
+        const std::vector<std::pair<physics::Scene, Rect>> views{
+            {vortex60, Rect{-1.1017187853753152, 3.6699247572616311, -0.26806544699848722, 1.9402181089211599}},
+            {vortex60, Rect{-1.6114723463012599, 3.1601711963356847, -0.47819286905956315, 1.7300906868600829}},
+            {corner90, Rect{-6.0335903083700435, 3.6899779735682783, -1.8400881057268725, 2.6599118942731259}},
+            {corner90, Rect{-1.4718529360368877, 1.4917182430018001, -0.21325735114309308, 1.1582628479227217}},
+            {corner90, Rect{0.13096456441398874, 1.0342085051741763, 0.59806854593991221, 1.0160835807055852}},
+            {nearWall, Rect{-5.6679410430018073, 3.9650649057039709, -0.42331146896983074, 4.0347769109612832}},
+            {nearWall, Rect{-5.4019823788546262, 5.4019823788546262, -1.5, 3.5}}};
+        const int W = 981, H = 454;
+        StreamRenderer renderer;
+        QString error;
+        QVERIFY2(renderer.init(error), qPrintable(error));
+        QOpenGLFramebufferObjectFormat ff;
+        ff.setInternalTextureFormat(GL_RGBA32F);
+        QOpenGLFramebufferObject fbo(W, H, ff);
+        QOpenGLExtraFunctions *gl = ctx_.extraFunctions();
+        int masked = 0, n = 0;
+        for (const auto &[scene, rect] : views) {
+            View v;
+            v.setPixelSize(W, H);
+            v.setTarget(rect);
+            StreamSettings st;
+            st.density = 2.0;
+            st.lineWidth = 1.8;
+            const StreamFrame f = prepareStream(scene, v, st);
+            QVERIFY(f.draw);
+            const int type0 = int(f.elements[0]);
+            if ((type0 == ST_SOURCE || type0 == ST_VORTEX || type0 == ST_DOUBLET || type0 == ST_CUT)
+                && int(f.elements[9]) != (1 << (STREAM_TILES * STREAM_TILES)) - 1)
+                ++masked;
+            fbo.bind();
+            gl->glViewport(0, 0, W, H);
+            gl->glClearColor(0, 0, 0, 0);
+            gl->glClear(GL_COLOR_BUFFER_BIT);
+            renderer.draw(f, 0, 0, float(W), float(H), 1.0f, QColor(255, 255, 255));
+            std::vector<float> rgba(size_t(W) * H * 4);
+            gl->glReadPixels(0, 0, W, H, GL_RGBA, GL_FLOAT, rgba.data());
+            fbo.release();
+            int bad = 0;
+            for (int row = 0; row < H; ++row)
+                for (int x = 0; x < W; ++x) {
+                    const float gpu = rgba[(size_t(row) * W + x) * 4 + 3];
+                    const float cpu = streamCoverage(f, x + 0.5f, float(H - 1 - row) + 0.5f, float(W), float(H), 1.0f);
+                    bad += std::abs(gpu - cpu) > 0.25f ? 1 : 0;
+                }
+            QVERIFY2(bad <= W * H / 2000, qPrintable(QStringLiteral("his view %1: %2 pixels differ").arg(n).arg(bad)));
+            ++n;
+        }
+        QVERIFY2(masked >= 4, "the views no longer start with a masked record: the test checks nothing");
+        renderer.release();
+    }
+
     void leftoverUnpackStateChangesNothing() {
         // (V2-06d) in the program, Qt's own drawing (text, icons) may leave a pixel-unpack state in the context — a row
         // length, skipped rows / pixels, alignment 1: the streamline pass's uploads must not depend on it (the tiles'

@@ -230,101 +230,111 @@ void main() {
     int ti = ty * u_tilesN + tx;
     vec4 info0 = texelFetch(u_tiles, ivec2(2 * ti, 0), 0), info1 = texelFetch(u_tiles, ivec2(2 * ti + 1, 0), 0);
     vec2 pt = p - info1.xy;
-    for (int i = 0; i < u_count; ++i) {
-        vec4 t0 = tex(i, 0), t1 = tex(i, 1);
+    // The records one after another. (V2-06f: written as a plain while loop — no `continue`, the index changed in
+    // one place only, the tile mask tested with float arithmetic. The for loop with a `continue` on the mask and the
+    // index stepped over a series' coefficients inside its body lost its FIRST record whenever that record had a
+    // mask, on his NVIDIA card (its compiler; every report: the card's ψ / w = the frame without record 0), never on
+    // Mesa. The twin is unchanged: the same records, the same sums.)
+    float tileBit = pow2(-ti);                             // a mask's bit for this tile: floor(mask / 2^ti) odd
+    int i = 0;
+    while (i < u_count) {
+        vec4 t0 = tex(i, 0), t1 = tex(i, 1), t2 = tex(i, 2);
         int type = int(t0.x);
+        int next = type == 9 ? i + 1 + (int(t0.y) + 7) / 8 : i + 1;   // (a series: its coefficients' records too)
         // (sources / vortices / doublets / cut records: only in the tiles of their mask)
-        if ((type == 1 || type == 2 || type == 3 || type == 10) && ((int(tex(i, 2).y) >> ti) & 1) == 0) continue;
-        bool flag = t0.y > 0.5;
-        vec2 d = t0.zw;
-        vec2 z = d + p;
-        vec2 w = vec2(0.0);
-        float psi = 0.0;
-        if (type == 0) {                                   // uniform flow
-            psi = t1.x * p.y + t1.y * p.x;
-            w = t1.xy;
-        } else if (type == 1) {                            // source / sink: relative to the view centre
-            vec4 t2 = tex(i, 2);
-            if (flag) {                                    // (the view centre is on it: the plain form)
-                vec2 zr = cmul(z, vec2(t1.z, t2.x));
-                psi = t1.x * atanF(zr.y, zr.x);
-            } else {
-                float dth = relAngle(d, p);
-                countCut(t1.w, dth, t1.y, jumps);
-                psi = t1.x * dth;
-            }
-            w = cdiv(vec2(t1.x, 0.0), z);
-        } else if (type == 2) {                            // vortex
-            if (flag) {
-                psi = -t1.x * logF(length(z));
-            } else {                                       // −g log|1 + p / d|
-                vec2 q = cdiv(p, d);
-                psi = -t1.x * (dot(q, q) < 0.09 ? clog1pSeries(q).x
-                                                : 0.5 * (logF(z.x * z.x + z.y * z.y) - logF(d.x * d.x + d.y * d.y)));
-            }
-            w = cdiv(vec2(0.0, -t1.x), z);
-        } else if (type == 3) {                            // doublet: A / z − A / d = −A p / (d z)
-            vec2 A = t1.xy;
-            psi = flag ? cdiv(A, z).y : cdiv(cmul(-A, p), cmul(d, z)).y;
-            w = cdiv(-A, cmul(z, z));
-        } else if (type == 4) {                            // sector (wedge) flow
-            vec4 t2 = tex(i, 2), t3 = tex(i, 3);
-            float sgn = t1.x, logV = t1.y, n = t1.z, beta = t1.w, logNV = t2.w;
-            vec2 rot = t2.xy;
-            float th, logr;
-            if (flag) {                                    // (far: relative to the view centre)
-                vec2 L1 = clog1pSeries(cdiv(p, d));
-                th = t2.z + L1.y;
-                logr = logF(length(z));
-                vec2 E = cexpm1(vec2(n * L1.x, n * L1.y));       // (1 + q)^n − 1
-                psi = cmul(t3.xy, E).y;
-            } else {
-                vec2 zeta = cmul(z, rot);
-                float hb = 0.5 * beta;
-                vec2 zh = cmul(zeta, vec2(cosF(hb), -sinF(hb)));
-                th = atanF(zh.y, zh.x) + hb;
-                logr = logF(length(zeta));
-                psi = sgn * expF(logV + n * logr) * sinF(n * th);
-            }
-            float mag = sgn * expF(logNV + (n - 1.0) * logr);
-            w = cmul(rot, vec2(mag * cosF((n - 1.0) * th), mag * sinF((n - 1.0) * th)));
-            if (th < -1e-6 || th > beta + 1e-6) fluid = false;
-        } else if (type >= 5 && type <= 7) {               // one copy of a channel's row (closed form)
-            vec4 t2 = tex(i, 2);
-            vec2 coef = t1.xy, sc = t1.zw;
-            bool doublet = type == 7;
-            vec2 cotu;
-            if (flag) {                                    // (rows: relative to the view centre)
-                vec2 K = t2.xy;
-                vec2 v = cmul(sc, p);
-                vec2 sv = csin(v), cv = ccos(v);
-                vec2 den = cmul(K, sv) + cv;
-                cotu = cdiv(cmul(K, cv) - sv, den);
-                if (doublet) {
-                    vec2 g = cdiv(cmul(vec2(1.0, 0.0) + cmul(K, K), sv), den);
-                    psi = -cmul(coef, g).y;
+        bool maskedType = type == 1 || type == 2 || type == 3 || type == 10;
+        bool here = !maskedType || mod(floor(t2.y * tileBit), 2.0) > 0.5;
+        if (here) {
+            bool flag = t0.y > 0.5;
+            vec2 d = t0.zw;
+            vec2 z = d + p;
+            vec2 w = vec2(0.0);
+            float psi = 0.0;
+            if (type == 0) {                                   // uniform flow
+                psi = t1.x * p.y + t1.y * p.x;
+                w = t1.xy;
+            } else if (type == 1) {                            // source / sink: relative to the view centre
+                if (flag) {                                    // (the view centre is on it: the plain form)
+                    vec2 zr = cmul(z, vec2(t1.z, t2.x));
+                    psi = t1.x * atanF(zr.y, zr.x);
                 } else {
-                    vec2 sh = csin(0.5 * v);
-                    vec2 E = -2.0 * cmul(sh, sh) + cmul(K, sv);
-                    psi = cmul(coef, clog1pAny(E)).y;
+                    float dth = relAngle(d, p);
+                    countCut(t1.w, dth, t1.y, jumps);
+                    psi = t1.x * dth;
                 }
-            } else {
-                vec2 u = cmul(sc, z);
-                cotu = stableCotF(u);
-                psi = doublet ? cmul(coef, cotu).y : cmul(coef, stableLogSinF(u)).y;
+                w = cdiv(vec2(t1.x, 0.0), z);
+            } else if (type == 2) {                            // vortex
+                if (flag) {
+                    psi = -t1.x * logF(length(z));
+                } else {                                       // −g log|1 + p / d|
+                    vec2 q = cdiv(p, d);
+                    psi = -t1.x * (dot(q, q) < 0.09
+                                       ? clog1pSeries(q).x
+                                       : 0.5 * (logF(z.x * z.x + z.y * z.y) - logF(d.x * d.x + d.y * d.y)));
+                }
+                w = cdiv(vec2(0.0, -t1.x), z);
+            } else if (type == 3) {                            // doublet: A / z − A / d = −A p / (d z)
+                vec2 A = t1.xy;
+                psi = flag ? cdiv(A, z).y : cdiv(cmul(-A, p), cmul(d, z)).y;
+                w = cdiv(-A, cmul(z, z));
+            } else if (type == 4) {                            // sector (wedge) flow
+                vec4 t3 = tex(i, 3);
+                float sgn = t1.x, logV = t1.y, n = t1.z, beta = t1.w, logNV = t2.w;
+                vec2 rot = t2.xy;
+                float th, logr;
+                if (flag) {                                    // (far: relative to the view centre)
+                    vec2 L1 = clog1pSeries(cdiv(p, d));
+                    th = t2.z + L1.y;
+                    logr = logF(length(z));
+                    vec2 E = cexpm1(vec2(n * L1.x, n * L1.y));       // (1 + q)^n − 1
+                    psi = cmul(t3.xy, E).y;
+                } else {
+                    vec2 zeta = cmul(z, rot);
+                    float hb = 0.5 * beta;
+                    vec2 zh = cmul(zeta, vec2(cosF(hb), -sinF(hb)));
+                    th = atanF(zh.y, zh.x) + hb;
+                    logr = logF(length(zeta));
+                    psi = sgn * expF(logV + n * logr) * sinF(n * th);
+                }
+                float mag = sgn * expF(logNV + (n - 1.0) * logr);
+                w = cmul(rot, vec2(mag * cosF((n - 1.0) * th), mag * sinF((n - 1.0) * th)));
+                if (th < -1e-6 || th > beta + 1e-6) fluid = false;
+            } else if (type >= 5 && type <= 7) {               // one copy of a channel's row (closed form)
+                vec2 coef = t1.xy, sc = t1.zw;
+                bool doublet = type == 7;
+                vec2 cotu;
+                if (flag) {                                    // (rows: relative to the view centre)
+                    vec2 K = t2.xy;
+                    vec2 v = cmul(sc, p);
+                    vec2 sv = csin(v), cv = ccos(v);
+                    vec2 den = cmul(K, sv) + cv;
+                    cotu = cdiv(cmul(K, cv) - sv, den);
+                    if (doublet) {
+                        vec2 g = cdiv(cmul(vec2(1.0, 0.0) + cmul(K, K), sv), den);
+                        psi = -cmul(coef, g).y;
+                    } else {
+                        vec2 sh = csin(0.5 * v);
+                        vec2 E = -2.0 * cmul(sh, sh) + cmul(K, sv);
+                        psi = cmul(coef, clog1pAny(E)).y;
+                    }
+                } else {
+                    vec2 u = cmul(sc, z);
+                    cotu = stableCotF(u);
+                    psi = doublet ? cmul(coef, cotu).y : cmul(coef, stableLogSinF(u)).y;
+                }
+                vec2 cs = cmul(coef, sc);
+                w = doublet ? -cmul(cs, vec2(1.0, 0.0) + cmul(cotu, cotu)) : cmul(cs, cotu);
+            } else if (type == 8) {                            // a wall: no lines on its solid side
+                if (t0.z + p.x * t1.x + p.y * t1.y < 0.0) fluid = false;
+            } else if (type == 10) {                           // a source in a series whose cut may cross its disc
+                countCut(t1.w, relAngle(d, flag ? pt : p), t1.y, jumps);   // (flag: measured from the tile's centre)
+            } else if (type == 9) {                            // the view's series
+                seriesAt(i, p, psi, w);
             }
-            vec2 cs = cmul(coef, sc);
-            w = doublet ? -cmul(cs, vec2(1.0, 0.0) + cmul(cotu, cotu)) : cmul(cs, cotu);
-        } else if (type == 8) {                            // a wall: no lines on its solid side
-            if (t0.z + p.x * t1.x + p.y * t1.y < 0.0) fluid = false;
-        } else if (type == 10) {                           // a source in a series whose cut may cross its disc
-            countCut(t1.w, relAngle(d, flag ? pt : p), t1.y, jumps);   // (flag: measured from the tile's centre)
-        } else if (type == 9) {                            // the view's series
-            seriesAt(i, p, psi, w);
-            i += (int(t0.y) + 7) / 8;                      // (its coefficients' records)
+            psiSum += psi;
+            wSum += w;
         }
-        psiSum += psi;
-        wSum += w;
+        i = next;
     }
     if (!fluid) discard;
     if (info0.x >= 0.0) {                                  // the tile's own series
