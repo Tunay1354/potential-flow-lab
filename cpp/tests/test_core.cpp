@@ -113,6 +113,7 @@ private slots:
 int main(int argc, char **argv) {
     std::fprintf(stderr, "test_core: start\n");
     std::fflush(stderr);
+    qputenv("FLOWY_NO_1X_COMPARE", "1");             // (the windows' "Same as 1.x" line: test_physics compares)
     QApplication app(argc, argv);
     std::fprintf(stderr, "test_core: QApplication ready (platform %s)\n", qPrintable(QGuiApplication::platformName()));
     std::fflush(stderr);

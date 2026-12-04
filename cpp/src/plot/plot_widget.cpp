@@ -164,6 +164,7 @@ void PlotWidget::setElements(const physics::Scene &elements) {
     levels_.clear();
     current_ = -1;
     contextTried_ = false;
+    hint_.reset();
     selected_.reset();
     selectedZ_.reset();
     requestFeatures();
@@ -413,6 +414,7 @@ void PlotWidget::paintOverlay(QPainter &p) {
     if (axes_[0].ticks.empty() && axes_[1].ticks.empty())
         prepareFrame();
     drawDividing(p);
+    drawBodies(p);                     // (1.x: over the streamlines and dividing lines, under the symbols)
     drawElements(p);
     drawStagnation(p);
     drawAxes(p, axes_[0], axes_[1]);
@@ -1053,10 +1055,105 @@ bool PlotWidget::featuresStale() const {
     return !contextTried_ || levelFor(levels_, view_.shown()) < 0;
 }
 
+namespace {
+// the flow's direction at every point of the lines: drawn as cubic curves through them (smooth at any zoom)
+std::vector<std::vector<physics::cplx>> lineTangents(const physics::Scene &scene,
+                                                     const std::vector<std::vector<physics::cplx>> &lines) {
+    const physics::ImageSystem sys = physics::buildImageSystem(physics::activeElements(scene));
+    std::vector<std::vector<physics::cplx>> out;
+    for (const std::vector<physics::cplx> &ln : lines) {
+        std::vector<physics::cplx> t(ln.size());
+        for (size_t k = 0; k < ln.size(); ++k) {
+            const physics::cplx u = std::conj(physics::complexVelocity(sys, ln[k]));
+            const double a = std::abs(u);
+            if (std::isfinite(a) && a > 0)
+                t[k] = u / a;
+        }
+        out.push_back(std::move(t));
+    }
+    return out;
+}
+
+// the Solid bodies of a level's region: about one cell per pixel of its view (BODY_MAX_CELLS at most)
+std::shared_ptr<const BodyShapes> bodiesOf(const physics::Scene &scene, const physics::FlowFeatures &f, double upp,
+                                           const physics::BodyMap *hint) {
+    const physics::Box &r = f.region;
+    const double cols = r.width() / upp, rows = r.height() / upp;
+    const double k = std::sqrt(std::max(1.0, cols * rows / double(BODY_MAX_CELLS)));
+    const int C = std::max(8, int(std::lround(cols / k))), R = std::max(8, int(std::lround(rows / k)));
+    return std::make_shared<const BodyShapes>(makeBodyShapes(scene, f, r, R, C, hint));
+}
+}  // namespace
+
+int PlotWidget::bodiesMissing() const {
+    if (!showBodies_ || elements_.empty())
+        return -1;
+    if (current_ >= 0 && !levels_[size_t(current_)].bodies)
+        return current_;
+    for (size_t i = 0; i < levels_.size(); ++i)
+        if (levels_[i].context && !levels_[i].bodies)
+            return int(i);
+    return -1;
+}
+
+const BodyShapes *PlotWidget::bodies() const {
+    return current_ >= 0 ? levels_[size_t(current_)].bodies.get() : nullptr;
+}
+
+void PlotWidget::setBodiesShown(bool on) {
+    showBodies_ = on;
+    requestFeatures();
+    update();
+}
+
 void PlotWidget::requestFeatures() {
     chooseLevel(current_);
-    if (computing_ || !featuresStale())
+    if (computing_)
         return;
+    const int generation = sceneGeneration_;
+    const physics::Scene scene = elements_;
+    // the whole scene's features: for the bodies' hint (1.x scene_map) when there is none yet
+    std::optional<physics::FlowFeatures> hintSource;
+    if (showBodies_ && !hint_)
+        for (const FeatureLevel &l : levels_)
+            if (l.context)
+                hintSource = l.f;
+    if (!featuresStale()) {
+        // the bodies of a level that has none yet (the layer was switched on): the view's first
+        const int idx = bodiesMissing();
+        if (idx < 0)
+            return;
+        computing_ = true;
+        const physics::FlowFeatures f = levels_[size_t(idx)].f;
+        const double upp = levels_[size_t(idx)].upp;
+        const long serial = levels_[size_t(idx)].serial;
+        const bool isContext = levels_[size_t(idx)].context;
+        std::shared_ptr<const physics::BodyMap> hint = hint_;
+        pool_.start([this, scene, f, upp, serial, generation, hint, hintSource, isContext]() mutable {
+            if (!hint) {
+                const auto made = physics::sceneMap(scene, isContext ? f : hintSource.value_or(physics::FlowFeatures{}));
+                if (made)
+                    hint = std::make_shared<const physics::BodyMap>(*made);
+            }
+            auto shapes = bodiesOf(scene, f, upp, hint.get());
+            QMetaObject::invokeMethod(
+                this,
+                [this, shapes, serial, generation, hint]() {
+                    computing_ = false;
+                    if (generation == sceneGeneration_) {
+                        if (!hint_)
+                            hint_ = hint;
+                        for (FeatureLevel &l : levels_)
+                            if (l.serial == serial)
+                                l.bodies = shapes;
+                        update();
+                    }
+                    requestFeatures();
+                },
+                Qt::QueuedConnection);
+        });
+        return;
+    }
     // the whole scene: 3 × the Fit view at its scale, and every body (they reach beyond any view) — worked out first,
     // once per scene; then the view's, which takes from it the dividing streamlines of the points outside its region
     View fit = view_;
@@ -1067,41 +1164,43 @@ void PlotWidget::requestFeatures() {
     const bool makeContext = !contextTried_;
     physics::Box region = ctxBox;
     double scale = std::max({fr.width(), fr.height(), ctxBox.size() / 3.0});
+    double upp = scale / std::max(fr.width(), fr.height()) * fit.unitsPerPixel();
     std::optional<physics::FlowFeatures> context;
     if (!makeContext) {
         const Rect v = view_.shown();
         const double W = v.width(), H = v.height();
         region = physics::Box{v.x0 - W, v.x1 + W, v.y0 - H, v.y1 + H};
         scale = std::max(W, H);
+        upp = view_.unitsPerPixel();
         if (!region.contains(ctxBox))
             for (const FeatureLevel &l : levels_)
                 if (l.context)
                     context = l.f;
     }
     computing_ = true;
-    const int generation = sceneGeneration_;
-    const physics::Scene scene = elements_;
-    pool_.start([this, scene, region, scale, generation, context, makeContext]() {
+    const bool bodies = showBodies_;
+    std::shared_ptr<const physics::BodyMap> hint = hint_;
+    pool_.start([this, scene, region, scale, upp, generation, context, makeContext, bodies, hint,
+                 hintSource]() mutable {
         FeatureLevel level;
         level.f = makeContext ? physics::flowFeatures(scene, region, true, scale)
                               : physics::featuresWithContext(scene, region, scale, context);
         level.scale = scale;
+        level.upp = upp;
         level.context = makeContext;
-        // the flow's direction at every point of the lines: drawn as cubic curves through them (smooth at any zoom)
-        const physics::ImageSystem sys = physics::buildImageSystem(physics::activeElements(scene));
-        for (const std::vector<physics::cplx> &ln : level.f.dividing) {
-            std::vector<physics::cplx> t(ln.size());
-            for (size_t k = 0; k < ln.size(); ++k) {
-                const physics::cplx u = std::conj(physics::complexVelocity(sys, ln[k]));
-                const double a = std::abs(u);
-                if (std::isfinite(a) && a > 0)
-                    t[k] = u / a;
+        level.tangents = lineTangents(scene, level.f.dividing);
+        if (bodies) {
+            if (!hint) {
+                const auto made = physics::sceneMap(scene, makeContext ? level.f
+                                                                       : hintSource.value_or(physics::FlowFeatures{}));
+                if (made)
+                    hint = std::make_shared<const physics::BodyMap>(*made);
             }
-            level.tangents.push_back(std::move(t));
+            level.bodies = bodiesOf(scene, level.f, upp, hint.get());
         }
         QMetaObject::invokeMethod(
             this,
-            [this, level = std::move(level), generation, makeContext]() mutable {
+            [this, level = std::move(level), generation, makeContext, hint]() mutable {
                 computing_ = false;
                 if (generation != sceneGeneration_) {          // (the scene changed meanwhile: not this one's)
                     requestFeatures();
@@ -1109,6 +1208,8 @@ void PlotWidget::requestFeatures() {
                 }
                 if (makeContext)
                     contextTried_ = true;
+                if (!hint_)
+                    hint_ = hint;
                 addLevel(std::move(level));
                 update();
                 requestFeatures();                             // (the view may have moved on meanwhile)
@@ -1158,32 +1259,85 @@ std::vector<int> PlotWidget::drawOrder() const {
     return order;
 }
 
-void PlotWidget::drawDividing(QPainter &p) {
-    if (levels_.empty())
-        return;
+namespace {
+// cubic pieces through the traced points with the flow's own direction at them (a line traced for a coarser view stays
+// smooth when zoomed in); pieces whose box misses `near` are left out (no huge pixel coordinates)
+template <class ToWidget>
+void addCurve(QPainterPath &path, const std::vector<physics::cplx> &ln, const std::vector<physics::cplx> &tan,
+              const physics::Box &near, ToWidget toW) {
+    using physics::cplx;
+    bool penDown = false;
+    for (size_t k = 0; k + 1 < ln.size(); ++k) {
+        const cplx a = ln[k], b = ln[k + 1], c = b - a;
+        const double len = std::abs(c);
+        if (!(len > 0))
+            continue;
+        auto along = [&](size_t j) {
+            cplx t = j < tan.size() ? tan[j] : cplx(0, 0);
+            double cosA = (t * std::conj(c)).real() / len;
+            if (cosA < 0) {
+                t = -t;
+                cosA = -cosA;
+            }
+            return cosA > 0.5 ? t : c / len;                  // (no direction, or far from the chord's: straight)
+        };
+        const cplx c1 = a + along(k) * (len / 3.0), c2 = b - along(k + 1) * (len / 3.0);
+        const double x0 = std::min({a.real(), b.real(), c1.real(), c2.real()});
+        const double x1 = std::max({a.real(), b.real(), c1.real(), c2.real()});
+        const double y0 = std::min({a.imag(), b.imag(), c1.imag(), c2.imag()});
+        const double y1 = std::max({a.imag(), b.imag(), c1.imag(), c2.imag()});
+        if (x1 < near.x0 || x0 > near.x1 || y1 < near.y0 || y0 > near.y1) {
+            penDown = false;
+            continue;
+        }
+        if (!penDown)
+            path.moveTo(toW(a));
+        path.cubicTo(toW(c1), toW(c2), toW(b));
+        penDown = true;
+    }
+}
+}  // namespace
+
+std::vector<std::pair<int, QPainterPath>> PlotWidget::levelClips(
+    const std::function<bool(const FeatureLevel &)> &use) const {
     const Rect v = view_.shown();
-    // (segments far outside the view are left out: no huge pixel coordinates)
     const double mx = 0.05 * v.width(), my = 0.05 * v.height();
     const physics::Box near{v.x0 - mx, v.x1 + mx, v.y0 - my, v.y1 + my};
-    p.save();
-    p.setRenderHint(QPainter::Antialiasing, true);
-    p.setPen(QPen(theme_->color("dividing_streamline"), layoutValue("dividing_streamline_width"), Qt::SolidLine,
-                  Qt::RoundCap, Qt::RoundJoin));
-    p.setBrush(Qt::NoBrush);
+    std::vector<std::pair<int, QPainterPath>> out;
     QPainterPath covered, plotArea;
     plotArea.addRect(data_);
     for (int li : drawOrder()) {
         const FeatureLevel &l = levels_[size_t(li)];
+        if (!use(l))
+            continue;
         const physics::Box r{std::max(l.f.region.x0, near.x0), std::min(l.f.region.x1, near.x1),
                              std::max(l.f.region.y0, near.y0), std::min(l.f.region.y1, near.y1)};
         if (!(r.x0 < r.x1 && r.y0 < r.y1))
             continue;
         QPainterPath area;
         area.addRect(QRectF(toWidget({r.x0, r.y1}), toWidget({r.x1, r.y0})).normalized());
-        const QPainterPath clip = area.subtracted(covered).intersected(plotArea);
+        QPainterPath clip = area.subtracted(covered).intersected(plotArea);
         covered = covered.united(area);
-        if (clip.isEmpty())
-            continue;
+        if (!clip.isEmpty())
+            out.push_back({li, std::move(clip)});
+    }
+    return out;
+}
+
+void PlotWidget::drawDividing(QPainter &p) {
+    if (levels_.empty())
+        return;
+    const Rect v = view_.shown();
+    const double mx = 0.05 * v.width(), my = 0.05 * v.height();
+    const physics::Box near{v.x0 - mx, v.x1 + mx, v.y0 - my, v.y1 + my};
+    auto toW = [this](physics::cplx z) { return toWidget(z); };
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(QPen(theme_->color("dividing_streamline"), layoutValue("dividing_streamline_width"), Qt::SolidLine,
+                  Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(Qt::NoBrush);
+    for (const auto &[li, clip] : levelClips([](const FeatureLevel &) { return true; })) {
+        const FeatureLevel &l = levels_[size_t(li)];
         QPainterPath path;
         for (size_t i = 0; i < l.f.dividing.size(); ++i) {
             const physics::StagnationPoint &owner = l.f.points[size_t(l.f.owners[i])];
@@ -1194,44 +1348,54 @@ void PlotWidget::drawDividing(QPainter &p) {
                 && !(showStagnation_ && selectedZ_
                      && std::abs(owner.z - *selectedZ_) <= std::max(1e-9 * (1.0 + std::abs(*selectedZ_)), 1e-4 * l.scale)))
                 continue;
-            // cubic pieces through the traced points with the flow's own direction at them (a line traced for a
-            // coarser view stays smooth when zoomed in)
-            const std::vector<cplx> &ln = l.f.dividing[i];
-            const std::vector<cplx> &tan = l.tangents[i];
-            bool penDown = false;
-            for (size_t k = 0; k + 1 < ln.size(); ++k) {
-                const cplx a = ln[k], b = ln[k + 1], c = b - a;
-                const double len = std::abs(c);
-                if (!(len > 0))
-                    continue;
-                auto along = [&](size_t j) {
-                    cplx t = j < tan.size() ? tan[j] : cplx(0, 0);
-                    double cosA = (t * std::conj(c)).real() / len;
-                    if (cosA < 0) {
-                        t = -t;
-                        cosA = -cosA;
-                    }
-                    return cosA > 0.5 ? t : c / len;          // (no direction, or far from the chord's: straight)
-                };
-                const cplx c1 = a + along(k) * (len / 3.0), c2 = b - along(k + 1) * (len / 3.0);
-                const double x0 = std::min({a.real(), b.real(), c1.real(), c2.real()});
-                const double x1 = std::max({a.real(), b.real(), c1.real(), c2.real()});
-                const double y0 = std::min({a.imag(), b.imag(), c1.imag(), c2.imag()});
-                const double y1 = std::max({a.imag(), b.imag(), c1.imag(), c2.imag()});
-                if (x1 < r.x0 || x0 > r.x1 || y1 < r.y0 || y0 > r.y1) {
-                    penDown = false;
-                    continue;
-                }
-                if (!penDown)
-                    path.moveTo(toWidget(a));
-                path.cubicTo(toWidget(c1), toWidget(c2), toWidget(b));
-                penDown = true;
-            }
+            addCurve(path, l.f.dividing[i], l.tangents[i], near, toW);
         }
         if (path.isEmpty())
             continue;
         p.setClipPath(clip);
         p.drawPath(path);
+    }
+    p.restore();
+}
+
+// V2-10: the Solid bodies (1.x body_layer): the inside filled and hatched, the edge along the surfaces; each level's
+// shapes where it is drawn (the view's, then the others where it does not reach yet)
+void PlotWidget::drawBodies(QPainter &p) {
+    if (!showBodies_ || levels_.empty())
+        return;
+    const Rect v = view_.shown();
+    const double mx = 0.05 * v.width(), my = 0.05 * v.height();
+    const physics::Box near{v.x0 - mx, v.x1 + mx, v.y0 - my, v.y1 + my};
+    auto toW = [this](physics::cplx z) { return toWidget(z); };
+    const QColor body = theme_->color("body_fill"), edge = theme_->color("body_edge");
+    auto mixed = [&](int a, int b) { return int(std::nearbyint(a + (b - a) * BODY_HATCH_ALPHA)); };
+    const QColor hatch(mixed(body.red(), edge.red()), mixed(body.green(), edge.green()), mixed(body.blue(), edge.blue()));
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    for (const auto &[li, clip] : levelClips([](const FeatureLevel &l) { return bool(l.bodies); })) {
+        const BodyShapes &b = *levels_[size_t(li)].bodies;
+        if (b.count == 0)
+            continue;
+        p.setClipPath(clip);
+        QPainterPath fill;
+        fill.setFillRule(Qt::OddEvenFill);
+        for (const std::vector<physics::cplx> &loop : b.fill) {
+            fill.moveTo(toW(loop[0]));
+            for (size_t k = 1; k < loop.size(); ++k)
+                fill.lineTo(toW(loop[k]));
+            fill.closeSubpath();
+        }
+        p.setPen(Qt::NoPen);
+        p.setBrush(body);
+        p.drawPath(fill);
+        p.setBrush(QBrush(hatch, Qt::BDiagPattern));
+        p.drawPath(fill);
+        QPainterPath outline;
+        for (size_t i = 0; i < b.edge.size(); ++i)
+            addCurve(outline, b.edge[i], b.edgeTangents[i], near, toW);
+        p.setPen(QPen(edge, BODY_EDGE_PX, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(outline);
     }
     p.restore();
 }

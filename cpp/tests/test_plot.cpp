@@ -399,6 +399,52 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!w.featuresPending(), 20000);
     }
 
+    void solidBodiesOnThePlot() {
+        // V2-10: the Solid bodies layer (off by default, as 1.x): switched on after the stagnation points are there, the
+        // view's bodies are worked out in the background; the inside is filled (and hatched), the outside is not; a
+        // scene without a free stream has none
+        PlotWidget w;
+        w.resize(1000, 600);
+        const Theme &t = Theme::light();
+        w.applyTheme(t);
+        w.setElements({make(ElementType::Uniform, {{"V", 1.0}}), make(ElementType::Source, {{"m", 2.0}, {"x0", -1.0}}),
+                       make(ElementType::Source, {{"m", -2.0}, {"x0", 1.0}})});      // a Rankine oval
+        w.fitView();
+        QTRY_VERIFY_WITH_TIMEOUT(!w.featuresPending(), 20000);
+        QVERIFY(!w.bodiesShown() && !w.bodies());
+        w.setBodiesShown(true);
+        QVERIFY(w.featuresPending());
+        QTRY_VERIFY_WITH_TIMEOUT(!w.featuresPending(), 20000);
+        QVERIFY(w.bodies());
+        QCOMPARE(w.bodies()->count, 1);
+        QVERIFY(!w.bodies()->fill.empty() && !w.bodies()->edge.empty());
+        QImage img(w.size(), QImage::Format_ARGB32_Premultiplied);
+        img.fill(t.color("plot_bg"));
+        {
+            QPainter p(&img);
+            w.prepareFrame();
+            w.paintOverlay(p);
+        }
+        const auto &v = w.viewModel();
+        const QRectF d = w.dataRect();
+        auto px = [&](double x, double y) {
+            return img.pixelColor(int(std::lround(d.left() + v.toPx(x))), int(std::lround(d.top() + v.toPy(y))));
+        };
+        const QColor body = t.color("body_fill"), bg = t.color("plot_bg");
+        int inside = 0, outside = 0;
+        for (double x = -0.6; x <= 0.6; x += 0.1) {
+            inside += px(x, 0.3) != bg ? 1 : 0;                  // in the oval (half height ≈ 0.85)
+            outside += px(x, 1.6) != bg ? 1 : 0;                 // above it
+        }
+        QCOMPARE(inside, 13);
+        QCOMPARE(outside, 0);
+        QVERIFY(px(0.0, 0.4) == body || px(0.05, 0.4) == body);
+        // no free stream: no bodies
+        w.setElements({make(ElementType::Source, {{"m", 2.0}})});
+        QTRY_VERIFY_WITH_TIMEOUT(!w.featuresPending(), 20000);
+        QVERIFY(!w.bodies() || w.bodies()->count == 0);
+    }
+
     void presetsOpenOnThePlot() {
         // every preset: elements on the plot, its saved view (or Fit) shown, limits round it
         const QDir root(QString::fromUtf8(dev::repoDir().c_str()) + QStringLiteral("/presets"));

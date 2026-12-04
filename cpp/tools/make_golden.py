@@ -19,6 +19,9 @@ v204_view.json    — V2-04: the axes' ticks and numbers (pyqtgraph's AxisItem, 
 v208_stagnation.json — V2-08: stagnation points (kinds) and dividing streamlines (physics/stagnation.py:
                      flow_features as the 1.x plot calls it: 3× the view at the view's scale; features_with_context),
                      where the fluid comes from (origin.py: trace_origin, open_elements) for presets and random scenes.
+v210_bodies.json  — V2-10: the Solid bodies (physics/bodies.py: body_map as the 1.x layer calls it — the view's
+                     cells, the dividing streamlines and branches into bodies of 3× the view, the whole scene's
+                     coarse map as the hint; surface_pieces) for presets and random scenes with a free stream.
 v207_maps.json    — V2-07: the colour maps' bands (app/canvas/contours.py: nice_step, speed_bands, cp_bands with the
                      themes' colours) for random |V| / Cp samples and edge cases.
 """
@@ -614,12 +617,109 @@ def stagnation_golden():
     return {"cases": cases, "context": context_cases, "origins": origins}
 
 
+def random_body_scene(rng):
+    """A free stream and one to three sources / sinks / doublets / vortices (bodies, open ones, vortices beside them),
+    sometimes a wall."""
+    a = rng.choice([0.0, 0.0, 20.0, rng.uniform(-180, 180)])
+    out = [el("uniform", V=rng.uniform(0.5, 2.0), alpha=a)]
+    for _ in range(rng.randint(1, 3)):
+        k = rng.choice(["source", "source", "doublet", "doublet", "vortex"])
+        x0, y0 = rng.uniform(-2, 2), rng.uniform(-1.5, 1.5)
+        if k == "source":
+            out.append(el(k, m=rng.choice([-1, 1]) * rng.uniform(0.5, 4), x0=x0, y0=y0))
+        elif k == "doublet":
+            out.append(el(k, mu=rng.uniform(0.3, 3), x0=x0, y0=y0, delta=a if rng.random() < 0.7 else rng.uniform(-180, 180)))
+        else:
+            out.append(el(k, Gamma=rng.uniform(-6, 6), x0=x0, y0=y0))
+    if rng.random() < 0.25:
+        out.append(el("wall", xw=0.0, yw=rng.choice([-3.0, -2.5]), theta_w=0.0, side=0))
+    return out
+
+
+def _rle(mask):
+    """Run lengths of the flattened mask (row by row from the bottom), starting with a run of 0 (maybe empty)."""
+    flat = mask.ravel().astype(np.int8)
+    out, cur, n = [], 0, 0
+    for v in flat:
+        if v == cur:
+            n += 1
+        else:
+            out.append(n)
+            cur, n = int(v), 1
+    out.append(n)
+    return out
+
+
+def bodies_golden():
+    from types import SimpleNamespace
+    from app.canvas.canvas import PlotCanvas
+    from physics.bodies import body_map, scene_map, surface_pieces
+    from physics.field import active
+    from physics.origin import bodies_box, has_free_stream
+    from physics.stagnation import features_with_context, flow_features
+    from physics.streamlines.common import StreamlineSet
+    rng = random.Random(SEED + 10)
+    scenes = []
+    for folder in sorted(os.listdir(os.path.join(ROOT, "presets"))):
+        for fn in sorted(os.listdir(os.path.join(ROOT, "presets", folder))):
+            doc = scene_file.load_scene(os.path.join(ROOT, "presets", folder, fn))
+            if has_free_stream(active(doc.elements)):
+                scenes.append((f"{folder}/{fn}", doc.elements))
+    for k in range(30):
+        scenes.append((f"random {k}", random_body_scene(rng)))
+    cases = []
+    for name, els in scenes:
+        ns = SimpleNamespace(elements=els)
+        (x0, x1), (y0, y1) = PlotCanvas.fit_range(ns)
+        views = [(x0, x1, y0, y1)]
+        sing = [complex(p) for p in field.singular_points(els)]
+        for _ in range(2):                                     # zoomed in 2 … 20× near a singular point
+            c = rng.choice(sing) if sing and rng.random() < 0.8 else complex(rng.uniform(x0, x1), rng.uniform(y0, y1))
+            f = 10 ** rng.uniform(0.3, 1.3)
+            hw, hh = 0.5 * (x1 - x0) / f, 0.5 * (y1 - y0) / f
+            c += complex(rng.uniform(-hw, hw), rng.uniform(-hh, hh))
+            views.append((c.real - hw, c.real + hw, c.imag - hh, c.imag + hh))
+        box = bodies_box(active(els))
+        for vx0, vx1, vy0, vy1 in views:
+            W, H = vx1 - vx0, vy1 - vy0
+            region = (vx0 - W, vx1 + W, vy0 - H, vy1 + H)          # as the 1.x plot (streamlines/cache.py)
+            scale = max(W, H)
+            context = None
+            if box is not None and not (region[0] <= box[0] and box[1] <= region[1] and region[2] <= box[2]
+                                        and box[3] <= region[3]):
+                context = flow_features(els, box, scale=max(box[1] - box[0], box[3] - box[2]))
+            feats = features_with_context(els, region, scale, context)
+            hint = None
+            if context is not None and context.dividing:
+                res = StreamlineSet()
+                res.scene_dividing, res.scene_region, res.scene_inner = context.dividing, context.region, context.inner
+                hint = scene_map(els, res)
+            cols = 160
+            rows = max(8, int(round(cols * H / W)))
+            lines = list(feats.dividing) + list(feats.inner)
+            bmap = body_map(els, (vx0, vx1, vy0, vy1), (rows, cols), lines, hint=hint)
+            case = {"name": name, "elements": [el_json(e) for e in els], "view": [vx0, vx1, vy0, vy1],
+                    "region": list(region), "scale": scale, "rows": rows, "cols": cols,
+                    "context": None if context is None else list(box)}
+            if bmap is None:
+                case.update({"none": True})
+            else:
+                pieces = surface_pieces(bmap, feats.dividing)
+                case.update({"count": int(bmap.count), "mask": _rle(bmap.mask),
+                             "pieces": [{"body": int(b), "n": int(len(xy)),
+                                         "length": float(np.sum(np.hypot(*np.diff(xy, axis=0).T)))}
+                                        for b, xy in pieces]})
+            cases.append(case)
+    return {"cases": cases}
+
+
 def render() -> dict:
     """{file name: text} of every golden file."""
     out = {}
     for fname, data in (("v203_physics.json", physics_golden()), ("v203_files.json", file_cases()),
                         ("v204_view.json", view_golden()), ("v206_images.json", images_golden()),
-                        ("v207_maps.json", maps_golden()), ("v208_stagnation.json", stagnation_golden())):
+                        ("v207_maps.json", maps_golden()), ("v208_stagnation.json", stagnation_golden()),
+                        ("v210_bodies.json", bodies_golden())):
         out[fname] = json.dumps(data, ensure_ascii=False, indent=0, allow_nan=False) + "\n"
     return out
 

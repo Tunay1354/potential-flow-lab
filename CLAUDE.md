@@ -111,6 +111,13 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > level + `ArrowSpec::k` (log2(ARROW_SPACING / arrow density)), nested levels faded like odd lines (shorter fade). Frame B
 > is set up when arrows OR φ lines are on (`FieldFrame::phiLines` / `arrows`; `phi.draw` = frame B valid) and evaluated
 > only near an arrow line. `StreamSettings::arrows` is false by default (the window turns it on): tests keep old pictures.
+> **V2-10 notes:** `physics/bodies` = 1.x bodies.py (golden v210_bodies.json: 132 / 132; sample cells spread evenly
+> instead of numpy's random ones → ≤ 0.0055 % cells differ). The plot computes `BodyShapes` (`plot/body_shapes`: marching
+> squares of the mask + vertices snapped onto the outline, outline = bodyOutline with flow tangents) per FEATURE LEVEL in
+> the same background job (`FeatureLevel::bodies`, `upp`; ~1 cell per px of 3 × the view, ≤ BODY_MAX_CELLS), the hint =
+> sceneMap of the context level (`hint_`); `bodiesMissing()` schedules bodies for levels made while the layer was off.
+> `drawBodies` uses `levelClips` like the dividing lines. The window's "Same as 1.x" line runs in the global thread pool
+> (once per run; `FLOWY_NO_1X_COMPARE` in test_core) — compareWith1x takes seconds now.
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

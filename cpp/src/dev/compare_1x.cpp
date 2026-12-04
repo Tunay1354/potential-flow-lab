@@ -2,6 +2,7 @@
 
 #include "model/json.h"
 #include "model/scene_file.h"
+#include "physics/bodies.h"
 #include "physics/stagnation.h"
 #include "physics/validation.h"
 #include "plot/field_maps.h"
@@ -353,6 +354,95 @@ void compareStagnation(const Value &data, Report &r) {
     r.parts.push_back(origins);
 }
 
+// V2-10: the Solid bodies (1.x bodies.py: body_map as the layer calls it, surface_pieces). The C++ side works out its
+// own dividing streamlines (V2-08: the same to ~1e-11 of the view); a region's sample cells are spread evenly instead
+// of 1.x's random ones — so a cell may differ only where a line passes between two cells' centres within that error
+// or a region's lines disagree: allowed BODY_CELLS_DIFFER of the cells
+constexpr double BODY_CELLS_DIFFER = 0.002;
+void compareBodies(const Value &data, Report &r) {
+    Comparison maps, surfaces;
+    maps.what = "Solid bodies: the body cells of the view (presets and random scenes with a free stream, 3 views)";
+    surfaces.what = "Solid bodies: the surface pieces (count, bodies, lengths)";
+    double worstShare = 0.0, worstLength = 0.0;
+    for (const Value &c : arr(data, "cases")) {
+        Scene scene;
+        for (const Value &e : arr(c, "elements"))
+            scene.push_back(elementOf(e));
+        auto boxOf = [&](const char *key) {
+            const auto &b = arr(c, key);
+            return physics::Box{b[0].number, b[1].number, b[2].number, b[3].number};
+        };
+        const std::string name = c.find("name")->text;
+        const physics::Box view = boxOf("view"), region = boxOf("region");
+        const double scale = c.find("scale")->number;
+        const int rows = int(c.find("rows")->number), cols = int(c.find("cols")->number);
+        std::optional<physics::FlowFeatures> ctx;
+        const Value *cb = c.find("context");
+        if (cb && cb->kind == json::Value::Kind::Array) {
+            const physics::Box box = boxOf("context");
+            ctx = physics::flowFeatures(scene, box, true, box.size());
+        }
+        const physics::FlowFeatures f = physics::featuresWithContext(scene, region, scale, ctx);
+        std::optional<physics::BodyMap> hint;
+        if (ctx && !ctx->dividing.empty())
+            hint = physics::sceneMap(scene, *ctx);
+        std::vector<std::vector<cplx>> lines = f.dividing;
+        lines.insert(lines.end(), f.inner.begin(), f.inner.end());
+        const auto map = physics::bodyMap(scene, view, rows, cols, lines, hint ? &*hint : nullptr);
+        ++maps.checked;
+        const Value *none = c.find("none");
+        if (none) {
+            if (map)
+                fail(maps, name + ": a map, 1.x has none (no free stream)");
+            continue;
+        }
+        if (!map) {
+            fail(maps, name + ": no map");
+            continue;
+        }
+        // the mask from the run lengths (starting with 0s)
+        std::vector<std::uint8_t> want;
+        int v = 0;
+        for (const Value &n : arr(c, "mask")) {
+            want.insert(want.end(), size_t(n.number), std::uint8_t(v));
+            v = 1 - v;
+        }
+        long differ = 0;
+        for (size_t k = 0; k < want.size() && k < map->labels.size(); ++k)
+            differ += (map->labels[k] > 0) != (want[k] != 0) ? 1 : 0;
+        const double share = double(differ) / double(rows * cols);
+        worstShare = std::max(worstShare, share);
+        if (want.size() != map->labels.size() || share > BODY_CELLS_DIFFER)
+            fail(maps, name + ": " + std::to_string(differ) + " of " + std::to_string(rows * cols) + " cells differ");
+        if (map->count != int(c.find("count")->number))
+            fail(maps, name + ": " + std::to_string(map->count) + " bodies, 1.x " + std::to_string(int(c.find("count")->number)));
+        // the surfaces: as many pieces, of the same bodies, as long (to 2 cells)
+        const auto pieces = physics::surfacePieces(*map, f.dividing);
+        const auto &wantPieces = arr(c, "pieces");
+        ++surfaces.checked;
+        if (pieces.size() != wantPieces.size()) {
+            fail(surfaces, name + ": " + std::to_string(pieces.size()) + " surface pieces, 1.x "
+                               + std::to_string(wantPieces.size()));
+            continue;
+        }
+        const double cell = std::max(view.width() / cols, view.height() / rows);
+        for (size_t k = 0; k < pieces.size(); ++k) {
+            double L = 0;
+            for (size_t i = 1; i < pieces[k].pts.size(); ++i)
+                L += std::abs(pieces[k].pts[i] - pieces[k].pts[i - 1]);
+            const double wantL = wantPieces[k].find("length")->number;
+            worstLength = std::max(worstLength, std::abs(L - wantL) / cell);
+            if (pieces[k].body != int(wantPieces[k].find("body")->number) || std::abs(L - wantL) > 2.0 * cell)
+                fail(surfaces, name + ": piece " + std::to_string(k) + " body " + std::to_string(pieces[k].body)
+                                   + " length " + sci(L) + ", 1.x " + sci(wantL));
+        }
+    }
+    maps.note = "most cells differing in a view: " + sci(100.0 * worstShare) + " %";
+    surfaces.note = "largest length difference " + sci(worstLength) + " cells";
+    r.parts.push_back(maps);
+    r.parts.push_back(surfaces);
+}
+
 // V2-07: the colour maps' bands (1.x contours.py) — nice_step, speed_bands, cp_bands with both themes' colours
 void compareMaps(const Value &data, Report &r) {
     Comparison c;
@@ -644,6 +734,12 @@ Report compareWith1x() {
     if (!readJson("v208_stagnation.json", stag, r.error))
         return r;
     compareStagnation(stag, r);
+
+    // ---- V2-10: the Solid bodies
+    Value bodies;
+    if (!readJson("v210_bodies.json", bodies, r.error))
+        return r;
+    compareBodies(bodies, r);
     return r;
 }
 

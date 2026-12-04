@@ -5,7 +5,7 @@
 //         [--gpu-check]                               Help → Check the GPU against the CPU, printed, then quit
 //         [--gpu-report DIR]                          Help → Save a GPU report into DIR, then quit
 //         [--view x0,x1,y0,y1] [--density D]          (checks)
-//         [--layers streamlines,arrows,phi,speed|cp,stagnation,dividing]   the plot's layers for this run (checks)
+//         [--layers streamlines,arrows,phi,speed|cp,stagnation,dividing,bodies]   the plot's layers for this run (checks)
 #include "app_info.h"
 #include "system_info.h"
 #include "theme/theme.h"
@@ -70,7 +70,7 @@ int main(int argc, char **argv) {
                                                    "draws as the CPU, 1: it differs, 2: no report)"),
                                     QStringLiteral("dir"));
     QCommandLineOption layersOpt(QStringLiteral("layers"),
-                                 QStringLiteral("the plot's layers: a list of streamlines, arrows, phi, speed, cp, stagnation, dividing (checks)"),
+                                 QStringLiteral("the plot's layers: a list of streamlines, arrows, phi, speed, cp, stagnation, dividing, bodies (checks)"),
                                  QStringLiteral("list"));
     QCommandLineOption densityOpt(QStringLiteral("density"), QStringLiteral("streamline density for this run (checks)"),
                                   QStringLiteral("D"));
@@ -110,7 +110,7 @@ int main(int argc, char **argv) {
                                       : l.contains(QStringLiteral("cp"))  ? flowy::plot::MapKind::Cp
                                                                           : flowy::plot::MapKind::None,
                                       l.contains(QStringLiteral("stagnation")), l.contains(QStringLiteral("dividing")),
-                                      l.contains(QStringLiteral("arrows")));
+                                      l.contains(QStringLiteral("arrows")), l.contains(QStringLiteral("bodies")));
     }
     if (args.isSet(gpuCheckOpt)) {
         host.window()->resize(1536, 830);

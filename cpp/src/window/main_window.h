@@ -48,6 +48,7 @@ struct WindowState {
     bool streamlines = true;
     bool equipotentials = false;               // V2-07
     bool stagnation = true, dividing = false;  // V2-08
+    bool bodies = false;                       // V2-10
     int map = 0;                              // plot::MapKind
     bool maximized = true;
     QRect geometry;
@@ -75,7 +76,7 @@ public:
     void runBenchmark(const QString &file, double secondsPerRow, bool quitAfter);
     // the field layers as the check boxes set them (the command line's --layers)
     void setFieldLayers(bool streamlines, bool equipotentials, plot::MapKind map, bool stagnation = true,
-                        bool dividing = false, bool arrows = true);
+                        bool dividing = false, bool arrows = true, bool bodies = false);
     // Help → Save a GPU report (V2-06e): the scene with this view (scene.pflow) + the plot's report into dir
     plot::PlotWidget::GpuReport saveGpuReport(const QString &dir);
 
@@ -105,7 +106,7 @@ private:
     QComboBox *presets_ = nullptr;
     QCheckBox *showLines_ = nullptr;
     QCheckBox *showPhi_ = nullptr, *showSpeed_ = nullptr, *showCp_ = nullptr;
-    QCheckBox *showStagnation_ = nullptr, *showDividing_ = nullptr;
+    QCheckBox *showStagnation_ = nullptr, *showDividing_ = nullptr, *showBodies_ = nullptr;
     QSlider *density_ = nullptr, *width_ = nullptr, *arrowDensity_ = nullptr;
     QLabel *densityValue_ = nullptr, *widthValue_ = nullptr, *arrowDensityValue_ = nullptr;
     QCheckBox *arrows_ = nullptr;

@@ -30,6 +30,7 @@ add_library(flowy_physics STATIC
     src/physics/tracer.h src/physics/tracer.cpp
     src/physics/origin.h src/physics/origin.cpp
     src/physics/stagnation.h src/physics/stagnation.cpp
+    src/physics/bodies.h src/physics/bodies.cpp
 )
 target_include_directories(flowy_physics PUBLIC src)
 find_package(Threads REQUIRED)
@@ -59,6 +60,7 @@ add_library(flowy_core STATIC
     src/plot/stream_gl.h src/plot/stream_gl.cpp
     src/plot/field_maps.h src/plot/field_maps.cpp
     src/plot/field_render.h src/plot/field_render.cpp
+    src/plot/body_shapes.h src/plot/body_shapes.cpp
     src/plot/plot_widget.h src/plot/plot_widget.cpp src/plot/gpu_report.cpp
     src/window/main_window.h src/window/main_window.cpp
     src/window/window_host.h src/window/window_host.cpp

@@ -10,6 +10,8 @@
 #include "system_info.h"
 #include "theme/theme.h"
 
+#include <mutex>
+
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -37,6 +39,7 @@
 #include <QStatusBar>
 #include <QSurfaceFormat>
 #include <QStandardPaths>
+#include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -81,6 +84,37 @@ private:
 };
 
 namespace {
+
+// the card's "Same as 1.x" line: worked out once per run, in the background (it takes seconds since the stagnation
+// points and the bodies are compared too, V2-10); the windows show "comparing …" until then (refreshLive picks it up).
+// FLOWY_NO_1X_COMPARE: not at all (the tests: test_physics compares).
+struct CompareState {
+    std::mutex m;
+    bool started = false, done = false;
+    QString line;
+};
+CompareState &compareState() {
+    static CompareState s;
+    return s;
+}
+QString compareLineNow() {
+    CompareState &s = compareState();
+    std::lock_guard<std::mutex> g(s.m);
+    if (qEnvironmentVariableIsSet("FLOWY_NO_1X_COMPARE"))
+        return QStringLiteral("not compared in this run");
+    if (!s.started) {
+        s.started = true;
+        QThreadPool::globalInstance()->start([] {
+            const QString line = QString::fromStdString(dev::compareWith1x().oneLine());
+            CompareState &st = compareState();
+            std::lock_guard<std::mutex> g2(st.m);
+            st.line = line;
+            st.done = true;
+        });
+    }
+    return s.done ? s.line : QStringLiteral("comparing … (Help → Compare with 1.x shows the details)");
+}
+
 QString g6(double x) {
     return QString::number(x, 'g', 6);
 }
@@ -172,7 +206,7 @@ MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(
     connect(liveTimer_, &QTimer::timeout, this, &MainWindow::refreshLive);
     liveTimer_->start();
 
-    compareLine_ = QString::fromStdString(dev::compareWith1x().oneLine());   // (a few ms)
+    compareLine_ = compareLineNow();                // (in the background; refreshLive takes the result)
     buildMenus();
     fillPresets();
     connect(presets_, &QComboBox::activated, this, [this](int index) {
@@ -349,8 +383,10 @@ QWidget *MainWindow::buildLayerControls(QWidget *parent) {
     showPhi_ = new QCheckBox(QStringLiteral("Equipotential lines (φ)"), box);
     showSpeed_ = new QCheckBox(QStringLiteral("Speed |V| (color bands)"), box);
     showCp_ = new QCheckBox(QStringLiteral("Pressure coefficient Cp (color bands)"), box);
-    for (QCheckBox *c : {showPhi_, showSpeed_, showCp_})
+    showBodies_ = new QCheckBox(QStringLiteral("Solid bodies (filled)"), box);
+    for (QCheckBox *c : {showPhi_, showSpeed_, showCp_, showBodies_})
         lay->addWidget(c);
+    connect(showBodies_, &QCheckBox::toggled, plot_, &plot::PlotWidget::setBodiesShown);
     connect(showPhi_, &QCheckBox::toggled, plot_, &plot::PlotWidget::setEquipotentialsShown);
     auto mapChanged = [this](QCheckBox *on) {
         if (on->isChecked())                       // (one map at a time, as 1.x)
@@ -365,8 +401,9 @@ QWidget *MainWindow::buildLayerControls(QWidget *parent) {
 }
 
 void MainWindow::setFieldLayers(bool streamlines, bool equipotentials, plot::MapKind map, bool stagnation,
-                                bool dividing, bool arrows) {
+                                bool dividing, bool arrows, bool bodies) {
     showLines_->setChecked(streamlines);
+    showBodies_->setChecked(bodies);
     arrows_->setChecked(arrows);
     showStagnation_->setChecked(stagnation);
     showDividing_->setChecked(dividing);
@@ -413,6 +450,7 @@ WindowState MainWindow::state() const {
     s.equipotentials = showPhi_->isChecked();
     s.stagnation = showStagnation_->isChecked();
     s.dividing = showDividing_->isChecked();
+    s.bodies = showBodies_->isChecked();
     s.map = int(plot_->map());
     s.maximized = isMaximized();
     s.geometry = geometry();
@@ -436,6 +474,7 @@ void MainWindow::restoreState(const WindowState &s) {
     showPhi_->setChecked(s.equipotentials);
     showStagnation_->setChecked(s.stagnation);
     showDividing_->setChecked(s.dividing);
+    showBodies_->setChecked(s.bodies);
     showSpeed_->setChecked(s.map == int(plot::MapKind::Speed));
     showCp_->setChecked(s.map == int(plot::MapKind::Cp));
     const int idx = presets_->findData(QFileInfo(s.scenePath).canonicalFilePath());
@@ -523,8 +562,16 @@ void MainWindow::buildMenus() {
     QMenu *help = bar->addMenu(QStringLiteral("Help"));
     QAction *compare = help->addAction(QStringLiteral("Compare with 1.x…"));
     connect(compare, &QAction::triggered, this, [this] {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
         const dev::Report r = dev::compareWith1x();
+        QApplication::restoreOverrideCursor();
         compareLine_ = QString::fromStdString(r.oneLine());
+        {
+            CompareState &st = compareState();
+            std::lock_guard<std::mutex> g(st.m);
+            st.started = st.done = true;                    // (the card keeps this run's result)
+            st.line = compareLine_;
+        }
         info_->setText(infoText());
         QMessageBox box(this);
         box.setWindowTitle(QStringLiteral("Compare with 1.x"));
@@ -744,6 +791,10 @@ QString MainWindow::liveText() const {
 void MainWindow::refreshLive() {
     if (theme_)
         live_->setText(liveText());
+    if (const QString line = compareLineNow(); line != compareLine_ && theme_) {
+        compareLine_ = line;
+        info_->setText(infoText());
+    }
 }
 
 void MainWindow::colourTitleBar() {

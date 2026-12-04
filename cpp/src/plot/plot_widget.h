@@ -12,6 +12,7 @@
 
 #include "physics/field.h"
 #include "physics/stagnation.h"
+#include "plot/body_shapes.h"
 #include "plot/field_render.h"
 #include "plot/frame_meter.h"
 #include "plot/stream_field.h"
@@ -21,6 +22,7 @@
 #include <QFont>
 #include <QOpenGLExtraFunctions>
 #include <QOpenGLWidget>
+#include <QPainterPath>
 #include <QPointF>
 #include <QThreadPool>
 
@@ -114,7 +116,12 @@ public:
     const physics::FlowFeatures &features() const;    // the view's (empty: none yet)
     std::optional<int> selectedStagnation() const { return selected_; }
     void selectStagnation(std::optional<int> index);
-    bool featuresPending() const { return computing_ || featuresStale(); }
+    bool featuresPending() const { return computing_ || featuresStale() || bodiesMissing() >= 0; }
+    // Solid bodies (V2-10; 1.x "Solid bodies (filled)", off by default): the bodies' inside filled and hatched, their
+    // edge along the surfaces; worked out with the stagnation points for the same regions
+    void setBodiesShown(bool on);
+    bool bodiesShown() const { return showBodies_; }
+    const BodyShapes *bodies() const;          // the view's level's (nullptr: not worked out)
     FieldStyle fieldStyle() const;             // the theme's colours of the per-pixel layers
 
     // the GPU against the CPU (Help → Check the GPU against the CPU): the current view's streamlines drawn by the
@@ -185,6 +192,10 @@ private:
     void drawLegend(QPainter &p);
     void drawDividing(QPainter &p);
     void drawStagnation(QPainter &p);
+    void drawBodies(QPainter &p);
+    struct FeatureLevel;
+    // the levels drawn and where (drawOrder; each clipped to where none before it reaches); only those `use` takes
+    std::vector<std::pair<int, QPainterPath>> levelClips(const std::function<bool(const FeatureLevel &)> &use) const;
     bool featuresStale() const;
     void requestFeatures();                    // (the background job; one at a time, the newest view wins)
     std::optional<int> pickStagnation(QPointF widgetPos) const;
@@ -260,12 +271,17 @@ private:
         double scale = 0.0;
         std::vector<std::vector<physics::cplx>> tangents;   // per dividing line and point: the flow's direction (0: none)
         bool context = false;                  // the whole scene's at the Fit scale (kept for the whole scene)
+        double upp = 0.0;                      // units per pixel of its view (the bodies' cells, V2-10)
+        std::shared_ptr<const BodyShapes> bodies;   // the Solid bodies of its region (worked out when shown)
         long serial = 0;                       // (newer: larger)
     };
     std::vector<FeatureLevel> levels_;
     int current_ = -1;                         // the level of the view (its points are picked; features())
     long levelSerial_ = 0;
     bool computing_ = false, contextTried_ = false;
+    bool showBodies_ = false;
+    std::shared_ptr<const physics::BodyMap> hint_;   // the whole scene's coarse body map (1.x scene_map)
+    int bodiesMissing() const;                 // a level whose bodies are wanted now (the view's, then the scene's)
     int sceneGeneration_ = 0;
     std::optional<int> selected_;              // in the current level's points
     std::optional<physics::cplx> selectedZ_;   // (the same point in the other levels)
