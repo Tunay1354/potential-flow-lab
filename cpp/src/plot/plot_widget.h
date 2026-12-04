@@ -104,12 +104,14 @@ public:
     FieldLayers fieldLayers() const { return {showStreamlines_, showPhi_, map_}; }
     // stagnation points (⊗) and the dividing streamlines through them (V2-08): worked out in the background for 3 × the
     // view (again when the view leaves it or zooms in 2.5 ×); a click on a point selects it (its coordinates, its
-    // dividing streamlines), "all dividing streamlines" shows every point's
+    // dividing streamlines), "all dividing streamlines" shows every point's. The results are kept (the whole scene's at
+    // the Fit scale + the newest few): where the view's own one does not reach yet (a fast pan / zoom out), the others
+    // are drawn meanwhile (V2-08a)
     void setStagnationShown(bool on);
     bool stagnationShown() const { return showStagnation_; }
     void setAllDividingShown(bool on);
     bool allDividingShown() const { return showAllDividing_; }
-    const physics::FlowFeatures &features() const { return features_; }
+    const physics::FlowFeatures &features() const;    // the view's (empty: none yet)
     std::optional<int> selectedStagnation() const { return selected_; }
     void selectStagnation(std::optional<int> index);
     bool featuresPending() const { return computing_ || featuresStale(); }
@@ -186,6 +188,8 @@ private:
     bool featuresStale() const;
     void requestFeatures();                    // (the background job; one at a time, the newest view wins)
     std::optional<int> pickStagnation(QPointF widgetPos) const;
+    std::vector<int> drawOrder() const;       // the levels drawn: the view's, then the others where it does not reach
+    static bool inRegion(const physics::Box &b, physics::cplx z);
     void refreshBands();                       // the map's bands for the current view (when it settles)
     void readStreamTimer();
     void drawElements(QPainter &p);
@@ -251,13 +255,22 @@ private:
     enum class Drag { None, Pan, Zoom };
     // stagnation points (V2-08)
     bool showStagnation_ = true, showAllDividing_ = false;
-    physics::FlowFeatures features_;           // of featuresRegion_ at featuresScale_ (empty: none yet)
-    bool haveFeatures_ = false, computing_ = false;
-    double featuresScale_ = 0.0;
-    std::optional<physics::FlowFeatures> context_;   // the whole scene's (bodies reaching beyond the region)
-    bool contextDone_ = false;
+    struct FeatureLevel {
+        physics::FlowFeatures f;               // of f.region at `scale`
+        double scale = 0.0;
+        std::vector<std::vector<physics::cplx>> tangents;   // per dividing line and point: the flow's direction (0: none)
+        bool context = false;                  // the whole scene's at the Fit scale (kept for the whole scene)
+        long serial = 0;                       // (newer: larger)
+    };
+    std::vector<FeatureLevel> levels_;
+    int current_ = -1;                         // the level of the view (its points are picked; features())
+    long levelSerial_ = 0;
+    bool computing_ = false, contextTried_ = false;
     int sceneGeneration_ = 0;
-    std::optional<int> selected_;
+    std::optional<int> selected_;              // in the current level's points
+    std::optional<physics::cplx> selectedZ_;   // (the same point in the other levels)
+    void chooseLevel(int otherwise);           // the current level for the view, else `otherwise` (the selection follows)
+    void addLevel(FeatureLevel level);
     QThreadPool pool_;                         // (one job at a time; waits for it when the plot goes)
     Drag drag_ = Drag::None;
     QPointF last_, pressPos_;

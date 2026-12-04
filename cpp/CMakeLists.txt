@@ -32,6 +32,8 @@ add_library(flowy_physics STATIC
     src/physics/stagnation.h src/physics/stagnation.cpp
 )
 target_include_directories(flowy_physics PUBLIC src)
+find_package(Threads REQUIRED)
+target_link_libraries(flowy_physics PUBLIC Threads::Threads)   # (Tracer::freeTrace: every core)
 
 # ---------------------------------------------------------------------------------------------- model (no Qt)
 add_library(flowy_model STATIC

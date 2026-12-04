@@ -354,6 +354,51 @@ private slots:
         QCOMPARE(int(w.features().points.size()), 1);
     }
 
+    void dividingLinesFromOutsideTheView() {
+        // V2-08a (his screenshots, 09_source_near_wall / 02_source_in_corner): zoomed in where the dividing streamline
+        // runs but its stagnation point (on the wall) is outside the searched region, the line is still there (the
+        // whole scene's points, also without a free stream); a zoom out beyond the region draws the other levels'
+        // lines at once while the view's own are worked out
+        PlotWidget w;
+        w.resize(1000, 600);
+        const Theme &t = Theme::light();
+        w.applyTheme(t);
+        w.setAllDividingShown(true);
+        w.setElements({make(ElementType::Wall, {{"xw", 0.0}, {"yw", 0.0}, {"theta_w", 0.0}, {"side", 0}}),
+                       make(ElementType::Source, {{"m", 2.0}, {"x0", 0.0}, {"y0", 1.0}})});
+        w.setView({-0.25, 0.25, 0.80, 1.03});
+        QTRY_VERIFY_WITH_TIMEOUT(!w.featuresPending(), 20000);
+        const physics::FlowFeatures &f = w.features();
+        QVERIFY(f.region.y0 > 0.0);                                   // the wall's point is outside the region …
+        int along = 0;                                                // … its line x = 0 runs through the view
+        for (const auto &ln : f.dividing)
+            for (const auto &z : ln)
+                along += std::abs(z.real()) < 1e-6 && z.imag() > 0.8 && z.imag() < 0.99 ? 1 : 0;
+        QVERIFY2(along > 10, qPrintable(QString::number(along)));
+        auto ink = [&]() {
+            QImage img(w.size(), QImage::Format_ARGB32_Premultiplied);
+            img.fill(t.color("plot_bg"));
+            {
+                QPainter p(&img);
+                w.prepareFrame();
+                w.paintOverlay(p);
+            }
+            int n = 0;
+            for (int y = 0; y < img.height(); ++y)
+                for (int x = 0; x < img.width(); ++x)
+                    n += img.pixelColor(x, y) == t.color("dividing_streamline") ? 1 : 0;
+            return n;
+        };
+        QVERIFY(ink() > 200);
+        // much deeper, then back out 8 ×: not worked out for this view yet, drawn from the levels already there
+        w.setView({-0.01, 0.01, 0.90, 0.91});
+        QTRY_VERIFY_WITH_TIMEOUT(!w.featuresPending(), 20000);
+        w.setView({-0.08, 0.08, 0.86, 0.94});
+        QVERIFY(w.featuresPending());
+        QVERIFY2(ink() > 200, "nothing drawn while the view's own lines are worked out");
+        QTRY_VERIFY_WITH_TIMEOUT(!w.featuresPending(), 20000);
+    }
+
     void presetsOpenOnThePlot() {
         // every preset: elements on the plot, its saved view (or Fit) shown, limits round it
         const QDir root(QString::fromUtf8(dev::repoDir().c_str()) + QStringLiteral("/presets"));

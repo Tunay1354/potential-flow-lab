@@ -1,9 +1,11 @@
 #include "physics/tracer.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <thread>
 
 namespace flowy::physics {
 
@@ -139,10 +141,20 @@ std::vector<Trace> Tracer::freeTrace(const std::vector<cplx> &seeds, double sign
     if (slowest && *slowest < vmin)
         vmin = *slowest;
     const long nMax = long(4.0 * (box.width() + box.height()) / h) + 1;
-    std::vector<Trace> out;
-    out.reserve(seeds.size());
-    for (const cplx &s : seeds)
-        out.push_back(one(s, sign, box, vmin, nMax));
+    // every seed alone (nothing shared but read-only data): on all cores, the same lines as one after another
+    std::vector<Trace> out(seeds.size());
+    const size_t threads = std::min<size_t>(seeds.size(), std::max(1u, std::thread::hardware_concurrency()));
+    std::atomic<size_t> next{0};
+    auto work = [&]() {
+        for (size_t k; (k = next.fetch_add(1)) < seeds.size();)
+            out[k] = one(seeds[k], sign, box, vmin, nMax);
+    };
+    std::vector<std::thread> pool;
+    for (size_t t = 1; t < threads; ++t)
+        pool.emplace_back(work);
+    work();
+    for (std::thread &t : pool)
+        t.join();
     return out;
 }
 

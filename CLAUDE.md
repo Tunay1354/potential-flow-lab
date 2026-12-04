@@ -98,6 +98,13 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > clouds → one point; the compare merges 1.x's list the same way). The plot computes them on `pool_` (1 thread,
 > generation number per scene, result via a queued invokeMethod), draws polylines + ⊗ + box in `paintOverlay`; click
 > (< 6 px) selects (`pickStagnation`).
+> **V2-08a notes:** the plot keeps feature LEVELS (`PlotWidget::levels_`: the whole scene's context — 3 × the Fit view ∪
+> bodiesBox at the Fit scale, made FIRST for every scene, also without a free stream: 1.x had it only with bodies, so a
+> wall point's line vanished zoomed in — plus the newest 8). `current_` = the level fit for the view (region ⊇ view,
+> scale ≤ 2.5 × view; picked points, `features()`); `drawOrder` draws it first, then the others (finest first, scale ≤
+> 64 × view) clipped to where nothing before reached: no gaps on a fast pan / zoom out. Lines are cubic Hermite pieces
+> with the flow's direction at every traced point (`FeatureLevel::tangents`, made in the job). `Tracer::freeTrace` runs
+> its seeds on every core (bit-identical lines).
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

@@ -161,11 +161,11 @@ void PlotWidget::setElements(const physics::Scene &elements) {
     refreshBands();
     // the stagnation points belong to the old scene: gone until the new ones are worked out
     ++sceneGeneration_;
-    features_ = {};
-    haveFeatures_ = false;
-    context_.reset();
-    contextDone_ = false;
+    levels_.clear();
+    current_ = -1;
+    contextTried_ = false;
     selected_.reset();
+    selectedZ_.reset();
     requestFeatures();
     update();
 }
@@ -928,6 +928,8 @@ void PlotWidget::drawLegend(QPainter &p) {
 // scale, searched again when the view leaves that region or is zoomed in 2.5 ×; the whole scene's once, as context)
 namespace {
 constexpr double FEATURES_ZOOM = 2.5;
+constexpr int FEATURE_LEVELS = 8;               // kept besides the whole scene's (the newest)
+constexpr double FALLBACK_SCALE = 64.0;         // a level drawn for a view down to 1/64 of its scale (Hermite curves)
 
 physics::Box viewBox(const Rect &r) { return physics::Box{r.x0, r.x1, r.y0, r.y1}; }
 
@@ -950,8 +952,10 @@ QString fixed4(double x) {                      // 1.x f"{round(x, 4) + 0.0:.4f}
 
 void PlotWidget::setStagnationShown(bool on) {
     showStagnation_ = on;
-    if (!on)
+    if (!on) {
         selected_.reset();
+        selectedZ_.reset();
+    }
     update();
 }
 
@@ -960,70 +964,152 @@ void PlotWidget::setAllDividingShown(bool on) {
     update();
 }
 
+const physics::FlowFeatures &PlotWidget::features() const {
+    static const physics::FlowFeatures none;
+    return current_ >= 0 ? levels_[size_t(current_)].f : none;
+}
+
 void PlotWidget::selectStagnation(std::optional<int> index) {
-    if (index && !(*index >= 0 && *index < int(features_.points.size())))
+    const physics::FlowFeatures &f = features();
+    if (index && !(*index >= 0 && *index < int(f.points.size())))
         index.reset();
     selected_ = index;
+    selectedZ_.reset();
+    if (index)
+        selectedZ_ = f.points[size_t(*index)].z;
     update();
+}
+
+namespace {
+// the level fit for a view: its region holds the view and its scale is at most FEATURES_ZOOM × the view's (−1: none);
+// of those, the one nearest the view's scale (then the newest)
+template <class Levels>
+int levelFor(const Levels &levels, const Rect &v) {
+    const double size = std::max(v.width(), v.height());
+    int best = -1;
+    double bestK = INFINITY;
+    for (size_t i = 0; i < levels.size(); ++i) {
+        const auto &l = levels[i];
+        if (!l.f.region.contains(viewBox(v)) || l.scale > FEATURES_ZOOM * size)
+            continue;
+        const double k = std::abs(std::log(l.scale / size));
+        if (k < bestK - 1e-9 || (k <= bestK + 1e-9 && best >= 0 && l.serial > levels[size_t(best)].serial)) {
+            bestK = k;
+            best = int(i);
+        }
+    }
+    return best;
+}
+
+bool samePoint(physics::cplx a, physics::cplx b) { return std::abs(a - b) <= 1e-9 * (1.0 + std::abs(b)); }
+}  // namespace
+
+bool PlotWidget::inRegion(const physics::Box &b, physics::cplx z) {
+    return b.x0 <= z.real() && z.real() <= b.x1 && b.y0 <= z.imag() && z.imag() <= b.y1;
+}
+
+void PlotWidget::chooseLevel(int otherwise) {
+    int now = levelFor(levels_, view_.shown());
+    if (now < 0)                         // (none fits yet: the one before stays, as the newest result did in V2-08)
+        now = otherwise;
+    if (now == current_)
+        return;
+    current_ = now;
+    // the selection stays on the same point (gone when this level does not have it)
+    selected_.reset();
+    if (selectedZ_ && current_ >= 0) {
+        const auto &pts = levels_[size_t(current_)].f.points;
+        for (size_t k = 0; k < pts.size(); ++k)
+            if (samePoint(pts[k].z, *selectedZ_))
+                selected_ = int(k);
+    }
+    if (!selected_ && current_ >= 0)
+        selectedZ_.reset();
+}
+
+void PlotWidget::addLevel(FeatureLevel level) {
+    level.serial = ++levelSerial_;
+    levels_.push_back(std::move(level));
+    // the oldest go first (never the whole scene's)
+    while (true) {
+        int plain = 0, oldest = -1;
+        for (size_t i = 0; i < levels_.size(); ++i)
+            if (!levels_[i].context) {
+                ++plain;
+                if (oldest < 0 || levels_[i].serial < levels_[size_t(oldest)].serial)
+                    oldest = int(i);
+            }
+        if (plain <= FEATURE_LEVELS)
+            break;
+        levels_.erase(levels_.begin() + oldest);
+    }
+    current_ = -1;                       // (indices moved: chosen again; the selection follows its point)
+    chooseLevel(int(levels_.size()) - 1);
 }
 
 bool PlotWidget::featuresStale() const {
     if (elements_.empty())
         return false;
-    if (!haveFeatures_)
-        return true;
-    const Rect v = view_.shown();
-    if (!features_.region.contains(viewBox(v)))
-        return true;
-    return std::max(v.width(), v.height()) < featuresScale_ / FEATURES_ZOOM;
+    return !contextTried_ || levelFor(levels_, view_.shown()) < 0;
 }
 
 void PlotWidget::requestFeatures() {
+    chooseLevel(current_);
     if (computing_ || !featuresStale())
         return;
-    const Rect v = view_.shown();
-    const double W = v.width(), H = v.height();
-    const physics::Box region{v.x0 - W, v.x1 + W, v.y0 - H, v.y1 + H};
-    const double scale = std::max(W, H);
+    // the whole scene: 3 × the Fit view at its scale, and every body (they reach beyond any view) — worked out first,
+    // once per scene; then the view's, which takes from it the dividing streamlines of the points outside its region
+    View fit = view_;
+    fit.setTarget(fitRange(elements_));
+    const Rect fr = fit.shown();
+    const physics::Box fitBox{fr.x0 - fr.width(), fr.x1 + fr.width(), fr.y0 - fr.height(), fr.y1 + fr.height()};
+    const physics::Box ctxBox = physics::boxUnion(fitBox, physics::bodiesBox(physics::activeElements(elements_)));
+    const bool makeContext = !contextTried_;
+    physics::Box region = ctxBox;
+    double scale = std::max({fr.width(), fr.height(), ctxBox.size() / 3.0});
+    std::optional<physics::FlowFeatures> context;
+    if (!makeContext) {
+        const Rect v = view_.shown();
+        const double W = v.width(), H = v.height();
+        region = physics::Box{v.x0 - W, v.x1 + W, v.y0 - H, v.y1 + H};
+        scale = std::max(W, H);
+        if (!region.contains(ctxBox))
+            for (const FeatureLevel &l : levels_)
+                if (l.context)
+                    context = l.f;
+    }
     computing_ = true;
     const int generation = sceneGeneration_;
     const physics::Scene scene = elements_;
-    std::optional<physics::FlowFeatures> context = context_;
-    const bool contextDone = contextDone_;
-    pool_.start([this, scene, region, scale, generation, context, contextDone]() mutable {
-        // the bodies reach beyond the searched region: the whole scene's features too (once, at its own scale)
-        const auto box = physics::bodiesBox(physics::activeElements(scene));
-        bool madeContext = false;
-        if (!contextDone && box && !region.contains(*box)) {
-            context = physics::flowFeatures(scene, *box, true, box->size());
-            madeContext = true;
+    pool_.start([this, scene, region, scale, generation, context, makeContext]() {
+        FeatureLevel level;
+        level.f = makeContext ? physics::flowFeatures(scene, region, true, scale)
+                              : physics::featuresWithContext(scene, region, scale, context);
+        level.scale = scale;
+        level.context = makeContext;
+        // the flow's direction at every point of the lines: drawn as cubic curves through them (smooth at any zoom)
+        const physics::ImageSystem sys = physics::buildImageSystem(physics::activeElements(scene));
+        for (const std::vector<physics::cplx> &ln : level.f.dividing) {
+            std::vector<physics::cplx> t(ln.size());
+            for (size_t k = 0; k < ln.size(); ++k) {
+                const physics::cplx u = std::conj(physics::complexVelocity(sys, ln[k]));
+                const double a = std::abs(u);
+                if (std::isfinite(a) && a > 0)
+                    t[k] = u / a;
+            }
+            level.tangents.push_back(std::move(t));
         }
-        physics::FlowFeatures f =
-            physics::featuresWithContext(scene, region, scale, box && !region.contains(*box) ? context : std::nullopt);
         QMetaObject::invokeMethod(
             this,
-            [this, f = std::move(f), scale, generation, context, madeContext]() mutable {
+            [this, level = std::move(level), generation, makeContext]() mutable {
                 computing_ = false;
                 if (generation != sceneGeneration_) {          // (the scene changed meanwhile: not this one's)
                     requestFeatures();
                     return;
                 }
-                if (madeContext) {
-                    context_ = context;
-                    contextDone_ = true;
-                }
-                // the selection stays on the same point
-                std::optional<cplx> was;
-                if (selected_ && *selected_ < int(features_.points.size()))
-                    was = features_.points[size_t(*selected_)].z;
-                features_ = std::move(f);
-                featuresScale_ = scale;
-                haveFeatures_ = true;
-                selected_.reset();
-                if (was)
-                    for (size_t k = 0; k < features_.points.size(); ++k)
-                        if (std::abs(features_.points[k].z - *was) <= 1e-9 * (1.0 + std::abs(*was)))
-                            selected_ = int(k);
+                if (makeContext)
+                    contextTried_ = true;
+                addLevel(std::move(level));
                 update();
                 requestFeatures();                             // (the view may have moved on meanwhile)
             },
@@ -1037,8 +1123,9 @@ std::optional<int> PlotWidget::pickStagnation(QPointF pos) const {
     const double r = layoutValue("pick_radius_px");
     std::optional<int> best;
     double bestD = r;
-    for (size_t k = 0; k < features_.points.size(); ++k) {
-        const physics::StagnationPoint &p = features_.points[k];
+    const physics::FlowFeatures &f = features();
+    for (size_t k = 0; k < f.points.size(); ++k) {
+        const physics::StagnationPoint &p = f.points[k];
         if (p.kind == physics::StagnationKind::Vertex)
             continue;
         const QPointF q = toWidget(p.z);
@@ -1051,36 +1138,106 @@ std::optional<int> PlotWidget::pickStagnation(QPointF pos) const {
     return best;
 }
 
+std::vector<int> PlotWidget::drawOrder() const {
+    // the view's level first (at rest it holds the whole view: drawn alone, as always); then, where it does not reach
+    // (a fast pan / zoom out: its new one is still being worked out), the others, the finest first
+    const Rect v = view_.shown();
+    const double size = std::max(v.width(), v.height());
+    std::vector<int> rest;
+    for (size_t i = 0; i < levels_.size(); ++i)
+        if (int(i) != current_ && levels_[i].scale <= FALLBACK_SCALE * size)
+            rest.push_back(int(i));
+    std::sort(rest.begin(), rest.end(), [this](int a, int b) {
+        const FeatureLevel &la = levels_[size_t(a)], &lb = levels_[size_t(b)];
+        return la.scale != lb.scale ? la.scale < lb.scale : la.serial > lb.serial;
+    });
+    std::vector<int> order;
+    if (current_ >= 0)
+        order.push_back(current_);
+    order.insert(order.end(), rest.begin(), rest.end());
+    return order;
+}
+
 void PlotWidget::drawDividing(QPainter &p) {
-    if (features_.dividing.empty())
+    if (levels_.empty())
         return;
-    QPainterPath path;
-    for (size_t i = 0; i < features_.dividing.size(); ++i) {
-        const int owner = features_.owners[i];
-        // the vertex of a sector flow is not marked: its dividing lines are the walls themselves (1.x)
-        if (features_.points[size_t(owner)].kind == physics::StagnationKind::Vertex)
-            continue;
-        if (!showAllDividing_ && !(selected_ && *selected_ == owner && showStagnation_))
-            continue;
-        const std::vector<cplx> &ln = features_.dividing[i];
-        path.moveTo(toWidget(ln.front()));
-        for (size_t k = 1; k < ln.size(); ++k)
-            path.lineTo(toWidget(ln[k]));
-    }
-    if (path.isEmpty())
-        return;
+    const Rect v = view_.shown();
+    // (segments far outside the view are left out: no huge pixel coordinates)
+    const double mx = 0.05 * v.width(), my = 0.05 * v.height();
+    const physics::Box near{v.x0 - mx, v.x1 + mx, v.y0 - my, v.y1 + my};
     p.save();
-    p.setClipRect(data_);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setPen(QPen(theme_->color("dividing_streamline"), layoutValue("dividing_streamline_width"), Qt::SolidLine,
                   Qt::RoundCap, Qt::RoundJoin));
     p.setBrush(Qt::NoBrush);
-    p.drawPath(path);
+    QPainterPath covered, plotArea;
+    plotArea.addRect(data_);
+    for (int li : drawOrder()) {
+        const FeatureLevel &l = levels_[size_t(li)];
+        const physics::Box r{std::max(l.f.region.x0, near.x0), std::min(l.f.region.x1, near.x1),
+                             std::max(l.f.region.y0, near.y0), std::min(l.f.region.y1, near.y1)};
+        if (!(r.x0 < r.x1 && r.y0 < r.y1))
+            continue;
+        QPainterPath area;
+        area.addRect(QRectF(toWidget({r.x0, r.y1}), toWidget({r.x1, r.y0})).normalized());
+        const QPainterPath clip = area.subtracted(covered).intersected(plotArea);
+        covered = covered.united(area);
+        if (clip.isEmpty())
+            continue;
+        QPainterPath path;
+        for (size_t i = 0; i < l.f.dividing.size(); ++i) {
+            const physics::StagnationPoint &owner = l.f.points[size_t(l.f.owners[i])];
+            // the vertex of a sector flow is not marked: its dividing lines are the walls themselves (1.x)
+            if (owner.kind == physics::StagnationKind::Vertex)
+                continue;
+            if (!showAllDividing_
+                && !(showStagnation_ && selectedZ_
+                     && std::abs(owner.z - *selectedZ_) <= std::max(1e-9 * (1.0 + std::abs(*selectedZ_)), 1e-4 * l.scale)))
+                continue;
+            // cubic pieces through the traced points with the flow's own direction at them (a line traced for a
+            // coarser view stays smooth when zoomed in)
+            const std::vector<cplx> &ln = l.f.dividing[i];
+            const std::vector<cplx> &tan = l.tangents[i];
+            bool penDown = false;
+            for (size_t k = 0; k + 1 < ln.size(); ++k) {
+                const cplx a = ln[k], b = ln[k + 1], c = b - a;
+                const double len = std::abs(c);
+                if (!(len > 0))
+                    continue;
+                auto along = [&](size_t j) {
+                    cplx t = j < tan.size() ? tan[j] : cplx(0, 0);
+                    double cosA = (t * std::conj(c)).real() / len;
+                    if (cosA < 0) {
+                        t = -t;
+                        cosA = -cosA;
+                    }
+                    return cosA > 0.5 ? t : c / len;          // (no direction, or far from the chord's: straight)
+                };
+                const cplx c1 = a + along(k) * (len / 3.0), c2 = b - along(k + 1) * (len / 3.0);
+                const double x0 = std::min({a.real(), b.real(), c1.real(), c2.real()});
+                const double x1 = std::max({a.real(), b.real(), c1.real(), c2.real()});
+                const double y0 = std::min({a.imag(), b.imag(), c1.imag(), c2.imag()});
+                const double y1 = std::max({a.imag(), b.imag(), c1.imag(), c2.imag()});
+                if (x1 < r.x0 || x0 > r.x1 || y1 < r.y0 || y0 > r.y1) {
+                    penDown = false;
+                    continue;
+                }
+                if (!penDown)
+                    path.moveTo(toWidget(a));
+                path.cubicTo(toWidget(c1), toWidget(c2), toWidget(b));
+                penDown = true;
+            }
+        }
+        if (path.isEmpty())
+            continue;
+        p.setClipPath(clip);
+        p.drawPath(path);
+    }
     p.restore();
 }
 
 void PlotWidget::drawStagnation(QPainter &p) {
-    if (!showStagnation_ || features_.points.empty())
+    if (!showStagnation_ || levels_.empty())
         return;
     p.save();
     p.setClipRect(data_);
@@ -1088,9 +1245,10 @@ void PlotWidget::drawStagnation(QPainter &p) {
     const MarkerStyle &style = markerStyle("stagnation");
     const double size = style.size;
     const QColor ink = theme_->color("stagnation");
+    const physics::FlowFeatures &f = features();
     // the glow of the selected point: a few wide, semi-transparent dots under it (1.x glow_dots)
     if (selected_) {
-        const QPointF c = toWidget(features_.points[size_t(*selected_)].z);
+        const QPointF c = toWidget(f.points[size_t(*selected_)].z);
         p.setPen(Qt::NoPen);
         for (int i = 0;; ++i) {
             const QString k0 = QStringLiteral("selection_glow.%1.0").arg(i);
@@ -1108,23 +1266,31 @@ void PlotWidget::drawStagnation(QPainter &p) {
     const QPainterPath shape = stagnationSymbol();
     p.setPen(QPen(ink, 2.0));
     p.setBrush(theme_->color("plot_bg"));
-    for (const physics::StagnationPoint &pt : features_.points) {
-        if (pt.kind == physics::StagnationKind::Vertex)
-            continue;
-        const QPointF c = toWidget(pt.z);
-        if (!data_.adjusted(-size, -size, size, size).contains(c))
-            continue;
-        QTransform t;
-        t.translate(c.x(), c.y());
-        t.scale(size, size);
-        p.drawPath(t.map(shape));
+    // each level's points inside its region, where no level before it (drawOrder) reaches
+    std::vector<physics::Box> before;
+    for (int li : drawOrder()) {
+        const FeatureLevel &l = levels_[size_t(li)];
+        for (const physics::StagnationPoint &pt : l.f.points) {
+            if (pt.kind == physics::StagnationKind::Vertex || !inRegion(l.f.region, pt.z))
+                continue;
+            if (std::any_of(before.begin(), before.end(), [&](const physics::Box &b) { return inRegion(b, pt.z); }))
+                continue;
+            const QPointF c = toWidget(pt.z);
+            if (!data_.adjusted(-size, -size, size, size).contains(c))
+                continue;
+            QTransform t;
+            t.translate(c.x(), c.y());
+            t.scale(size, size);
+            p.drawPath(t.map(shape));
+        }
+        before.push_back(l.f.region);
     }
     p.restore();
     // the selected point's box: "Stagnation point (where)", x, y — up-right of it, or up-left when the nearest element
     // symbol lies to its right (not over the body)
     if (!selected_)
         return;
-    const physics::StagnationPoint &sp = features_.points[size_t(*selected_)];
+    const physics::StagnationPoint &sp = f.points[size_t(*selected_)];
     const QPointF c = toWidget(sp.z);
     if (!data_.contains(c))
         return;
