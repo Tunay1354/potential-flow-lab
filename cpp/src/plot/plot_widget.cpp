@@ -99,6 +99,7 @@ PlotWidget::PlotWidget(QWidget *parent) : QOpenGLWidget(parent) {
         sharpFrame_ = true;
         update();
     });
+    pool_.setMaxThreadCount(1);                // (the stagnation points: one background job at a time)
     bandsTimer_ = new QTimer(this);
     bandsTimer_->setSingleShot(true);
     bandsTimer_->setInterval(BANDS_SETTLE_MS);
@@ -158,6 +159,14 @@ void PlotWidget::setElements(const physics::Scene &elements) {
     sceneLimits_ = sceneZoomLimits(elements_);
     updateLimits();
     refreshBands();
+    // the stagnation points belong to the old scene: gone until the new ones are worked out
+    ++sceneGeneration_;
+    features_ = {};
+    haveFeatures_ = false;
+    context_.reset();
+    contextDone_ = false;
+    selected_.reset();
+    requestFeatures();
     update();
 }
 
@@ -185,6 +194,7 @@ double PlotWidget::zoomVsFit() const {
 
 void PlotWidget::changed() {
     update();
+    requestFeatures();
     if (map_ != MapKind::None)
         bandsTimer_->start();
     emit viewChanged();
@@ -402,7 +412,9 @@ void PlotWidget::paintOverlay(QPainter &p) {
         return;
     if (axes_[0].ticks.empty() && axes_[1].ticks.empty())
         prepareFrame();
+    drawDividing(p);
     drawElements(p);
+    drawStagnation(p);
     drawAxes(p, axes_[0], axes_[1]);
 }
 
@@ -795,6 +807,10 @@ void PlotWidget::mouseMoveEvent(QMouseEvent *e) {
 }
 
 void PlotWidget::mouseReleaseEvent(QMouseEvent *e) {
+    // a click (moved less than 6 px): select the stagnation point under it, or none (1.x: the beaver's rule too)
+    if (drag_ == Drag::Pan && e->button() == Qt::LeftButton
+        && std::hypot(e->position().x() - pressPos_.x(), e->position().y() - pressPos_.y()) <= 6.0)
+        selectStagnation(pickStagnation(e->position()));
     drag_ = Drag::None;
     e->accept();
 }
@@ -904,6 +920,253 @@ void PlotWidget::drawLegend(QPainter &p) {
         p.drawText(QRectF(x0 + bw + 7, y - 7, LEGEND_W - 10 - bw - 9, 14), Qt::AlignLeft | Qt::AlignVCenter,
                    legendLabel(edges[size_t(k)]));
     }
+    p.restore();
+}
+
+// ------------------------------------------------------------------------------------------------ stagnation points
+// (V2-08; 1.x app/canvas/stagnation_layer.py + physics/streamlines/cache.py: the features of 3 × the view at the view's
+// scale, searched again when the view leaves that region or is zoomed in 2.5 ×; the whole scene's once, as context)
+namespace {
+constexpr double FEATURES_ZOOM = 2.5;
+
+physics::Box viewBox(const Rect &r) { return physics::Box{r.x0, r.x1, r.y0, r.y1}; }
+
+QPainterPath stagnationSymbol() {               // a ring with a cross in it (⊗), unit size, centred
+    QPainterPath path;
+    path.addEllipse(QRectF(-0.5, -0.5, 1.0, 1.0));
+    const double a = 0.5 / std::sqrt(2.0);
+    path.moveTo(-a, -a);
+    path.lineTo(a, a);
+    path.moveTo(-a, a);
+    path.lineTo(a, -a);
+    return path;
+}
+
+QString fixed4(double x) {                      // 1.x f"{round(x, 4) + 0.0:.4f}" (no "−0.0000")
+    const double r = std::round(x * 1e4) / 1e4 + 0.0;
+    return QString::number(r == 0.0 ? 0.0 : r, 'f', 4);
+}
+}  // namespace
+
+void PlotWidget::setStagnationShown(bool on) {
+    showStagnation_ = on;
+    if (!on)
+        selected_.reset();
+    update();
+}
+
+void PlotWidget::setAllDividingShown(bool on) {
+    showAllDividing_ = on;
+    update();
+}
+
+void PlotWidget::selectStagnation(std::optional<int> index) {
+    if (index && !(*index >= 0 && *index < int(features_.points.size())))
+        index.reset();
+    selected_ = index;
+    update();
+}
+
+bool PlotWidget::featuresStale() const {
+    if (elements_.empty())
+        return false;
+    if (!haveFeatures_)
+        return true;
+    const Rect v = view_.shown();
+    if (!features_.region.contains(viewBox(v)))
+        return true;
+    return std::max(v.width(), v.height()) < featuresScale_ / FEATURES_ZOOM;
+}
+
+void PlotWidget::requestFeatures() {
+    if (computing_ || !featuresStale())
+        return;
+    const Rect v = view_.shown();
+    const double W = v.width(), H = v.height();
+    const physics::Box region{v.x0 - W, v.x1 + W, v.y0 - H, v.y1 + H};
+    const double scale = std::max(W, H);
+    computing_ = true;
+    const int generation = sceneGeneration_;
+    const physics::Scene scene = elements_;
+    std::optional<physics::FlowFeatures> context = context_;
+    const bool contextDone = contextDone_;
+    pool_.start([this, scene, region, scale, generation, context, contextDone]() mutable {
+        // the bodies reach beyond the searched region: the whole scene's features too (once, at its own scale)
+        const auto box = physics::bodiesBox(physics::activeElements(scene));
+        bool madeContext = false;
+        if (!contextDone && box && !region.contains(*box)) {
+            context = physics::flowFeatures(scene, *box, true, box->size());
+            madeContext = true;
+        }
+        physics::FlowFeatures f =
+            physics::featuresWithContext(scene, region, scale, box && !region.contains(*box) ? context : std::nullopt);
+        QMetaObject::invokeMethod(
+            this,
+            [this, f = std::move(f), scale, generation, context, madeContext]() mutable {
+                computing_ = false;
+                if (generation != sceneGeneration_) {          // (the scene changed meanwhile: not this one's)
+                    requestFeatures();
+                    return;
+                }
+                if (madeContext) {
+                    context_ = context;
+                    contextDone_ = true;
+                }
+                // the selection stays on the same point
+                std::optional<cplx> was;
+                if (selected_ && *selected_ < int(features_.points.size()))
+                    was = features_.points[size_t(*selected_)].z;
+                features_ = std::move(f);
+                featuresScale_ = scale;
+                haveFeatures_ = true;
+                selected_.reset();
+                if (was)
+                    for (size_t k = 0; k < features_.points.size(); ++k)
+                        if (std::abs(features_.points[k].z - *was) <= 1e-9 * (1.0 + std::abs(*was)))
+                            selected_ = int(k);
+                update();
+                requestFeatures();                             // (the view may have moved on meanwhile)
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+std::optional<int> PlotWidget::pickStagnation(QPointF pos) const {
+    if (!showStagnation_)
+        return std::nullopt;
+    const double r = layoutValue("pick_radius_px");
+    std::optional<int> best;
+    double bestD = r;
+    for (size_t k = 0; k < features_.points.size(); ++k) {
+        const physics::StagnationPoint &p = features_.points[k];
+        if (p.kind == physics::StagnationKind::Vertex)
+            continue;
+        const QPointF q = toWidget(p.z);
+        const double d = std::hypot(q.x() - pos.x(), q.y() - pos.y());
+        if (d <= bestD) {
+            bestD = d;
+            best = int(k);
+        }
+    }
+    return best;
+}
+
+void PlotWidget::drawDividing(QPainter &p) {
+    if (features_.dividing.empty())
+        return;
+    QPainterPath path;
+    for (size_t i = 0; i < features_.dividing.size(); ++i) {
+        const int owner = features_.owners[i];
+        // the vertex of a sector flow is not marked: its dividing lines are the walls themselves (1.x)
+        if (features_.points[size_t(owner)].kind == physics::StagnationKind::Vertex)
+            continue;
+        if (!showAllDividing_ && !(selected_ && *selected_ == owner && showStagnation_))
+            continue;
+        const std::vector<cplx> &ln = features_.dividing[i];
+        path.moveTo(toWidget(ln.front()));
+        for (size_t k = 1; k < ln.size(); ++k)
+            path.lineTo(toWidget(ln[k]));
+    }
+    if (path.isEmpty())
+        return;
+    p.save();
+    p.setClipRect(data_);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(QPen(theme_->color("dividing_streamline"), layoutValue("dividing_streamline_width"), Qt::SolidLine,
+                  Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(path);
+    p.restore();
+}
+
+void PlotWidget::drawStagnation(QPainter &p) {
+    if (!showStagnation_ || features_.points.empty())
+        return;
+    p.save();
+    p.setClipRect(data_);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const MarkerStyle &style = markerStyle("stagnation");
+    const double size = style.size;
+    const QColor ink = theme_->color("stagnation");
+    // the glow of the selected point: a few wide, semi-transparent dots under it (1.x glow_dots)
+    if (selected_) {
+        const QPointF c = toWidget(features_.points[size_t(*selected_)].z);
+        p.setPen(Qt::NoPen);
+        for (int i = 0;; ++i) {
+            const QString k0 = QStringLiteral("selection_glow.%1.0").arg(i);
+            if (!hasLayoutValue(k0.toLatin1().constData()))
+                break;
+            const double extra = layoutValue(k0.toLatin1().constData());
+            const double alpha = layoutValue(QStringLiteral("selection_glow.%1.1").arg(i).toLatin1().constData());
+            QColor g = ink;
+            g.setAlpha(int(alpha));
+            p.setBrush(g);
+            const double d = size + extra;
+            p.drawEllipse(c, 0.5 * d, 0.5 * d);
+        }
+    }
+    const QPainterPath shape = stagnationSymbol();
+    p.setPen(QPen(ink, 2.0));
+    p.setBrush(theme_->color("plot_bg"));
+    for (const physics::StagnationPoint &pt : features_.points) {
+        if (pt.kind == physics::StagnationKind::Vertex)
+            continue;
+        const QPointF c = toWidget(pt.z);
+        if (!data_.adjusted(-size, -size, size, size).contains(c))
+            continue;
+        QTransform t;
+        t.translate(c.x(), c.y());
+        t.scale(size, size);
+        p.drawPath(t.map(shape));
+    }
+    p.restore();
+    // the selected point's box: "Stagnation point (where)", x, y — up-right of it, or up-left when the nearest element
+    // symbol lies to its right (not over the body)
+    if (!selected_)
+        return;
+    const physics::StagnationPoint &sp = features_.points[size_t(*selected_)];
+    const QPointF c = toWidget(sp.z);
+    if (!data_.contains(c))
+        return;
+    bool left = false;
+    double nearest = INFINITY;
+    for (const Element &e : elements_)
+        if (e.enabled)
+            for (const cplx &m : physics::markerPoints(e))
+                if (std::abs(m - sp.z) < nearest) {
+                    nearest = std::abs(m - sp.z);
+                    left = m.real() > sp.z.real();
+                }
+    const QFont mono = makeFont("mono", 9.0);
+    QFont bold = mono;
+    bold.setBold(true);
+    const QFontMetricsF fm(mono), fb(bold);
+    const QString title = QStringLiteral("Stagnation point"), where = QStringLiteral(" (%1)").arg(
+                                                                  QLatin1String(physics::stagnationWhere(sp.kind)));
+    const QString xs = QStringLiteral("x = ") + fixed4(sp.z.real()), ys = QStringLiteral("y = ") + fixed4(sp.z.imag());
+    const double padX = 4, padY = 2, lineH = fm.lineSpacing();
+    const double w = std::max({fb.horizontalAdvance(title) + fm.horizontalAdvance(where), fm.horizontalAdvance(xs),
+                               fm.horizontalAdvance(ys)}) + 2 * padX + 2;
+    const double h = 3 * lineH + 2 * padY + 2;
+    const double off = layoutValue("stagnation_label_offset_px");
+    QRectF box(left ? c.x() - off - w : c.x() + off, c.y() - off - h, w, h);
+    p.save();
+    p.setPen(QPen(theme_->color("border"), 1));
+    p.setBrush(theme_->color("panel_bg"));
+    p.drawRect(box.adjusted(0.5, 0.5, -0.5, -0.5));
+    double y = box.top() + padY + 1 + fm.ascent();
+    const double x = box.left() + padX + 1;
+    p.setFont(bold);
+    p.setPen(theme_->color("text"));
+    p.drawText(QPointF(x, y), title);
+    p.setFont(mono);
+    p.setPen(theme_->color("text_muted"));
+    p.drawText(QPointF(x + fb.horizontalAdvance(title), y), where);
+    p.setPen(theme_->color("text"));
+    y += lineH;
+    p.drawText(QPointF(x, y), xs);
+    y += lineH;
+    p.drawText(QPointF(x, y), ys);
     p.restore();
 }
 

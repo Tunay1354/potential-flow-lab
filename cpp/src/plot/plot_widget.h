@@ -11,6 +11,7 @@
 #pragma once
 
 #include "physics/field.h"
+#include "physics/stagnation.h"
 #include "plot/field_render.h"
 #include "plot/frame_meter.h"
 #include "plot/stream_field.h"
@@ -21,6 +22,7 @@
 #include <QOpenGLExtraFunctions>
 #include <QOpenGLWidget>
 #include <QPointF>
+#include <QThreadPool>
 
 #include <functional>
 #include <memory>
@@ -100,6 +102,17 @@ public:
     MapKind map() const { return map_; }
     const MapBands &mapBands() const { return bands_; }   // the map's bands of the settled view (the legend's)
     FieldLayers fieldLayers() const { return {showStreamlines_, showPhi_, map_}; }
+    // stagnation points (⊗) and the dividing streamlines through them (V2-08): worked out in the background for 3 × the
+    // view (again when the view leaves it or zooms in 2.5 ×); a click on a point selects it (its coordinates, its
+    // dividing streamlines), "all dividing streamlines" shows every point's
+    void setStagnationShown(bool on);
+    bool stagnationShown() const { return showStagnation_; }
+    void setAllDividingShown(bool on);
+    bool allDividingShown() const { return showAllDividing_; }
+    const physics::FlowFeatures &features() const { return features_; }
+    std::optional<int> selectedStagnation() const { return selected_; }
+    void selectStagnation(std::optional<int> index);
+    bool featuresPending() const { return computing_ || featuresStale(); }
     FieldStyle fieldStyle() const;             // the theme's colours of the per-pixel layers
 
     // the GPU against the CPU (Help → Check the GPU against the CPU): the current view's streamlines drawn by the
@@ -168,6 +181,11 @@ private:
     void drawStreamlines();
     void drawOnCpu(QPainter &p);               // no OpenGL 3.3: the same picture from the shader's C++ twin
     void drawLegend(QPainter &p);
+    void drawDividing(QPainter &p);
+    void drawStagnation(QPainter &p);
+    bool featuresStale() const;
+    void requestFeatures();                    // (the background job; one at a time, the newest view wins)
+    std::optional<int> pickStagnation(QPointF widgetPos) const;
     void refreshBands();                       // the map's bands for the current view (when it settles)
     void readStreamTimer();
     void drawElements(QPainter &p);
@@ -231,6 +249,16 @@ private:
     std::function<void()> beforeFrame_;
 
     enum class Drag { None, Pan, Zoom };
+    // stagnation points (V2-08)
+    bool showStagnation_ = true, showAllDividing_ = false;
+    physics::FlowFeatures features_;           // of featuresRegion_ at featuresScale_ (empty: none yet)
+    bool haveFeatures_ = false, computing_ = false;
+    double featuresScale_ = 0.0;
+    std::optional<physics::FlowFeatures> context_;   // the whole scene's (bodies reaching beyond the region)
+    bool contextDone_ = false;
+    int sceneGeneration_ = 0;
+    std::optional<int> selected_;
+    QThreadPool pool_;                         // (one job at a time; waits for it when the plot goes)
     Drag drag_ = Drag::None;
     QPointF last_, pressPos_;
     std::optional<QPointF> mouse_;

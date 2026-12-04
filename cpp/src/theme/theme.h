@@ -57,6 +57,7 @@ private:
 
 double fontSize(const char *key);                         // FONT["…_pt"] of app/theme.py
 double layoutValue(const char *key);                      // LAYOUT[…] (numbers; inside tuples "a.0.1")
+bool hasLayoutValue(const char *key);
 const MarkerStyle &markerStyle(const char *key);          // MARKERS[key], or MARKERS["default"]
 QStringList fontFamilies(const char *kind);               // "families", "mono", "heading"
 

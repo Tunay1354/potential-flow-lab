@@ -319,13 +319,21 @@ QWidget *MainWindow::buildStreamControls(QWidget *parent) {
     return box;
 }
 
-// 1.x Plot settings → Layers (app/canvas/canvas.py LAYERS): the field layers; |V| and Cp bands are one or the other
+// 1.x Plot settings → Layers (app/canvas/canvas.py LAYERS, in its order); |V| and Cp bands are one or the other
 QWidget *MainWindow::buildLayerControls(QWidget *parent) {
     auto *box = new QWidget(parent);
     auto *lay = new QVBoxLayout(box);
     lay->setContentsMargins(0, 4, 0, 4);
     lay->setSpacing(3);
-    lay->addWidget(new QLabel(QStringLiteral("<b>FIELD LAYERS</b>"), box));
+    lay->addWidget(new QLabel(QStringLiteral("<b>LAYERS</b>"), box));
+    showDividing_ = new QCheckBox(QStringLiteral("All dividing streamlines"), box);
+    showStagnation_ = new QCheckBox(QStringLiteral("Stagnation points"), box);
+    showStagnation_->setChecked(true);
+    showDividing_->setToolTip(QStringLiteral("Those of a selected stagnation point (click it) are always shown"));
+    lay->addWidget(showDividing_);
+    lay->addWidget(showStagnation_);
+    connect(showDividing_, &QCheckBox::toggled, plot_, &plot::PlotWidget::setAllDividingShown);
+    connect(showStagnation_, &QCheckBox::toggled, plot_, &plot::PlotWidget::setStagnationShown);
     showPhi_ = new QCheckBox(QStringLiteral("Equipotential lines (φ)"), box);
     showSpeed_ = new QCheckBox(QStringLiteral("Speed |V| (color bands)"), box);
     showCp_ = new QCheckBox(QStringLiteral("Pressure coefficient Cp (color bands)"), box);
@@ -344,8 +352,11 @@ QWidget *MainWindow::buildLayerControls(QWidget *parent) {
     return box;
 }
 
-void MainWindow::setFieldLayers(bool streamlines, bool equipotentials, plot::MapKind map) {
+void MainWindow::setFieldLayers(bool streamlines, bool equipotentials, plot::MapKind map, bool stagnation,
+                                bool dividing) {
     showLines_->setChecked(streamlines);
+    showStagnation_->setChecked(stagnation);
+    showDividing_->setChecked(dividing);
     showPhi_->setChecked(equipotentials);
     showSpeed_->setChecked(map == plot::MapKind::Speed);
     showCp_->setChecked(map == plot::MapKind::Cp);
@@ -380,6 +391,8 @@ WindowState MainWindow::state() const {
     s.lineWidth = width_->value();
     s.streamlines = showLines_->isChecked();
     s.equipotentials = showPhi_->isChecked();
+    s.stagnation = showStagnation_->isChecked();
+    s.dividing = showDividing_->isChecked();
     s.map = int(plot_->map());
     s.maximized = isMaximized();
     s.geometry = geometry();
@@ -399,6 +412,8 @@ void MainWindow::restoreState(const WindowState &s) {
     width_->setValue(s.lineWidth);
     showLines_->setChecked(s.streamlines);
     showPhi_->setChecked(s.equipotentials);
+    showStagnation_->setChecked(s.stagnation);
+    showDividing_->setChecked(s.dividing);
     showSpeed_->setChecked(s.map == int(plot::MapKind::Speed));
     showCp_->setChecked(s.map == int(plot::MapKind::Cp));
     const int idx = presets_->findData(QFileInfo(s.scenePath).canonicalFilePath());

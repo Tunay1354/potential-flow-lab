@@ -91,6 +91,13 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > `lineCover`, map (value + dFdx/dFdy taken BEFORE `discard`), compose; `u_layers == 1 && u_map == 0` = the old exact
 > path. `plot/field_maps`: 1.x speed_bands / cp_bands bit-exact (numpy percentile / median / arange fill emulated;
 > golden v207_maps.json); bands recomputed 120 ms after the view settles. Theme colour lists → "map_speed.0" … keys.
+> **V2-08 notes (draft branch `v2-08-draft` until he confirms V2-07; then onto `v2`, branch deleted):** `physics/tracer`
+> (1.x free_trace / kernel.trace_batch), `physics/origin` (trace_origin, staged, openElements cached per scene behind a
+> mutex: called from a worker thread), `physics/stagnation` (find / flowFeatures / featuresWithContext) = 1.x exactly
+> (golden v208_stagnation.json: dividing lines 8.7e-12 of the view) except `mergeNoiseClusters` (triple-root noise
+> clouds → one point; the compare merges 1.x's list the same way). The plot computes them on `pool_` (1 thread,
+> generation number per scene, result via a queued invokeMethod), draws polylines + ⊗ + box in `paintOverlay`; click
+> (< 6 px) selects (`pickStagnation`).
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.
