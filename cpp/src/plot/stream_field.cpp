@@ -159,7 +159,9 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
     std::vector<double> speeds;
     const size_t stride = std::max<size_t>(1, (wet.size() + 299) / 300);
     for (size_t k = 0; k < wet.size(); k += stride) {
-        const double sp = std::abs(physics::complexVelocity(system, wet[k]));
+        // (the speeds of F itself, also for the φ frame: |i w| = |w|, and a sector's quarter turn lives only in its
+        // records — the turned system's sector would give a wrong speed. V2-07a: N must be the ψ frame's, exactly)
+        const double sp = std::abs(physics::complexVelocity(original, wet[k]));
         if (std::isfinite(sp))
             speeds.push_back(sp);
     }

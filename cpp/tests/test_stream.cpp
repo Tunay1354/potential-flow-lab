@@ -228,6 +228,15 @@ std::vector<Case> cases() {
     out.push_back({"source in a 90° corner · his view", corner90, {0.0138 - 0.0255, 0.0138 + 0.0255, 0.0116 - 0.012, 0.0116 + 0.012}});
     out.push_back({"vortex in a 60° corner · his view 1", vortex60, {0.0022 - 0.015, 0.0022 + 0.015, 0.0038 - 0.007, 0.0038 + 0.007}});
     out.push_back({"vortex in a 60° corner · his view 2", vortex60, {0.0297 - 0.015, 0.0297 + 0.015, 0.0122 - 0.007, 0.0122 + 0.007}});
+    // (V2-07a) the preset "source in a 90° corner flow": his views where the φ lines went (the φ frame's N was off)
+    const physics::Scene sourceCorner{make(T::Sector, {{"V", 1.0}, {"theta1", 0.0}, {"theta2", 90.0}}),
+                                      make(T::Source, {{"m", 2.0}, {"x0", 1.0}, {"y0", 1.0}})};
+    for (const auto &[cx, cy, w] : std::vector<std::tuple<double, double, double>>{
+             {0.36862, 0.482333, 3.1193}, {-0.183031, 0.336614, 3.1193}, {-1.09798, -0.220092, 5.65019},
+             {-1.26767, -0.413341, 5.65019}}) {
+        const double h = 0.474 * w;
+        out.push_back({"source in a 90° corner flow · his view", sourceCorner, {cx - w / 2, cx + w / 2, cy - h / 2, cy + h / 2}});
+    }
     return out;
 }
 
@@ -336,6 +345,12 @@ private slots:
             const StreamFrame f = prepareStream(c.scene, sys, v, st, StreamPart::Phi);
             if (!f.draw)
                 continue;
+            // the φ frame must share the ψ frame's N (the shader uses one speed and floor for both; V2-07a: with a
+            // sector the turned system's speeds were wrong, N differed and prepareField switched the φ lines off)
+            const StreamFrame fPsi = prepareStream(c.scene, sys, v, st, StreamPart::Psi);
+            if (f.kN != fPsi.kN || f.slowFloor != fPsi.slowFloor)
+                failures << QStringLiteral("%1: the φ frame's N 2^%2, the ψ frame's 2^%3")
+                                .arg(QString::fromStdString(c.name)).arg(f.kN).arg(fPsi.kN);
             const double N = f.norm;
             const Truth truth(quarterTurn(sys), true);
             const bool fit = c.name.find("Fit") != std::string::npos;
