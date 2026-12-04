@@ -133,6 +133,9 @@ public:
         QString note;                          // why it did not run
     };
     GpuCheck checkGpuAgainstCpu();
+    // the plot as a picture drawn without the GPU, at `dpr` device px per logical px: the grid (QPainter), the per-pixel
+    // layers from the shader's C++ twin, everything else as on screen (the verification report's figures, V2-12)
+    QImage renderImage(double dpr);
     // Help → Save a GPU report (V2-06e): the next frame's streamlines are also drawn into pictures of their own, in the
     // window's own OpenGL state at that moment — the shader's values per pixel (ψ, w, cut crossings, the pixel's tile,
     // its level and the table value it reads), a copy drawn exactly like the window's (multisampled, at its origin) —
@@ -189,6 +192,8 @@ private:
     void drawGrid();
     void drawStreamlines();
     void drawOnCpu(QPainter &p);               // no OpenGL 3.3: the same picture from the shader's C++ twin
+    void drawFieldOnCpu(QPainter &p, double dpr);
+    void drawGridOnCpu(QPainter &p);
     void drawLegend(QPainter &p);
     void drawDividing(QPainter &p);
     void drawStagnation(QPainter &p);

@@ -10,12 +10,14 @@
 #include "plot/view.h"
 #include "plot/wall_geometry.h"
 #include "theme/theme.h"
+#include "verify/report.h"
 
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QImage>
 #include <QPainter>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QtTest>
 
 #include <cmath>
@@ -476,6 +478,28 @@ private slots:
             }
         }
         QVERIFY(n >= 20);
+    }
+
+    void verificationReport() {
+        // V2-12: `Flowy --verify` — the 108 checks of 1.x's report hold, the files are written, a figure is the plot
+        const verify::Report rep = verify::collect(QString(), [](const std::string &) {});
+        QCOMPARE(int(rep.checks.size()), 108);
+        for (const physics::Check &c : rep.checks)
+            QVERIFY2(c.ok(), (c.caseName + ": " + c.quantity + " = " + verify::num(c.numerical)).c_str());
+        QCOMPARE(int(rep.scenes.size()), 10);
+        QTemporaryDir dir;
+        const auto paths = verify::write(rep, dir.path());
+        QFile html(paths[0]);
+        QVERIFY(html.open(QIODevice::ReadOnly));
+        QVERIFY(html.readAll().contains("108 of 108 checks OK"));
+        QFile csv(paths[2]);
+        QVERIFY(csv.open(QIODevice::ReadOnly));
+        QCOMPARE(csv.readAll().count('\n'), 109);
+        const QImage fig = verify::sceneFigure(rep.scenes[7]);          // the lifting cylinder
+        QVERIFY(fig.width() > 1800 && fig.height() > 1300);
+        // the body is filled: its centre is not the paper's colour (the hatching), the free stream is lines + paper
+        const QColor paper = Theme::light().color("plot_bg");
+        QVERIFY(fig.pixelColor(fig.width() / 2 + 20, fig.height() / 2 - 60) != paper);
     }
 };
 

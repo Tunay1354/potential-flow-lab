@@ -832,25 +832,69 @@ void PlotWidget::leaveEvent(QEvent *e) {
 
 void PlotWidget::drawOnCpu(QPainter &p) {
     // (V2-07: the shader's C++ twin, in threads. The grid needs OpenGL; the full fallback comes with V2-20.)
-    const qreal dpr = devicePixelRatioF();
-    const int W = int(std::lround(data_.width() * dpr)), H = int(std::lround(data_.height() * dpr));
-    const FieldFrame f = prepareField(elements_, images_, view_, streamSettings_, fieldLayers(), bands_);
-    if (f.any() && W > 0 && H > 0) {
-        const std::vector<float> rgba = renderField(f, fieldStyle(), W, H, float(data_.width()), float(data_.height()),
-                                                    float(dpr));
-        QImage img(W, H, QImage::Format_RGBA8888_Premultiplied);
-        for (int row = 0; row < H; ++row) {
-            uchar *line = img.scanLine(H - 1 - row);
-            for (int x = 0; x < W * 4; ++x)
-                line[x] = uchar(std::clamp(int(std::lround(rgba[size_t(row) * W * 4 + size_t(x)] * 255.0f)), 0, 255));
-        }
-        img.setDevicePixelRatio(dpr);
-        p.drawImage(data_.topLeft(), img);
-    }
+    drawFieldOnCpu(p, devicePixelRatioF());
     p.setPen(theme_->color("danger"));
     p.drawText(data_.adjusted(8, 8, -8, -8), Qt::AlignBottom | Qt::AlignLeft | Qt::TextWordWrap,
                QStringLiteral("No OpenGL 3.3 here: the lines are drawn by the processor (slower), no grid. ")
                    + gpu_.error);
+}
+
+void PlotWidget::drawFieldOnCpu(QPainter &p, double dpr) {
+    const int W = int(std::lround(data_.width() * dpr)), H = int(std::lround(data_.height() * dpr));
+    const FieldFrame f = prepareField(elements_, images_, view_, streamSettings_, fieldLayers(), bands_);
+    if (!f.any() || W <= 0 || H <= 0)
+        return;
+    const std::vector<float> rgba = renderField(f, fieldStyle(), W, H, float(data_.width()), float(data_.height()),
+                                                float(dpr));
+    QImage img(W, H, QImage::Format_RGBA8888_Premultiplied);
+    for (int row = 0; row < H; ++row) {
+        uchar *line = img.scanLine(H - 1 - row);
+        for (int x = 0; x < W * 4; ++x)
+            line[x] = uchar(std::clamp(int(std::lround(rgba[size_t(row) * W * 4 + size_t(x)] * 255.0f)), 0, 255));
+    }
+    img.setDevicePixelRatio(dpr);
+    p.drawImage(data_.topLeft(), img);
+}
+
+void PlotWidget::drawGridOnCpu(QPainter &p) {
+    // (the grid shader's lines: 1 device px, the theme's axis colour, each level's opacity)
+    const GridSpec g = gridSpec(view_, width(), height());
+    const QColor c = theme_->color("plot_axis");
+    p.save();
+    p.setClipRect(data_);
+    p.setRenderHint(QPainter::Antialiasing, false);
+    for (int level = 0; level < 2; ++level)
+        for (int axis = 0; axis < 2; ++axis) {
+            const GridAxis &a = g[size_t(level)][size_t(axis)];
+            if (a.stepPx <= 0 || a.alpha <= 0)
+                continue;
+            QColor lc = c;
+            lc.setAlphaF(float(a.alpha));
+            p.setPen(QPen(lc, 0));
+            const double extent = axis == 0 ? data_.width() : data_.height();
+            for (double pos = a.firstPx; pos < extent; pos += a.stepPx) {
+                if (axis == 0)
+                    p.drawLine(QPointF(data_.left() + pos, data_.top()), QPointF(data_.left() + pos, data_.bottom()));
+                else
+                    p.drawLine(QPointF(data_.left(), data_.top() + pos), QPointF(data_.right(), data_.top() + pos));
+            }
+        }
+    p.restore();
+}
+
+QImage PlotWidget::renderImage(double dpr) {
+    if (!theme_)
+        return {};
+    prepareFrame();
+    QImage img(int(std::lround(width() * dpr)), int(std::lround(height() * dpr)), QImage::Format_ARGB32_Premultiplied);
+    img.setDevicePixelRatio(dpr);
+    img.fill(theme_->color("plot_bg"));
+    QPainter p(&img);
+    drawGridOnCpu(p);
+    drawFieldOnCpu(p, dpr);
+    paintOverlay(p);
+    drawLegend(p);
+    return img;
 }
 
 namespace {

@@ -124,6 +124,15 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > the stagnation point; points within 1.5 % of the group scale of a stagnation point are not compared). Where 1.x orders
 > by a numpy sum, use `numpy_sum.h` (npSum / npLength: numpy's pairwise order). Jobard–Lefer NOT ported (pulses must run
 > on the drawn ψ lines: decide in V2-17 / V2-18). `Flowy --selftest` prints compareWith1x (~30 s on the server).
+> **V2-12 notes:** `physics/verification` (analytic rows, 1.x verification.py + diagnostics with npSum), `verify/program_checks`,
+> `verify/report` (= 1.x app/cli/report.py: HTML / MD / CSV, figures via `PlotWidget::renderImage` — grid by QPainter, layers by
+> the CPU twin; a hidden PlotWidget gets its size only via a sent QResizeEvent). 2.0 traces no streamlines: the "drawn lines"
+> rows measure what the shader draws — `plot/drawn_lines` finds ψ's line crossings between pixel centres (1200 px picture,
+> every 2nd row / column) by bisection on the twin, each point with its line's ψ (twin's ψ_ref + δ + jumps); `plot/stream_truth`
+> (= test_stream's Truth) gives the exact ψ (sources: compare modulo the flux quantum). Angle tolerances 1e-4° (float32
+> positions ~1e-7 of the view; measured ≤ 1.5e-5°). Golden `v212_verification.json` (1.x's 108 rows; reworded rows compared by
+> verdict). Help → Write the verification report… / `Flowy --verify DIR [--no-figures]`. (make_golden rewrites
+> v211_surface.json's particle part differently each run — 1.x respawns at random: do not commit that file unless it changed on purpose.)
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

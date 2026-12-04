@@ -12,6 +12,7 @@
 #include "plot/ticks.h"
 #include "plot/view.h"
 #include "plot/wall_geometry.h"
+#include "verify/report.h"
 #include "repo_dir.h"
 
 #include <algorithm>
@@ -684,6 +685,61 @@ void compareSurface(const Value &data, Report &r) {
     r.parts.push_back(parts);
 }
 
+// V2-12: the verification report's rows (1.x app/cli/report.py check_jobs). The analytic formulas: the same numbers
+// (to round-off). The program's checks: the same cases, analytic values and verdicts; their numbers may differ within
+// the tolerance (the traced surfaces' points); the rows about the drawn streamlines measure 2.0's per-pixel lines
+// (1.x: RK4) and those reworded (ψ against the line's value, the drawing's numbers after save → reopen) are compared
+// by their verdict only.
+void compareVerification(const Value &data, Report &r) {
+    Comparison c;
+    c.what = "Verification report: every row (108 in 1.x), cases, analytic values, verdicts";
+    std::vector<physics::Check> got;
+    for (const verify::Job &job : verify::checkJobs(verify::assignmentScenes()))
+        for (physics::Check &k : job.second())
+            got.push_back(std::move(k));
+    const auto &want = arr(data, "rows");
+    if (got.size() != want.size())
+        fail(c, std::to_string(got.size()) + " rows, 1.x " + std::to_string(want.size()));
+    double worst = 0.0;
+    auto reworded = [](const std::string &q) {
+        return (q.rfind("saved → reopened: the ", 0) == 0 && q.find(" streamlines") != std::string::npos)
+               || q.rfind("ψ along each drawn line", 0) == 0 || q.rfind("drawn streamlines on ψ", 0) == 0;
+    };
+    for (size_t i = 0; i < std::min(got.size(), want.size()); ++i) {
+        ++c.checked;
+        const physics::Check &g = got[i];
+        const Value &w = want[i];
+        const std::string what = g.caseName + ": " + g.quantity;
+        const double wa = w.find("analytic")->number;
+        const Value *wn = w.find("numerical");
+        const double wnum = wn->kind == json::Value::Kind::Null ? NAN : wn->number;
+        if (g.section != w.find("section")->text || g.caseName != w.find("case")->text) {
+            fail(c, "row " + std::to_string(i) + ": " + g.caseName + ", 1.x " + w.find("case")->text);
+            continue;
+        }
+        if (std::abs(g.analytic - wa) > 1e-12 * std::max(1.0, std::abs(wa))) {
+            fail(c, what + ": analytic " + sci(g.analytic) + ", 1.x " + sci(wa));
+            continue;
+        }
+        if (g.ok() != w.find("ok")->b) {
+            fail(c, what + (g.ok() ? ": OK, 1.x FAIL" : ": FAIL, 1.x OK"));
+            continue;
+        }
+        if (g.quantity != w.find("quantity")->text && !reworded(w.find("quantity")->text)) {
+            fail(c, what + ": 1.x asks \"" + w.find("quantity")->text + "\"");
+            continue;
+        }
+        if (g.section == verify::ANALYTIC) {             // exact up to round-off: the same numbers
+            const double d = std::abs(g.numerical - wnum);
+            worst = std::max(worst, d);
+            if (!(d <= 1e-12))
+                fail(c, what + ": " + sci(g.numerical) + ", 1.x " + sci(wnum));
+        }
+    }
+    c.note = "analytic formulas: largest difference " + sci(worst);
+    r.parts.push_back(c);
+}
+
 // V2-07: the colour maps' bands (1.x contours.py) — nice_step, speed_bands, cp_bands with both themes' colours
 void compareMaps(const Value &data, Report &r) {
     Comparison c;
@@ -987,6 +1043,12 @@ Report compareWith1x() {
     if (!readJson("v211_surface.json", surface, r.error))
         return r;
     compareSurface(surface, r);
+
+    // ---- V2-12: the verification report
+    Value verification;
+    if (!readJson("v212_verification.json", verification, r.error))
+        return r;
+    compareVerification(verification, r);
     return r;
 }
 

@@ -33,6 +33,7 @@ add_library(flowy_physics STATIC
     src/physics/bodies.h src/physics/bodies.cpp
     src/physics/surface.h src/physics/surface.cpp
     src/physics/particles.h src/physics/particles.cpp
+    src/physics/verification.h src/physics/verification.cpp
 )
 target_include_directories(flowy_physics PUBLIC src)
 find_package(Threads REQUIRED)
@@ -63,6 +64,10 @@ add_library(flowy_core STATIC
     src/plot/field_maps.h src/plot/field_maps.cpp
     src/plot/field_render.h src/plot/field_render.cpp
     src/plot/body_shapes.h src/plot/body_shapes.cpp
+    src/plot/stream_truth.h src/plot/stream_truth.cpp
+    src/plot/drawn_lines.h src/plot/drawn_lines.cpp
+    src/verify/program_checks.h src/verify/program_checks.cpp
+    src/verify/report.h src/verify/report.cpp
     src/plot/plot_widget.h src/plot/plot_widget.cpp src/plot/gpu_report.cpp
     src/window/main_window.h src/window/main_window.cpp
     src/window/window_host.h src/window/window_host.cpp

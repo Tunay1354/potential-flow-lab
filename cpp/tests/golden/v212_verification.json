@@ -1,0 +1,976 @@
+{
+"rows": [
+{
+"section": "Analytic formulas",
+"case": "Uniform, α = 0°",
+"quantity": "u",
+"analytic": 1.0,
+"numerical": 1.0,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Uniform, α = 0°",
+"quantity": "v",
+"analytic": 0.0,
+"numerical": -0.0,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Uniform, α = 45°",
+"quantity": "u",
+"analytic": 0.7071067811865476,
+"numerical": 0.7071067811865476,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Uniform, α = 45°",
+"quantity": "v",
+"analytic": 0.7071067811865475,
+"numerical": 0.7071067811865475,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Source, m = 2",
+"quantity": "flux ∮V·n ds",
+"analytic": 2.0,
+"numerical": 1.9999999999999998,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Source, m = 2",
+"quantity": "V_r at r = 1",
+"analytic": 0.3183098861837907,
+"numerical": 0.3183098861837907,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Sink, m = -2",
+"quantity": "flux ∮V·n ds",
+"analytic": -2.0,
+"numerical": -1.9999999999999998,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Sink, m = -2",
+"quantity": "V_r at r = 1",
+"analytic": -0.3183098861837907,
+"numerical": -0.3183098861837907,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Vortex, Γ = 1.5",
+"quantity": "circulation ∮V·ds",
+"analytic": 1.5,
+"numerical": 1.4999999999999996,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Vortex, Γ = 1.5",
+"quantity": "V_θ at r = 1",
+"analytic": 0.238732414637843,
+"numerical": 0.238732414637843,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Vortex, Γ = -1.5",
+"quantity": "circulation ∮V·ds",
+"analytic": -1.5,
+"numerical": -1.4999999999999996,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Vortex, Γ = -1.5",
+"quantity": "V_θ at r = 1",
+"analytic": -0.238732414637843,
+"numerical": -0.238732414637843,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Cylinder (uniform + doublet)",
+"quantity": "V_r on r = a",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Cylinder (uniform + doublet)",
+"quantity": "V_θ at θ = 90°",
+"analytic": -2.0,
+"numerical": -2.0,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Cylinder (uniform + doublet)",
+"quantity": "Cp at θ = 90°",
+"analytic": -3.0,
+"numerical": -3.0,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Cylinder (uniform + doublet)",
+"quantity": "|V| at θ = 0 (stag.)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Cylinder (uniform + doublet)",
+"quantity": "L′ (d'Alembert)",
+"analytic": 0.0,
+"numerical": 3.487868498008632e-16,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Cylinder (uniform + doublet)",
+"quantity": "D′ (d'Alembert)",
+"analytic": 0.0,
+"numerical": 1.307950686753237e-16,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Lifting cylinder, Γ_cw = 2",
+"quantity": "|V| at sin θ = −Γ_cw/(4πV∞a)",
+"analytic": 0.0,
+"numerical": 1.5218182408308987e-16,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Lifting cylinder, Γ_cw = 2",
+"quantity": "L′ = ρ V∞ Γ_cw",
+"analytic": 2.45,
+"numerical": 2.45,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Lifting cylinder, Γ_cw = 2",
+"quantity": "D′",
+"analytic": 0.0,
+"numerical": 1.9619260301298554e-16,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Wall y = −1, mixed scene",
+"quantity": "max |V·n| on wall (801 pts)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Wall θ_w = 35°, mixed scene",
+"quantity": "max |V·n| on wall",
+"analytic": 0.0,
+"numerical": 1.4954598005732984e-16,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Vortex Γ = 1 at h = 0.8 above wall",
+"quantity": "u on wall below vortex",
+"analytic": 0.3978873577297384,
+"numerical": 0.3978873577297384,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Source m = 1 at h = 0.8 above wall",
+"quantity": "u on wall at x = h",
+"analytic": 0.1989436788648692,
+"numerical": 0.1989436788648692,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "90° corner + source (3 images)",
+"quantity": "max |V·n| on both walls",
+"analytic": 0.0,
+"numerical": 6.689989862273638e-17,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Channel H = 2 + source (∞ images)",
+"quantity": "max |V·n| on both walls",
+"analytic": 0.0,
+"numerical": 4.163336342344337e-17,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Channel H = 2 + source (∞ images)",
+"quantity": "u far downstream = m/(2H)",
+"analytic": 0.25,
+"numerical": 0.25,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Sector β = 90° (n = 2), V = 1",
+"quantity": "u = 2Vx at (1.5, 0.5)",
+"analytic": 3.0,
+"numerical": 3.0,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Sector β = 90° (n = 2), V = 1",
+"quantity": "v = −2Vy at (1.5, 0.5)",
+"analytic": -1.0,
+"numerical": -1.0000000000000002,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Sector β = 30° (n = 6)",
+"quantity": "max |ψ| / max |F| on 2nd wall",
+"analytic": 0.0,
+"numerical": 4.412112828390388e-16,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Sector β = 270° (n = 0.6667)",
+"quantity": "max |ψ| / max |F| on 2nd wall",
+"analytic": 0.0,
+"numerical": 2.6593972938254776e-16,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Plate tip β = 360° (n = 1/2), V = 2",
+"quantity": "|V| = (V/2) r^(−1/2), r = 0.81",
+"analytic": 1.1111111111111112,
+"numerical": 1.1111111111111114,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Analytic formulas",
+"case": "Sector β = 90° + source (3 images)",
+"quantity": "max |V·n| on both walls",
+"analytic": 0.0,
+"numerical": 1.4681044205926222e-15,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Uniform flow, α = 0°",
+"quantity": "drawn streamlines: largest angle to α = 0° [°]",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 1e-06,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Uniform flow, α = 0°",
+"quantity": "flow direction along them: mean cos(angle to α)",
+"analytic": 1.0,
+"numerical": 1.0,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Uniform flow, α = 0°",
+"quantity": "saved → reopened: elements that differ (of 1, every parameter compared)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Uniform flow, α = 0°",
+"quantity": "saved → reopened: title, view, plot settings that differ (of 3)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Uniform flow, α = 0°",
+"quantity": "saved → reopened: the 48 streamlines, largest |Δx|, |Δy| between them [m]",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 1e-12,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Uniform flow, α = 45°",
+"quantity": "drawn streamlines: largest angle to α = 45° [°]",
+"analytic": 0.0,
+"numerical": 4.263256414560601e-13,
+"tolerance": 1e-06,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Uniform flow, α = 45°",
+"quantity": "flow direction along them: mean cos(angle to α)",
+"analytic": 1.0,
+"numerical": 1.0,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Uniform flow, α = 45°",
+"quantity": "saved → reopened: elements that differ (of 1, every parameter compared)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Uniform flow, α = 45°",
+"quantity": "saved → reopened: title, view, plot settings that differ (of 3)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Uniform flow, α = 45°",
+"quantity": "saved → reopened: the 79 streamlines, largest |Δx|, |Δy| between them [m]",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 1e-12,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single source (m = 2)",
+"quantity": "drawn streamlines: largest angle to the radial direction [°]",
+"analytic": 0.0,
+"numerical": 4.689582056016661e-13,
+"tolerance": 1e-06,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single source (m = 2)",
+"quantity": "flow out of the source: V·r̂ / |V| on the lines",
+"analytic": 1.0,
+"numerical": 1.0,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single source (m = 2)",
+"quantity": "saved → reopened: elements that differ (of 1, every parameter compared)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single source (m = 2)",
+"quantity": "saved → reopened: title, view, plot settings that differ (of 3)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single source (m = 2)",
+"quantity": "saved → reopened: the 156 streamlines, largest |Δx|, |Δy| between them [m]",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 1e-12,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single sink (m = −2)",
+"quantity": "drawn streamlines: largest angle to the radial direction [°]",
+"analytic": 0.0,
+"numerical": 4.547473508864641e-13,
+"tolerance": 1e-06,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single sink (m = −2)",
+"quantity": "flow into the sink: V·r̂ / |V| on the lines",
+"analytic": -1.0,
+"numerical": -1.0,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single sink (m = −2)",
+"quantity": "saved → reopened: elements that differ (of 1, every parameter compared)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single sink (m = −2)",
+"quantity": "saved → reopened: title, view, plot settings that differ (of 3)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single sink (m = −2)",
+"quantity": "saved → reopened: the 191 streamlines, largest |Δx|, |Δy| between them [m]",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 1e-12,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single vortex, counter-clockwise (Γ = 2)",
+"quantity": "drawn streamlines are circles: largest (r_max − r_min)/r",
+"analytic": 0.0,
+"numerical": 8.559646683963615e-06,
+"tolerance": 0.0001,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single vortex, counter-clockwise (Γ = 2)",
+"quantity": "sense of rotation: V_θ / |V| (counter-clockwise = +1)",
+"analytic": 1.0,
+"numerical": 1.0,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single vortex, counter-clockwise (Γ = 2)",
+"quantity": "saved → reopened: elements that differ (of 1, every parameter compared)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single vortex, counter-clockwise (Γ = 2)",
+"quantity": "saved → reopened: title, view, plot settings that differ (of 3)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single vortex, counter-clockwise (Γ = 2)",
+"quantity": "saved → reopened: the 79 streamlines, largest |Δx|, |Δy| between them [m]",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 1e-12,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single vortex, clockwise (Γ = −2)",
+"quantity": "drawn streamlines are circles: largest (r_max − r_min)/r",
+"analytic": 0.0,
+"numerical": 8.559646683604997e-06,
+"tolerance": 0.0001,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single vortex, clockwise (Γ = −2)",
+"quantity": "sense of rotation: V_θ / |V| (clockwise = −1)",
+"analytic": -1.0,
+"numerical": -1.0,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single vortex, clockwise (Γ = −2)",
+"quantity": "saved → reopened: elements that differ (of 1, every parameter compared)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single vortex, clockwise (Γ = −2)",
+"quantity": "saved → reopened: title, view, plot settings that differ (of 3)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Single vortex, clockwise (Γ = −2)",
+"quantity": "saved → reopened: the 81 streamlines, largest |Δx|, |Δy| between them [m]",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 1e-12,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Non-lifting cylinder (uniform + doublet)",
+"quantity": "stagnation points found at sin θ = Γ/(4πV∞a) = 0.0000: largest distance [m]",
+"analytic": 0.0,
+"numerical": 1.2246467990473602e-16,
+"tolerance": 1e-08,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Non-lifting cylinder (uniform + doublet)",
+"quantity": "body surface traced by the program is r = a: max |r − a| [m]",
+"analytic": 0.0,
+"numerical": 0.0008005616065940302,
+"tolerance": 0.002,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Non-lifting cylinder (uniform + doublet)",
+"quantity": "Cp on that surface vs 1 − (2 sin θ − Γ/(2πaV∞))²: max |error|",
+"analytic": 0.0,
+"numerical": 0.0011110431272292054,
+"tolerance": 0.005,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Non-lifting cylinder (uniform + doublet)",
+"quantity": "lift L′ = −∮ p n ds vs Kutta–Joukowski ρV∞Γ_cw [N/m, ρ = 1.225]",
+"analytic": -0.0,
+"numerical": 7.115770005605704e-06,
+"tolerance": 0.001,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Non-lifting cylinder (uniform + doublet)",
+"quantity": "drag D′ = −∮ p n ds vs d'Alembert 0 [N/m]",
+"analytic": 0.0,
+"numerical": 2.076092746899211e-06,
+"tolerance": 0.001,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Non-lifting cylinder (uniform + doublet)",
+"quantity": "saved → reopened: elements that differ (of 2, every parameter compared)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Non-lifting cylinder (uniform + doublet)",
+"quantity": "saved → reopened: title, view, plot settings that differ (of 3)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Non-lifting cylinder (uniform + doublet)",
+"quantity": "saved → reopened: the 60 streamlines, largest |Δx|, |Δy| between them [m]",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 1e-12,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Lifting (rotating) cylinder",
+"quantity": "stagnation points found at sin θ = Γ/(4πV∞a) = -0.1592: largest distance [m]",
+"analytic": 0.0,
+"numerical": 1.2412670766236366e-16,
+"tolerance": 1e-08,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Lifting (rotating) cylinder",
+"quantity": "body surface traced by the program is r = a: max |r − a| [m]",
+"analytic": 0.0,
+"numerical": 0.0008005790181169203,
+"tolerance": 0.002,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Lifting (rotating) cylinder",
+"quantity": "Cp on that surface vs 1 − (2 sin θ − Γ/(2πaV∞))²: max |error|",
+"analytic": 0.0,
+"numerical": 0.0014866870552650013,
+"tolerance": 0.005,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Lifting (rotating) cylinder",
+"quantity": "lift L′ = −∮ p n ds vs Kutta–Joukowski ρV∞Γ_cw [N/m, ρ = 1.225]",
+"analytic": 2.45,
+"numerical": 2.4502197777736416,
+"tolerance": 0.0024500000000000004,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Lifting (rotating) cylinder",
+"quantity": "drag D′ = −∮ p n ds vs d'Alembert 0 [N/m]",
+"analytic": 0.0,
+"numerical": -4.182331631549796e-06,
+"tolerance": 0.0024500000000000004,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Lifting (rotating) cylinder",
+"quantity": "saved → reopened: elements that differ (of 3, every parameter compared)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Lifting (rotating) cylinder",
+"quantity": "saved → reopened: title, view, plot settings that differ (of 3)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Lifting (rotating) cylinder",
+"quantity": "saved → reopened: the 57 streamlines, largest |Δx|, |Δy| between them [m]",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 1e-12,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Symmetry wall: source near a wall",
+"quantity": "no flow through the wall: max |V·n| on the wall (2001 points)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Symmetry wall: source near a wall",
+"quantity": "stagnation point on the wall under the source: distance to it [m]",
+"analytic": 0.0,
+"numerical": 3.033826311164284e-17,
+"tolerance": 1e-08,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Symmetry wall: source near a wall",
+"quantity": "saved → reopened: elements that differ (of 2, every parameter compared)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Symmetry wall: source near a wall",
+"quantity": "saved → reopened: title, view, plot settings that differ (of 3)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Symmetry wall: source near a wall",
+"quantity": "saved → reopened: the 89 streamlines, largest |Δx|, |Δy| between them [m]",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 1e-12,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Sector flow: 90° corner (n = 2)",
+"quantity": "no flow through the walls θ₁ = 0°, θ₂ = 90°: max |V·n| / max |V| (2 × 2001 points)",
+"analytic": 0.0,
+"numerical": 1.2246467991473532e-16,
+"tolerance": 1e-12,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Sector flow: 90° corner (n = 2)",
+"quantity": "drawn streamlines on ψ = V rⁿ sin(n(θ − θ₁)) = const (n = 2): max (ψ_max − ψ_min) / Δψ",
+"analytic": 0.0,
+"numerical": 2.0849145872538213e-07,
+"tolerance": 0.01,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Sector flow: 90° corner (n = 2)",
+"quantity": "speed on the drawn lines vs nV rⁿ⁻¹: max relative error",
+"analytic": 0.0,
+"numerical": 3.063217780706617e-16,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Sector flow: 90° corner (n = 2)",
+"quantity": "saved → reopened: elements that differ (of 1, every parameter compared)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Sector flow: 90° corner (n = 2)",
+"quantity": "saved → reopened: title, view, plot settings that differ (of 3)",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 0.5,
+"ok": true
+},
+{
+"section": "The program's results for the scene",
+"case": "Sector flow: 90° corner (n = 2)",
+"quantity": "saved → reopened: the 45 streamlines, largest |Δx|, |Δy| between them [m]",
+"analytic": 0.0,
+"numerical": 0.0,
+"tolerance": 1e-12,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Cylinder",
+"quantity": "ψ along each drawn line: max (ψ_max − ψ_min) / Δψ between lines (≤ 1 %)",
+"analytic": 0.0,
+"numerical": 0.0030745905979574495,
+"tolerance": 0.01,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Lifting cylinder, Γ = −2",
+"quantity": "ψ along each drawn line: max (ψ_max − ψ_min) / Δψ between lines (≤ 1 %)",
+"analytic": 0.0,
+"numerical": 0.002655750184441974,
+"tolerance": 0.01,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Two cylinders in a row",
+"quantity": "ψ along each drawn line: max (ψ_max − ψ_min) / Δψ between lines (≤ 1 %)",
+"analytic": 0.0,
+"numerical": 0.002145923182391485,
+"tolerance": 0.01,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Cylinder above the ground",
+"quantity": "ψ along each drawn line: max (ψ_max − ψ_min) / Δψ between lines (≤ 1 %)",
+"analytic": 0.0,
+"numerical": 0.003179906882642136,
+"tolerance": 0.01,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Vortex near a wall",
+"quantity": "ψ along each drawn line: max (ψ_max − ψ_min) / Δψ between lines (≤ 1 %)",
+"analytic": 0.0,
+"numerical": 0.0005178851169397316,
+"tolerance": 0.01,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Rankine half-body, m = 2",
+"quantity": "nose x = −m/(2πV∞) [m]",
+"analytic": -0.3183098861837907,
+"numerical": -0.3183098861837907,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Rankine oval, m = 2π, a = 1",
+"quantity": "stagnation points x = ±a√(1 + m/(πaV∞)) [m]",
+"analytic": 1.7320508075688772,
+"numerical": 1.7320508075688772,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Lifting cylinder, Γ = −4πV∞a",
+"quantity": "the two points meet at the bottom (0, −a): distance [m]",
+"analytic": 0.0,
+"numerical": 3.0189784006040554e-09,
+"tolerance": 1e-06,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Source in a 90° corner (walls)",
+"quantity": "stagnation point in the corner (a triple zero of w): distance [m]",
+"analytic": 0.0,
+"numerical": 5.078282730434941e-06,
+"tolerance": 1e-05,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Source in a 90° corner flow",
+"quantity": "|V| at the stagnation point found",
+"analytic": 0.0,
+"numerical": 2.808666774861361e-15,
+"tolerance": 1e-09,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Cylinder, a = 1",
+"quantity": "area inside the traced surface = πa² [m²]",
+"analytic": 3.141592653589793,
+"numerical": 3.1409474072900645,
+"tolerance": 0.002,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Rankine half-body, m = 2",
+"quantity": "surface |y| = (m/2V∞)(1 − θ/π): max |error| [m]",
+"analytic": 0.0,
+"numerical": 0.0015682012738390538,
+"tolerance": 0.002,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Rankine oval, m = 2π, a = 1",
+"quantity": "half-length of the traced surface = √3 [m]",
+"analytic": 1.7320508075688772,
+"numerical": 1.7319090889663493,
+"tolerance": 0.002,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Lifting cylinder, Γ = -2",
+"quantity": "L′/ρ from −∮ p n ds vs −V∞Γ [m³/s²]",
+"analytic": 2.0,
+"numerical": 2.0001794104274624,
+"tolerance": 0.002,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Lifting cylinder, Γ = -6",
+"quantity": "L′/ρ from −∮ p n ds vs −V∞Γ [m³/s²]",
+"analytic": 6.0,
+"numerical": 6.000533326791924,
+"tolerance": 0.006,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Lifting cylinder, Γ = -15",
+"quantity": "L′/ρ from −∮ p n ds vs −V∞Γ [m³/s²]",
+"analytic": 15.0,
+"numerical": 15.001338184391935,
+"tolerance": 0.015,
+"ok": true
+},
+{
+"section": "Accuracy of the numerical methods",
+"case": "Lifting cylinder, Γ = 3",
+"quantity": "L′/ρ from −∮ p n ds vs −V∞Γ [m³/s²]",
+"analytic": -3.0,
+"numerical": -3.001713908305621,
+"tolerance": 0.003,
+"ok": true
+}
+]
+}

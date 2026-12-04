@@ -6,6 +6,8 @@
 #include "physics/ddouble.h"
 #include "plot/field_render.h"
 #include "plot/stream_field.h"
+#include "plot/stream_truth.h"
+#include "plot/drawn_lines.h"
 #include "plot/view.h"
 
 #include <QCoreApplication>
@@ -36,132 +38,7 @@ Element make(ElementType t, std::initializer_list<std::pair<const char *, double
 using physics::cdd;
 using physics::dd;
 
-// ψ(z) / N in double-double on the same branches as the plot (sources: the cut along sourceCutAngle; rows: the
-// stable log sin / cot), the plain terms of the image system given
-struct Truth {
-    physics::ImageSystem sys;
-    physics::Scene plain;
-    std::vector<double> cuts;
-    bool turned = false;                       // the flow i·F (its ψ: F's φ; a sector keeps its type, F → i F)
-    explicit Truth(const physics::Scene &s) : Truth(physics::buildImageSystem(s), false) {}
-    Truth(const physics::ImageSystem &system, bool quarter) : sys(system), turned(quarter) {
-        for (const physics::Flow &f : sys.flows)
-            if (!f.periodic)
-                plain.push_back(f.e);
-        for (size_t i = 0; i < plain.size(); ++i)
-            cuts.push_back(plain[i].type == ElementType::Source ? sourceCutAngle(plain, i) : 0.0);
-    }
-    dd psi(cplx z, double N) const {
-        constexpr double PI = std::numbers::pi;
-        const dd twoPi = physics::ldexp(physics::DD_PI, 1);
-        dd psi{};
-        for (size_t i = 0; i < plain.size(); ++i) {
-            const Element &e = plain[i];
-            const cdd d = cdd(z) - cdd(e.z0());
-            if (e.type == ElementType::Source) {
-                dd th = physics::arg(d) + (physics::DD_PI - dd(cuts[i]));
-                while (th > physics::DD_PI)
-                    th -= twoPi;
-                while (!(th > -physics::DD_PI))
-                    th += twoPi;
-                psi += dd(e.v[physics::P::S_M] / (2 * PI) / N) * th;
-            } else if (e.type == ElementType::Vortex) {
-                psi += dd(-e.v[physics::P::VX_GAMMA] / (2 * PI) / N) * physics::logAbs(d);
-            } else if (e.type == ElementType::Doublet) {
-                const cplx A = e.v[physics::P::D_MU] * physics::unitDeg(e.v[physics::P::D_DELTA]) / N;
-                psi += (cdd(A) / d).im;
-            } else if (e.type == ElementType::Uniform) {
-                psi += (cdd(physics::complexVelocity(e, z) / N) * cdd(z)).im;
-            } else if (e.type == ElementType::Sector) {
-                const cplx F = physics::complexPotential(e, z);
-                psi += dd((turned ? F.real() : F.imag()) / N);
-            }
-        }
-        for (const physics::Flow &f : sys.flows) {
-            if (!f.periodic)
-                continue;
-            const Element &e = f.e;
-            const cplx s = PI / f.period;
-            const bool doublet = e.type == ElementType::Doublet;
-            cplx coef;
-            if (e.type == ElementType::Source)
-                coef = e.v[physics::P::S_M] / (2 * PI) / N;
-            else if (e.type == ElementType::Vortex)
-                coef = cplx(0, -e.v[physics::P::VX_GAMMA] / (2 * PI)) / N;
-            else
-                coef = e.v[physics::P::D_MU] * physics::unitDeg(e.v[physics::P::D_DELTA]) * s / N;
-            for (int k = -f.count; k <= f.count; ++k) {
-                const cdd u = cdd(s) * (cdd(z) - cdd(e.z0() + double(k) * f.shift));
-                psi += (cdd(coef) * (doublet ? physics::stableCot(u) : physics::stableLogSin(u))).im;
-            }
-        }
-        return psi;
-    }
-    // w(z) / N in double-double (deep in a slow corner the speed is far below a double's rounding of the sum)
-    cplx velocity(cplx z, double N) const {
-        constexpr double PI = std::numbers::pi;
-        cdd w{};
-        for (const Element &e : plain) {
-            const cdd d = cdd(z) - cdd(e.z0());
-            if (e.type == ElementType::Source)
-                w += cdd(dd(e.v[physics::P::S_M] / (2 * PI) / N)) / d;
-            else if (e.type == ElementType::Vortex)
-                w += cdd(dd(0.0), dd(-e.v[physics::P::VX_GAMMA] / (2 * PI) / N)) / d;
-            else if (e.type == ElementType::Doublet)
-                w += -(cdd(e.v[physics::P::D_MU] * physics::unitDeg(e.v[physics::P::D_DELTA]) / N) / (d * d));
-            else if (e.type == ElementType::Uniform)
-                w += cdd(physics::complexVelocity(e, z) / N);
-            else if (e.type == ElementType::Sector)
-                w += cdd(physics::complexVelocity(e, z) * (turned ? cplx(0, 1) : cplx(1, 0)) / N);
-        }
-        for (const physics::Flow &f : sys.flows) {
-            if (!f.periodic)
-                continue;
-            const Element &e = f.e;
-            const cplx s = PI / f.period;
-            cplx coef;
-            if (e.type == ElementType::Source)
-                coef = e.v[physics::P::S_M] / (2 * PI) / N;
-            else if (e.type == ElementType::Vortex)
-                coef = cplx(0, -e.v[physics::P::VX_GAMMA] / (2 * PI)) / N;
-            else
-                coef = e.v[physics::P::D_MU] * physics::unitDeg(e.v[physics::P::D_DELTA]) * s / N;
-            for (int k = -f.count; k <= f.count; ++k) {
-                const cdd K = physics::stableCot(cdd(s) * (cdd(z) - cdd(e.z0() + double(k) * f.shift)));
-                const cdd cs = cdd(coef) * cdd(s);
-                w += e.type == ElementType::Doublet ? -(cs * (cdd(dd(1.0)) + K * K)) : cs * K;
-            }
-        }
-        return physics::toComplex(w);
-    }
-    // the line coverage of a pixel from the exact ψ and speed, with the plot's levels (streamCoverage in double)
-    double coverage(const StreamFrame &f, const physics::Scene &scene, float x, float y, float areaW, float areaH,
-                    float dpr) const {
-        const double px = (x - 0.5 * areaW) * f.upp, py = (0.5 * areaH - y) * f.upp;
-        const cplx z(f.cx + px, f.cy + py);
-        if (!physics::inFluid(scene, z))
-            return 0.0;
-        const double N = f.norm;
-        // (in double where that is enough; in dd where the terms cancel below 1e-9 of their size)
-        double scale = 0.0;
-        for (const Element &e : plain)
-            scale += std::abs(physics::complexVelocity(e, z));
-        const double wd = std::abs(physics::complexVelocity(sys, z));
-        const double speed = wd > 1e-9 * scale ? wd / N : std::abs(velocity(z, N));
-        const double sp = std::max(speed, double(f.slowFloor));
-        const double lev = std::log2(f.sminPx * f.upp * sp / f.q) - f.base;
-        const double l0 = std::floor(lev), frac = lev - l0;
-        const int m1 = std::clamp(int(l0) + 1, 0, STREAM_LEVELS - 1);
-        const double s1 = f.quantum * std::ldexp(1.0, m1 + int(f.base));
-        const double v = physics::fmod(psi(z, N), s1);
-        const double dEven = std::min(v, s1 - v), dOdd = std::abs(v - 0.5 * s1);
-        const double toPx = dpr / (std::max(speed, 1e-300) * f.upp), lw = f.lineWidthPx * dpr;
-        const double covE = std::clamp(0.5 * lw + 0.5 - dEven * toPx, 0.0, 1.0);
-        const double g = std::clamp((frac - 0.35) / 0.65, 0.0, 1.0);
-        const double covO = std::clamp(0.5 * lw + 0.5 - dOdd * toPx, 0.0, 1.0) * (1.0 - g * g * (3.0 - 2.0 * g));
-        return std::max(covE, covO) * std::clamp(2.0 * speed / f.slowFloor - 1.0, 0.0, 1.0);
-    }
-};
+using Truth = StreamTruth;
 
 struct Case {
     std::string name;
@@ -603,6 +480,41 @@ private slots:
         const StreamFrame h = prepareStream(half, v, {});
         QVERIFY(h.draw);
         QCOMPARE(h.quantum, 2.0);
+    }
+
+    void drawnLinesAreTheExactStreamlines() {
+        // V2-12: the lines read off a picture (plot/drawn_lines: crossings of the twin's ψ by bisection) lie on the exact
+        // streamlines of their value — the verification report measures them this way
+        using T = ElementType;
+        const physics::Scene half{make(T::Uniform, {{"V", 1.0}, {"alpha", 20.0}}), make(T::Source, {{"m", 2.0}})};
+        const physics::Scene lifting{make(T::Uniform, {{"V", 1.0}}), make(T::Doublet, {{"mu", 1.0}}),
+                                     make(T::Vortex, {{"Gamma", -2.0}})};
+        const physics::Scene corner{make(T::Source, {{"m", 2.0}, {"x0", 1.0}, {"y0", 1.0}}),
+                                    make(T::Wall, {{"yw", 0.0}, {"side", 0}}),
+                                    make(T::Wall, {{"theta_w", 90.0}, {"side", 1}})};
+        for (const auto &[name, scene, view] : std::vector<std::tuple<std::string, physics::Scene, Rect>>{
+                 {"half body", half, fitRange(half)},
+                 {"lifting cylinder", lifting, Rect{-4, 4, -3, 3}},
+                 {"lifting cylinder · 1000× in", lifting, Rect{0.7 - 4e-3, 0.7 + 4e-3, 0.71 - 3e-3, 0.71 + 3e-3}},
+                 {"source in a corner", corner, Rect{-0.5, 4.0, -0.5, 3.0}}}) {
+            const DrawnLines d = drawnLines(scene, view, {}, 600, 2);
+            const Truth truth(scene);
+            // (ψ of a source is many-valued: the twin counts the cuts it crossed from its tile's centre, the truth from
+            // the cut itself — the same modulo the flux quantum, which is all the picture shows)
+            const bool sources = std::any_of(scene.begin(), scene.end(),
+                                             [](const Element &e) { return e.type == ElementType::Source; });
+            const double q = fluxQuantum(scene);
+            double worst = 0.0;
+            for (const DrawnPoint &p : d.points) {
+                double r = truth.psi(p.z, 1.0).value() - p.value;
+                if (sources)
+                    r -= q * std::round(r / q);
+                worst = std::max(worst, std::abs(r) / p.spacing);
+            }
+            QVERIFY2(d.points.size() > 1000 && d.lines.size() > 20 && worst < 1e-3,
+                     qPrintable(QStringLiteral("%1: %2 points, %3 lines, worst %4 of the spacing")
+                                    .arg(QString::fromStdString(name)).arg(d.points.size()).arg(d.lines.size()).arg(worst)));
+        }
     }
 
     void arrowsPointDownstreamAndStayPutWhenPanning() {

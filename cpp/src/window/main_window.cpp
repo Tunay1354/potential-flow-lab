@@ -9,6 +9,7 @@
 #include "plot/plot_widget.h"
 #include "system_info.h"
 #include "theme/theme.h"
+#include "verify/report.h"
 
 #include <mutex>
 
@@ -581,6 +582,35 @@ void MainWindow::buildMenus() {
         box.setInformativeText(QStringLiteral("<pre style='font-family: \"%1\"'>%2</pre>")
                                    .arg(makeFont("mono", 9).family(), QString::fromStdString(r.text()).toHtmlEscaped()));
         box.exec();
+    });
+    QAction *verifyAction = help->addAction(QStringLiteral("Write the verification report…"));
+    connect(verifyAction, &QAction::triggered, this, [this] {
+        // (V2-12: `Flowy --verify DIR` from the window; the verification dialog with its explanations comes in V2-19)
+        const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+        const QString dir = QDir(docs).filePath(
+            QStringLiteral("%1 verification/%2")
+                .arg(QLatin1String(app_info::APP_NAME), QDateTime::currentDateTime().toString(QStringLiteral(
+                                                            "yyyy-MM-dd_HH-mm-ss"))));
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        std::string lines;
+        int code = 1;
+        try {
+            code = verify::run(dir, true, [&lines](const std::string &line) { lines += line + "\n"; });
+        } catch (const std::exception &e) {
+            lines += std::string("Stopped: ") + e.what() + "\n";
+        }
+        QApplication::restoreOverrideCursor();
+        QMessageBox box(this);
+        box.setWindowTitle(QStringLiteral("Verification report"));
+        box.setIcon(code == 0 ? QMessageBox::Information : QMessageBox::Warning);
+        box.setText(code == 0 ? QStringLiteral("Every check holds.") : QStringLiteral("Some checks FAILED."));
+        box.setInformativeText(QStringLiteral("<pre style='font-family: \"%1\"'>%2</pre>")
+                                   .arg(makeFont("mono", 9).family(), QString::fromStdString(lines).toHtmlEscaped()));
+        QPushButton *open = box.addButton(QStringLiteral("Open the report"), QMessageBox::AcceptRole);
+        box.addButton(QMessageBox::Close);
+        box.exec();
+        if (box.clickedButton() == open)
+            QDesktopServices::openUrl(QUrl::fromLocalFile(dir + QStringLiteral("/verification.html")));
     });
     QAction *gpuCheck = help->addAction(QStringLiteral("Check the GPU against the CPU"));
     connect(gpuCheck, &QAction::triggered, this, [this] {

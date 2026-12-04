@@ -7,10 +7,13 @@
 //         [--view x0,x1,y0,y1] [--density D]          (checks)
 //         [--layers streamlines,arrows,phi,speed|cp,stagnation,dividing,bodies]   the plot's layers for this run (checks)
 //         [--selftest]                                every result against 1.x's golden data, printed; exit code
+//         [--verify DIR [--no-figures]]               the verification report into DIR (HTML / MD / CSV + figures);
+//                                                     exit code 0 = every check OK (Help → Write the verification report)
 #include "app_info.h"
 #include "dev/compare_1x.h"
 #include "system_info.h"
 #include "theme/theme.h"
+#include "verify/report.h"
 #include "plot/plot_widget.h"
 #include "window/main_window.h"
 #include "window/window_host.h"
@@ -79,8 +82,13 @@ int main(int argc, char **argv) {
     QCommandLineOption selftestOpt(QStringLiteral("selftest"),
                                    QStringLiteral("compare every result with 1.x's (the golden data), print it, quit: "
                                                   "exit code 0 = all the same (Help → Compare with 1.x in the window)"));
+    QCommandLineOption verifyOpt(QStringLiteral("verify"),
+                                 QStringLiteral("write the verification report (HTML, Markdown, CSV, figures) into DIR, "
+                                                "quit: exit code 0 = every check OK"),
+                                 QStringLiteral("dir"));
+    QCommandLineOption noFiguresOpt(QStringLiteral("no-figures"), QStringLiteral("--verify: without the figures"));
     args.addOptions({themeOpt, fpsOpt, shotOpt, afterOpt, benchOpt, secondsOpt, quitOpt, viewOpt, meterOpt, gpuCheckOpt,
-                     gpuReportOpt, densityOpt, layersOpt, selftestOpt});
+                     gpuReportOpt, densityOpt, layersOpt, selftestOpt, verifyOpt, noFiguresOpt});
     args.addPositionalArgument(QStringLiteral("scene"), QStringLiteral("a .pflow scene to open"),
                                QStringLiteral("[scene.pflow]"));
     args.process(app);
@@ -88,6 +96,13 @@ int main(int argc, char **argv) {
         const flowy::dev::Report r = flowy::dev::compareWith1x();
         std::printf("%s\n%s\n", r.text().c_str(), r.oneLine().c_str());
         return r.ok() ? 0 : 1;
+    }
+    if (args.isSet(verifyOpt)) {
+        flowy::loadBundledFonts();               // (the figures' axes)
+        return flowy::verify::run(args.value(verifyOpt), !args.isSet(noFiguresOpt), [](const std::string &line) {
+            std::printf("%s\n", line.c_str());
+            std::fflush(stdout);
+        });
     }
 
     bool unlimited = flowy::WindowHost::savedUnlimited();

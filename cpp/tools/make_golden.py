@@ -26,6 +26,9 @@ v211_surface.json — V2-11: body surfaces (physics/surface.py: body_surfaces, p
                      rotate_to_theta0), wall surfaces over the Fit view; particles (particles.py: typical_speed,
                      time_scale, travel_times along the dividing streamlines, nice_top) and one step of
                      kernel.advect_particles for particles that do not start again.
+v212_verification.json — V2-12: every row of 1.x's verification report (app/cli/report.py check_jobs: the analytic
+                     formulas, the assignment's scenes with save → reopen, the accuracy checks): section, case,
+                     quantity, analytic, numerical, tolerance.
 v207_maps.json    — V2-07: the colour maps' bands (app/canvas/contours.py: nice_step, speed_bands, cp_bands with the
                      themes' colours) for random |V| / Cp samples and edge cases.
 """
@@ -835,13 +838,25 @@ def surface_golden():
     return finite({"bodies": bodies, "walls": walls, "particles": parts})
 
 
+def verification_golden():
+    from app.cli.report import check_jobs, scenes
+    rows = []
+    for _label, job in check_jobs(scenes()):
+        for c in job():
+            rows.append({"section": c.section, "case": c.case, "quantity": c.quantity, "analytic": c.analytic,
+                         "numerical": c.numerical if math.isfinite(c.numerical) else None, "tolerance": c.tolerance,
+                         "ok": bool(c.ok)})
+    return {"rows": rows}
+
+
 def render() -> dict:
     """{file name: text} of every golden file."""
     out = {}
     for fname, data in (("v203_physics.json", physics_golden()), ("v203_files.json", file_cases()),
                         ("v204_view.json", view_golden()), ("v206_images.json", images_golden()),
                         ("v207_maps.json", maps_golden()), ("v208_stagnation.json", stagnation_golden()),
-                        ("v210_bodies.json", bodies_golden()), ("v211_surface.json", surface_golden())):
+                        ("v210_bodies.json", bodies_golden()), ("v211_surface.json", surface_golden()),
+                        ("v212_verification.json", verification_golden())):
         out[fname] = json.dumps(data, ensure_ascii=False, indent=0, allow_nan=False) + "\n"
     return out
 
