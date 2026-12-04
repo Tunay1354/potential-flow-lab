@@ -13,7 +13,8 @@ FieldFrame prepareField(const physics::Scene &elements, const physics::ImageSyst
     f.psi = prepareStream(elements, system, view, settings, StreamPart::Psi);
     if (!f.psi.draw)
         return f;
-    if (layers.equipotentials) {
+    const bool arrows = settings.arrows && layers.streamlines;
+    if (layers.equipotentials || arrows) {
         StreamSettings s = settings;
         s.lineWidth = PHI_LINE_WIDTH;
         f.phi = prepareStream(elements, system, view, s, StreamPart::Phi);
@@ -23,6 +24,10 @@ FieldFrame prepareField(const physics::Scene &elements, const physics::ImageSyst
         f.phi.upp = f.psi.upp;
         if (f.phi.kN != f.psi.kN)                            // (|i w| = |w|: the same N, but never mix two)
             f.phi.draw = false;
+        f.phiLines = layers.equipotentials && f.phi.draw;
+        f.arrows = arrows && f.phi.draw;
+        if (f.arrows)
+            f.arrow = arrowSpec(f.psi, f.phi, settings.arrowDensity);
         const double k = std::max(0.0, std::round(std::log2(double(f.psi.sminPx) / PHI_DASH_PX)));
         f.dashK = float(std::ldexp(1.0, int(k)));
     }
@@ -98,7 +103,8 @@ std::vector<float> renderField(const FieldFrame &f, const FieldStyle &style, int
         }
     });
     // 2) the colour: the derivatives as a graphics card takes them (within each 2 × 2 block of pixels)
-    const bool plain = f.streamlines && !f.phi.draw && f.map == MapKind::None;
+    const bool plain = f.streamlines && !f.phiLines && !f.arrows && f.map == MapKind::None;
+    const ArrowShape shape = arrowShape(f.arrow, dpr);
     rows([&](int row) {
         for (int col = 0; col < W; ++col) {
             const size_t k = size_t(row) * W + size_t(col);
@@ -106,7 +112,7 @@ std::vector<float> renderField(const FieldFrame &f, const FieldStyle &style, int
             if (!a.pixel.fluid)
                 continue;
             float *o = &out[k * 4];
-            const float cov = a.coverage;
+            float cov = a.coverage;
             if (plain) {
                 o[0] = style.streamline[0] * cov;
                 o[1] = style.streamline[1] * cov;
@@ -146,14 +152,21 @@ std::vector<float> renderField(const FieldFrame &f, const FieldStyle &style, int
                     lc = 0.0f;
                 over(style.mapLine, style.mapLineAlpha * lc);
             }
-            if (f.phi.draw) {
+            // frame B where it is needed: the φ lines, or an arrow line within reach
+            const ArrowLevel al = f.arrows ? arrowLevel(A, a, f.arrow, shape, dpr) : ArrowLevel{};
+            StreamProbe b;
+            if (f.phiLines || al.near) {
                 float px, py;
                 position(col, row, px, py);
-                const StreamProbe b = streamProbe(f.phi, px, py, dpr, a.speed);
+                b = streamProbe(f.phi, px, py, dpr, a.speed);
+            }
+            if (f.phiLines) {
                 const float P1 = a.s1 / f.dashK;
                 const float on = dashOn(a.r1, 0.5f * P1, a.toPx) * (1.0f - a.frac) + dashOn(a.r1, P1, a.toPx) * a.frac;
                 over(style.equipotential, b.coverage * on);
             }
+            if (al.near)
+                cov = std::max(cov, arrowCoverage(A, a, f.phi, b.pixel, f.arrow, shape, al));
             if (f.streamlines)
                 over(style.streamline, cov);
             o[0] = col3[0];

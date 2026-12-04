@@ -91,7 +91,7 @@ void StreamRenderer::draw(const FieldFrame &ff, const FieldStyle &style, int vx,
     const StreamFrame &f = ff.psi;
     if (!gl_ || !prog_ || !prog_->isLinked() || !f.draw)
         return;
-    const bool phi = ff.phi.draw && debug == 0;
+    const bool phi = ff.phi.draw && (ff.phiLines || ff.arrows) && debug == 0;   // (frame B set up and used)
     // The upload reads our arrays as they are: the pixel-unpack state that Qt's own drawing (text, icons) may have
     // left in the context — a row length, skipped rows / pixels, a bound unpack buffer — is set to the plain
     // defaults for these calls and put back afterwards (V2-06d: the tiles' tables came out shifted on his PC).
@@ -153,7 +153,14 @@ void StreamRenderer::draw(const FieldFrame &ff, const FieldStyle &style, int vx,
     prog_->setUniformValue("u_color", vec3(style.streamline));
     // V2-07: the layers, frame B (φ), the map
     const bool map = ff.map != MapKind::None && debug == 0;
-    prog_->setUniformValue("u_layers", (ff.streamlines || debug != 0 ? 1 : 0) | (phi ? 2 : 0));
+    prog_->setUniformValue("u_layers", (ff.streamlines || debug != 0 ? 1 : 0) | (phi && ff.phiLines ? 2 : 0)
+                                           | (phi && ff.arrows && ff.streamlines ? 4 : 0));
+    const ArrowShape shape = arrowShape(ff.arrow, dpr);
+    prog_->setUniformValue("u_arrowK", ff.arrow.k);
+    prog_->setUniformValue("u_arrowShift", ff.arrow.shift);
+    prog_->setUniformValue("u_arrowHalf", shape.hb);
+    prog_->setUniformValue("u_arrowLen", shape.L);
+    prog_->setUniformValue("u_arrowInv", shape.inv);
     const StreamFrame &b = phi ? ff.phi : f;
     prog_->setUniformValue("u_countB", b.count);
     prog_->setUniformValue("u_elemsB", 3);

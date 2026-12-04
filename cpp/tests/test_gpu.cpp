@@ -299,7 +299,8 @@ private slots:
             {corner90, fitRange(corner90)}, {corner90, Rect{-0.0117, 0.0393, -0.0004, 0.0236}},
             {channel, fitRange(channel)}, {wedge, fitRange(wedge)}, {vortexWall, Rect{-5.4, 5.4, -1.5, 3.5}}};
         const std::vector<FieldLayers> layerSets{{false, true, MapKind::None}, {true, true, MapKind::Speed},
-                                                 {true, false, MapKind::Cp}, {false, false, MapKind::Speed}};
+                                                 {true, false, MapKind::Cp}, {false, false, MapKind::Speed},
+                                                 {true, false, MapKind::None}};   // (V2-09: with the arrows)
         const std::vector<Rgb> speedStops{parseHex("#F6F0E2"), parseHex("#E9D5B0"), parseHex("#D9A877"),
                                           parseHex("#B9714A"), parseHex("#8A4530")};
         const std::array<Rgb, 3> cpColours{parseHex("#4E7FA8"), parseHex("#F6F0E2"), parseHex("#B8432F")};
@@ -324,6 +325,8 @@ private slots:
                     v.setTarget(rect);
                     StreamSettings st;
                     st.density = 2.0;
+                    st.arrows = layers.streamlines;
+                    st.arrowDensity = 3.0;
                     const physics::ImageSystem sys = physics::buildImageSystem(scene);
                     const MapBands bands = mapBands(layers.map, scene, sys, v, speedStops, cpColours);
                     const FieldFrame f = prepareField(scene, sys, v, st, layers, bands);

@@ -34,14 +34,17 @@ inline constexpr float PHI_DASH_PX = 7.5f;       // the dashes' period aimed at 
 
 struct FieldFrame {
     StreamFrame psi;                             // always set up (its speed: the map; its ψ: the φ lines' dashes)
-    StreamFrame phi;                             // the φ lines (draw = false: off)
+    StreamFrame phi;                             // frame B: φ (draw = false: not set up)
     bool streamlines = true;
+    bool phiLines = false;                       // the φ lines (frame B)
+    bool arrows = false;                         // the streamlines' direction arrows (frames A and B, V2-09)
+    ArrowSpec arrow;
     MapKind map = MapKind::None;
     std::vector<float> edges;                    // |V| / N or Cp (edges.size() = colours.size() + 1)
     std::vector<Rgbf> colours;
     float cpScale = 0.0f;                        // N / V_ref
     float dashK = 1.0f;                          // a power of two: dash periods s1 / K, s1 / 2K
-    bool any() const { return psi.draw && (streamlines || phi.draw || map != MapKind::None); }
+    bool any() const { return psi.draw && (streamlines || phiLines || map != MapKind::None); }
 };
 
 // the frame of a view: the ψ frame, the φ frame when wanted, the map's bands (from mapBands, absolute values)

@@ -960,6 +960,95 @@ StreamProbe streamProbe(const StreamFrame &f, float px, float py, float dpr, flo
     return r;
 }
 
+float streamResidual(const StreamFrame &f, const StreamPixel &s, int m, float &spacing) {
+    // (exactly streamProbe's steps for its level m1)
+    const int e1 = m + int(f.base);
+    const float s1 = f.q * pow2(e1);
+    spacing = s1;
+    const float v = f.tables[size_t(s.tile) * STREAM_LEVELS + size_t(m)] + s.psi;
+    float r1 = v - s1 * std::floor(v / s1);
+    if (s.jumps != 0.0f && !f.jumpsWhole) {
+        const float v2_ = r1 + s.jumps * float(f.jumpUnit);
+        r1 = v2_ - s1 * std::floor(v2_ / s1);
+    } else if (s.jumps != 0.0f) {
+        const int E = e1 + f.kN;
+        if (E > 0) {
+            const float k = E >= 24 ? s.jumps : s.jumps - pow2(E) * std::floor(s.jumps / pow2(E));
+            const float jm = k * float(f.jumpUnit);
+            const float v2_ = r1 + jm;
+            r1 = v2_ - s1 * std::floor(v2_ / s1);
+        }
+    }
+    return r1;
+}
+
+ArrowSpec arrowSpec(const StreamFrame &psi, const StreamFrame &phi, double arrowDensity) {
+    ArrowSpec a;
+    a.k = float(std::max(0.0, std::log2(ARROW_SPACING / std::max(arrowDensity, 0.1))));
+    // P = q_B 2^(m + shift + base_B) ≈ S = q 2^(m + base)
+    a.shift = int(std::lround(std::log2(double(psi.q) / double(phi.q)) + double(psi.base) - double(phi.base)));
+    return a;
+}
+
+ArrowShape arrowShape(const ArrowSpec &a, float dpr) {
+    ArrowShape s;
+    s.hb = a.half * dpr;
+    s.L = a.len * dpr;
+    s.inv = 1.0f / std::sqrt(s.L * s.L + s.hb * s.hb);
+    return s;
+}
+
+ArrowLevel arrowLevel(const StreamFrame &A, const StreamProbe &a, const ArrowSpec &spec, const ArrowShape &shape,
+                      float dpr) {
+    ArrowLevel l;
+    if (!a.pixel.fluid)
+        return l;
+    const float sp = std::max(a.speed, A.slowFloor);
+    const float lev = std::log2(A.sminPx * A.upp * sp / A.q) - A.base + spec.k;
+    const float l0 = std::floor(lev);
+    l.frac = lev - l0;
+    l.m = std::clamp(int(l0) + 1, 0, STREAM_LEVELS - 3);
+    l.toPx = dpr / (std::max(a.speed, 1e-30f) * A.upp);
+    float S;
+    const float r = streamResidual(A, a.pixel, l.m, S);
+    l.near = std::min(r, S - r) * l.toPx <= shape.hb + 1.0f;
+    return l;
+}
+
+float arrowCoverage(const StreamFrame &A, const StreamProbe &a, const StreamFrame &B, const StreamPixel &b,
+                    const ArrowSpec &spec, const ArrowShape &shape, const ArrowLevel &level) {
+    if (level.m < 0 || !level.near)
+        return 0.0f;
+    const float toPx = level.toPx;
+    auto at = [&](int m) {
+        float S, S2, P;
+        const float r = streamResidual(A, a.pixel, m, S);
+        const float r2 = streamResidual(A, a.pixel, m + 1, S2);
+        const float dpsi = r < 0.5f * S ? r : r - S;                 // from the nearest arrow line
+        const float c = std::abs(dpsi) * toPx;
+        if (c > shape.hb + 1.0f)
+            return 0.0f;
+        float t = r2 - dpsi;                                         // that line's ψ mod 2S: 0 (even) or S (odd)
+        t = t - S2 * std::floor(t / S2);
+        const bool odd = std::abs(t - S) < 0.5f * S;
+        float rf = streamResidual(B, b, std::clamp(m + spec.shift, 0, STREAM_LEVELS - 1), P);
+        if (odd) {                                                   // (staggered: half a period on the odd lines)
+            rf = rf - 0.5f * P;
+            rf = rf - P * std::floor(rf / P);
+        }
+        const float along = (rf > 0.5f * P ? rf - P : rf) * toPx;    // from the tip, along the flow
+        const float d1 = -(along + shape.L);
+        const float d2 = (c * shape.L + shape.hb * along) * shape.inv;
+        return std::clamp(0.5f - std::max(d1, d2), 0.0f, 1.0f);
+    };
+    const float lo = at(level.m), hi = at(level.m + 1);
+    const float g = std::clamp((level.frac - 0.6f) / 0.3f, 0.0f, 1.0f);   // (a shorter fade than the lines')
+    const float fade = 1.0f - g * g * (3.0f - 2.0f * g);
+    const float still = std::clamp(2.0f * a.speed / A.slowFloor - 1.0f, 0.0f, 1.0f);
+    const float cov = std::max(lo * fade, hi) * still;
+    return std::isfinite(cov) ? cov : 0.0f;
+}
+
 float streamCoverage(const StreamFrame &f, float x, float y, float areaW, float areaH, float dpr) {
     const float px = (x - 0.5f * areaW) * f.upp, py = (0.5f * areaH - y) * f.upp;
     return streamProbe(f, px, py, dpr).coverage;

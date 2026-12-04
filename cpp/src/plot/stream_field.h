@@ -64,6 +64,8 @@ inline constexpr int STREAM_TILES = 4;                // the view's tiles per si
 struct StreamSettings {
     double density = 1.0;        // 1 = 1.x's default number of lines, 2 = twice as many
     double lineWidth = 1.4;      // logical pixels (1.x line_width)
+    bool arrows = false;         // direction arrows on the streamlines (V2-09; the window turns them on, as 1.x)
+    double arrowDensity = 1.0;   // 1.x arrow_density: 1 … 3
 };
 
 struct StreamFrame {
@@ -135,6 +137,43 @@ struct StreamProbe {
 };
 // speedOf ≥ 0: the levels from this speed instead of the frame's own (the φ frame uses the ψ frame's, as the shader)
 StreamProbe streamProbe(const StreamFrame &f, float px, float py, float dpr, float speedOf = -1.0f);
+// ψ / N of a pixel modulo the spacing of level m (the shader's levelResidual; lineCover's steps for any level):
+// `spacing` = that spacing (/ N)
+float streamResidual(const StreamFrame &f, const StreamPixel &s, int m, float &spacing);
+
+// Direction arrows (V2-09). They sit where the streamlines meet the equipotential lines (φ of the φ frame): on every
+// arrow line ψ = i · S (S = a level's spacing, a whole number of the drawn lines' spacing) at φ = (j + i / 2) · P
+// (P ≈ S, a level of the φ frame), staggered from line to line. ψ and φ are fixed in the plane, so the arrows never
+// slide when panning; S comes from the local speed like the lines' spacing (the arrows stay ~ARROW_SPACING apart on
+// screen), and the levels are nested (each level's arrows are a quarter of the finer one's), so on zooming the finer
+// arrows fade in and out as the odd lines do. The arrow's shape is laid in (φ, ψ) about its tip: it follows the line.
+inline constexpr float ARROW_SIZE_PX = 6.5f;     // 1.x arrow_size_px: the head's width (logical px)
+inline constexpr float ARROW_LENGTH_RATIO = 1.35f;   // 1.x ArrowsItem: length = 1.35 × width
+inline constexpr double ARROW_SPACING = 5.1;     // arrow lines ≈ 1.5 × 2^log2(5.1 / density) × the lines' spacing
+                                                 // (1.x: 6.5 × its line distance d / arrow density)
+struct ArrowSpec {
+    float k = 0.0f;              // the arrows' level above the lines' (log2 of the spacing ratio, ≥ 0)
+    int shift = 0;               // the φ frame's level for a ψ level m: m + shift (P ≈ S)
+    float half = 0.5f * ARROW_SIZE_PX, len = ARROW_SIZE_PX * ARROW_LENGTH_RATIO;   // logical px
+};
+ArrowSpec arrowSpec(const StreamFrame &psi, const StreamFrame &phi, double arrowDensity);
+struct ArrowShape {
+    float hb = 0, L = 0, inv = 0;   // half base and length (device px), 1 / √(L² + hb²): the shader's uniforms
+};
+ArrowShape arrowShape(const ArrowSpec &a, float dpr);
+// the level of the arrows at a pixel of frame A (−1: not fluid), its fraction, device px per unit of ψ / N; and whether
+// an arrow line is within reach (then frame B is needed)
+struct ArrowLevel {
+    int m = -1;
+    float frac = 0.0f, toPx = 0.0f;
+    bool near = false;
+};
+ArrowLevel arrowLevel(const StreamFrame &A, const StreamProbe &a, const ArrowSpec &spec, const ArrowShape &shape,
+                      float dpr);
+// the arrows' coverage (0 … 1) at the pixel (frame A's probe, frame B's pixel)
+float arrowCoverage(const StreamFrame &A, const StreamProbe &a, const StreamFrame &B, const StreamPixel &b,
+                    const ArrowSpec &spec, const ArrowShape &shape, const ArrowLevel &level);
+
 // the line coverage (0 … 1) of the pixel whose centre is (x, y) logical px from the data area's top left
 float streamCoverage(const StreamFrame &f, float x, float y, float areaW, float areaH, float dpr);
 

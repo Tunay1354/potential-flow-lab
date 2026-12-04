@@ -31,15 +31,16 @@ MSVC 2022 64-bit** (resmi Qt installer, `C:\Qt`).
    **Help → Save a GPU report…** (V2-06e): aynı karşılaştırma tile tile, kartın ara değerleriyle (ψ, hız, tile, tablo),
    pencerenin kendi OpenGL durumunda; Belgeler\Flowy GPU report\<tarih> klasörüne (report.txt, diff.png, frame.json …).
 
-Şu anki 2.0 penceresi (V2-08): ahşap header + menüler, "engine room" kartında OpenGL plot (sol sürükle = pan,
+Şu anki 2.0 penceresi (V2-09): ahşap header + menüler, "engine room" kartında OpenGL plot (sol sürükle = pan,
 tekerlek / sağ sürükle = zoom, **F** = Fit, zoom 10 000× limitli; grid, eksenler, elemanların sembolleri ve duvarlar,
 **streamline'lar** her pikselde çok seviyeli ψ çizgileri olarak, duvarlı sahnelerde method of images ile; kart
 zorlanırsa dynamic resolution; **φ çizgileri** (kesikli, streamline'larla akış ağı) ve **\|V\| / Cp renk bantları** +
-legend da her pikselde; **stagnation point'ler** (⊗, tıkla = seç: koordinatlar + dividing streamline'lar), arka planda
-hesaplanıyor), preset seçici, STREAMLINES (Show, Density, Line width), LAYERS (All dividing streamlines, Stagnation
+legend da her pikselde; streamline'larda **yön okları** (pan'de kaymıyor, zoom'da yumuşakça girip çıkıyor);
+**stagnation point'ler** (⊗, tıkla = seç: koordinatlar + dividing streamline'lar), arka planda
+hesaplanıyor), preset seçici, STREAMLINES (Show, Density, Line width, Direction arrows, Arrow density), LAYERS (All dividing streamlines, Stagnation
 points, φ, \|V\|, Cp), sahnenin elemanları + scene
 check + wall images, **View → Frame rate**: ekranın yenileme hızı (vsync) / Unlimited. Komut satırı: `Flowy [sahne.pflow] [--theme dark] [--fps unlimited] [--fps-meter]
-[--view x0,x1,y0,y1] [--density D] [--benchmark DOSYA [--seconds S] [--quit]] [--screenshot DOSYA] [--gpu-check] [--gpu-report KLASÖR] [--layers streamlines,phi,speed|cp,stagnation,dividing]`.
+[--view x0,x1,y0,y1] [--density D] [--benchmark DOSYA [--seconds S] [--quit]] [--screenshot DOSYA] [--gpu-check] [--gpu-report KLASÖR] [--layers streamlines,arrows,phi,speed|cp,stagnation,dividing]`.
 
 | Klasör / dosya | İçerik |
 |---|---|

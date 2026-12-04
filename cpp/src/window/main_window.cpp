@@ -275,7 +275,8 @@ void MainWindow::zoomLimit(bool closer) {
 }
 
 // ------------------------------------------------------------------------------------------------ streamlines
-// 1.x's sliders (app/canvas/settings.py SLIDERS): density = 0.2 × position (1 … 10), line width = 0.6 + 0.4 × position
+// 1.x's sliders (app/canvas/settings.py SLIDERS): density = 0.2 × position (1 … 10), line width = 0.6 + 0.4 × position,
+// arrow density = 0.5 + 0.5 × position (1 … 5); "Direction arrows" (1.x app/panels.py)
 QWidget *MainWindow::buildStreamControls(QWidget *parent) {
     auto *box = new QWidget(parent);
     auto *grid = new QGridLayout(box);
@@ -302,19 +303,30 @@ QWidget *MainWindow::buildStreamControls(QWidget *parent) {
     };
     density_ = slider(1, QStringLiteral("Density"), 1, 10, densityValue_);
     width_ = slider(2, QStringLiteral("Line width"), 1, 5, widthValue_);
+    arrows_ = new QCheckBox(QStringLiteral("Direction arrows"), box);
+    arrows_->setChecked(true);
+    grid->addWidget(arrows_, 3, 0, 1, 3);
+    arrowDensity_ = slider(4, QStringLiteral("Arrow density"), 1, 5, arrowDensityValue_);
     grid->setColumnStretch(1, 1);
     auto apply = [this] {
         plot::StreamSettings st = plot_->streamSettings();
         st.density = std::round(0.2 * density_->value() * 1e9) / 1e9;
         st.lineWidth = std::round((0.6 + 0.4 * width_->value()) * 1e9) / 1e9;
+        st.arrows = arrows_->isChecked();
+        st.arrowDensity = 0.5 + 0.5 * arrowDensity_->value();
         densityValue_->setText(QStringLiteral("%1×").arg(st.density, 0, 'g', 3));
         widthValue_->setText(QStringLiteral("%1 px").arg(st.lineWidth, 0, 'g', 3));
+        arrowDensityValue_->setText(QStringLiteral("%1×").arg(st.arrowDensity, 0, 'g', 3));
+        arrowDensity_->setEnabled(st.arrows);
         plot_->setStreamSettings(st);
     };
     connect(density_, &QSlider::valueChanged, this, apply);
     connect(width_, &QSlider::valueChanged, this, apply);
-    density_->setValue(5);                          // 1.x's defaults: density 1, line width 1.4 px
+    connect(arrows_, &QCheckBox::toggled, this, apply);
+    connect(arrowDensity_, &QSlider::valueChanged, this, apply);
+    density_->setValue(5);                          // 1.x's defaults: density 1, line width 1.4 px, arrows on, 1×
     width_->setValue(2);
+    arrowDensity_->setValue(1);
     apply();
     return box;
 }
@@ -353,8 +365,9 @@ QWidget *MainWindow::buildLayerControls(QWidget *parent) {
 }
 
 void MainWindow::setFieldLayers(bool streamlines, bool equipotentials, plot::MapKind map, bool stagnation,
-                                bool dividing) {
+                                bool dividing, bool arrows) {
     showLines_->setChecked(streamlines);
+    arrows_->setChecked(arrows);
     showStagnation_->setChecked(stagnation);
     showDividing_->setChecked(dividing);
     showPhi_->setChecked(equipotentials);
@@ -365,8 +378,13 @@ void MainWindow::setFieldLayers(bool streamlines, bool equipotentials, plot::Map
 void MainWindow::applySceneSettings(const model::SceneDocument &doc) {
     // the plot settings saved with a scene (1.x writes them all): those of the streamlines so far
     for (const auto &[key, v] : doc.settings) {
-        if (v.isBool)
+        if (v.isBool) {
+            if (key == "show_arrows")
+                arrows_->setChecked(v.b);
             continue;
+        }
+        if (key == "arrow_density")
+            arrowDensity_->setValue(std::clamp(int(std::lround((v.x - 0.5) / 0.5)), 1, 5));
         if (key == "density")
             density_->setValue(std::clamp(int(std::lround(v.x / 0.2)), 1, 10));
         else if (key == "line_width")
@@ -389,6 +407,8 @@ WindowState MainWindow::state() const {
     s.hud = plot_->hudVisible();
     s.density = density_->value();
     s.lineWidth = width_->value();
+    s.arrows = arrows_->isChecked();
+    s.arrowDensity = arrowDensity_->value();
     s.streamlines = showLines_->isChecked();
     s.equipotentials = showPhi_->isChecked();
     s.stagnation = showStagnation_->isChecked();
@@ -410,6 +430,8 @@ void MainWindow::restoreState(const WindowState &s) {
     hudAction_->setChecked(s.hud);
     density_->setValue(s.density);
     width_->setValue(s.lineWidth);
+    arrows_->setChecked(s.arrows);
+    arrowDensity_->setValue(s.arrowDensity);
     showLines_->setChecked(s.streamlines);
     showPhi_->setChecked(s.equipotentials);
     showStagnation_->setChecked(s.stagnation);

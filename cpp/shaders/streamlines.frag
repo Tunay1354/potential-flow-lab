@@ -51,6 +51,11 @@ uniform float u_cpScale;     // N / V_ref (Cp = 1 − (speed · this)²)
 uniform float u_mapAlpha;
 uniform vec4 u_mapLine;      // the band edges' lines: colour, alpha
 uniform float u_mapLineWidth;   // logical px
+uniform float u_arrowK;      // V2-09 direction arrows (u_layers bit 2): their level above the lines' (≥ 0)
+uniform int u_arrowShift;    // frame B's level for frame A's level m: m + this
+uniform float u_arrowHalf;   // half the head's width, device px
+uniform float u_arrowLen;    // the head's length, device px
+uniform float u_arrowInv;    // 1 / sqrt(len² + half²)
 uniform int u_debug;         // 0: the lines; 1–3: this pixel's values, for Help → Save a GPU report (V2-06e):
                              // 1 (ψ, w, jumps), 2 (tile + 1, level, table value, tile's head), 3 (J, 1 / R, offset)
 
@@ -403,6 +408,76 @@ float lineCover(float psiSum, float jumps, float speed, int ti, sampler2D tableT
     if (isnan(cov) || isinf(cov)) cov = 0.0;
     return cov;
 }
+// ψ / N modulo the spacing of level m (lineCover's steps for any level; the C++ twin: streamResidual)
+float levelResidual(float psiSum, float jumps, int ti, sampler2D tableT, float q, float base, int kN, float jumpU,
+                    int jumpWhole, int m, out float s) {
+    int e1 = m + int(base);
+    float s1 = q * pow2(e1);
+    s = s1;
+    float tableValue = texelFetch(tableT, ivec2(ti * 256 + m, 0), 0).r;
+    float v = tableValue + psiSum;
+    float r1 = v - s1 * floor(v / s1);
+    if (jumps != 0.0 && jumpWhole == 0) {
+        float v2 = r1 + jumps * jumpU;
+        r1 = v2 - s1 * floor(v2 / s1);
+    } else if (jumps != 0.0) {
+        int E = e1 + kN;
+        if (E > 0) {
+            float k = E >= 24 ? jumps : jumps - pow2(E) * floor(jumps / pow2(E));
+            float v2 = r1 + k * jumpU;
+            r1 = v2 - s1 * floor(v2 / s1);
+        }
+    }
+    return r1;
+}
+
+// V2-09: the direction arrows where the streamlines meet the φ levels (the C++ twin: arrowLevel / arrowCoverage in
+// stream_field.cpp). The arrows' level (from the speed, as the lines'), its fraction, px per ψ, an arrow line in reach?
+bool arrowLevel(float psiSum, float jumps, float speed, int ti, out int m, out float frac, out float toPx) {
+    float sp = max(speed, u_floor);
+    float lev = log2(u_smin * u_upp * sp / u_q) - u_base + u_arrowK;
+    float l0 = floor(lev);
+    frac = lev - l0;
+    m = clamp(int(l0) + 1, 0, 253);
+    toPx = u_dpr / (max(speed, 1e-30) * u_upp);
+    float S;
+    float r = levelResidual(psiSum, jumps, ti, u_table, u_q, u_base, u_kN, u_jump, u_jumpWhole, m, S);
+    return min(r, S - r) * toPx <= u_arrowHalf + 1.0;
+}
+// the arrows of level m at the pixel: on the arrow lines ψ = i S, tips at φ = (j + i / 2) P
+float arrowsAt(float psiSum, float jumps, float psiB, float jumpsB, int ti, int m, float toPx) {
+    float S, S2, P;
+    float r = levelResidual(psiSum, jumps, ti, u_table, u_q, u_base, u_kN, u_jump, u_jumpWhole, m, S);
+    float r2 = levelResidual(psiSum, jumps, ti, u_table, u_q, u_base, u_kN, u_jump, u_jumpWhole, m + 1, S2);
+    float dpsi = r < 0.5 * S ? r : r - S;
+    float c = abs(dpsi) * toPx;
+    if (c > u_arrowHalf + 1.0) return 0.0;
+    float t = r2 - dpsi;
+    t = t - S2 * floor(t / S2);
+    bool odd = abs(t - S) < 0.5 * S;
+    float rf = levelResidual(psiB, jumpsB, ti, u_tableB, u_qB, u_baseB, u_kNB, u_jumpB, u_jumpWholeB,
+                             clamp(m + u_arrowShift, 0, 255), P);
+    if (odd) {
+        rf = rf - 0.5 * P;
+        rf = rf - P * floor(rf / P);
+    }
+    float along = (rf > 0.5 * P ? rf - P : rf) * toPx;
+    float d1 = -(along + u_arrowLen);
+    float d2 = (c * u_arrowLen + u_arrowHalf * along) * u_arrowInv;
+    return clamp(0.5 - max(d1, d2), 0.0, 1.0);
+}
+float arrowCover(float psiSum, float jumps, float psiB, float jumpsB, float speed, int ti, int m, float frac,
+                 float toPx) {
+    float lo = arrowsAt(psiSum, jumps, psiB, jumpsB, ti, m, toPx);
+    float hi = arrowsAt(psiSum, jumps, psiB, jumpsB, ti, m + 1, toPx);
+    float g = clamp((frac - 0.6) / 0.3, 0.0, 1.0);        // (a shorter fade than the lines': few half-faded arrows)
+    float fade = 1.0 - g * g * (3.0 - 2.0 * g);
+    float still = clamp(2.0 * speed / u_floor - 1.0, 0.0, 1.0);
+    float cov = max(lo * fade, hi) * still;
+    if (isnan(cov) || isinf(cov)) cov = 0.0;
+    return cov;
+}
+
 // a dash of the φ lines at ψ mod P (P: the dash period in ψ / N): on in the first half, soft-edged (toPx: px per ψ)
 float dashOn(float r1, float P, float toPx) {
     float t = mod(r1, P) / P;
@@ -469,12 +544,18 @@ void main() {
         col = u_mapLine.rgb * al + col * (1.0 - al);
         a = al + a * (1.0 - al);
     }
-    if ((u_layers & 2) != 0) {                             // φ lines: frame B, dashed along frame A's ψ
-        float psiB, jumpsB;
+    // frame B where it is needed: the φ lines, or an arrow line within reach
+    int am = -1;
+    float afrac = 0.0, atoPx = 0.0;
+    bool arrows = (u_layers & 4) != 0 && arrowLevel(psiSum, jumps, speed, ti, am, afrac, atoPx);
+    float psiB = 0.0, jumpsB = 0.0;
+    if ((u_layers & 2) != 0 || arrows) {
         vec2 wB;
         vec4 b0, b1;
         bool fluidB = true;
         evalFrame(u_elemsB, u_tilesB, u_countB, p, ti, psiB, wB, jumpsB, fluidB, b0, b1);
+    }
+    if ((u_layers & 2) != 0) {                             // φ lines: frame B, dashed along frame A's ψ
         float rB, sB, fB, tB;
         float covB = lineCover(psiB, jumpsB, speed, ti, u_tableB, u_qB, u_baseB, u_kNB, u_jumpB, u_jumpWholeB,
                                u_phiWidth, rB, sB, fB, tB);
@@ -484,6 +565,8 @@ void main() {
         col = u_phiColor * al + col * (1.0 - al);
         a = al + a * (1.0 - al);
     }
+    if (arrows)
+        cov = max(cov, arrowCover(psiSum, jumps, psiB, jumpsB, speed, ti, am, afrac, atoPx));
     if ((u_layers & 1) != 0) {
         col = u_color * cov + col * (1.0 - cov);
         a = cov + a * (1.0 - cov);

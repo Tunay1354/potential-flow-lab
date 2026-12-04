@@ -105,6 +105,12 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > 64 × view) clipped to where nothing before reached: no gaps on a fast pan / zoom out. Lines are cubic Hermite pieces
 > with the flow's direction at every traced point (`FeatureLevel::tangents`, made in the job). `Tracer::freeTrace` runs
 > its seeds on every core (bit-identical lines).
+> **V2-09 notes:** direction arrows per pixel in the shader (`arrowLevel` / `arrowsAt` / `arrowCover`; twin
+> `arrowLevel` / `arrowCoverage` in stream_field.cpp, `streamResidual` = lineCover's residual for any level): tips where
+> the arrow lines ψ = i·S meet φ = (j + i/2)·P (frame B, level m + `ArrowSpec::shift`, P ≈ S), S's level = the lines'
+> level + `ArrowSpec::k` (log2(ARROW_SPACING / arrow density)), nested levels faded like odd lines (shorter fade). Frame B
+> is set up when arrows OR φ lines are on (`FieldFrame::phiLines` / `arrows`; `phi.draw` = frame B valid) and evaluated
+> only near an arrow line. `StreamSettings::arrows` is false by default (the window turns it on): tests keep old pictures.
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

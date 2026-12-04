@@ -4,6 +4,7 @@
 // coverage, pixel by pixel, in slow wall corners (V2-06a / V2-06b: his screenshots); the double-double functions.
 #include "model/scene_file.h"
 #include "physics/ddouble.h"
+#include "plot/field_render.h"
 #include "plot/stream_field.h"
 #include "plot/view.h"
 
@@ -602,6 +603,112 @@ private slots:
         const StreamFrame h = prepareStream(half, v, {});
         QVERIFY(h.draw);
         QCOMPARE(h.quantum, 2.0);
+    }
+
+    void arrowsPointDownstreamAndStayPutWhenPanning() {
+        // V2-09: the direction arrows where the streamlines meet the φ levels — they point along the flow, sit on the
+        // lines, do not move with the view (a pan by 40 px shows the same arrows 40 px further), more with a higher
+        // arrow density
+        using T = ElementType;
+        const int W = 640, H = 400;
+        auto arrowMap = [&](const physics::Scene &scene, const Rect &r, double density) {
+            View v;
+            v.setPixelSize(W, H);
+            v.setTarget(r);
+            StreamSettings st;
+            st.arrows = true;
+            st.arrowDensity = density;
+            const physics::ImageSystem sys = physics::buildImageSystem(scene);
+            const FieldFrame f = prepareField(scene, sys, v, st, FieldLayers{}, MapBands{});
+            std::vector<float> out(size_t(W) * H, 0.0f);
+            if (!f.arrows)
+                return out;
+            const ArrowShape shape = arrowShape(f.arrow, 1.0f);
+            for (int row = 0; row < H; ++row)
+                for (int col = 0; col < W; ++col) {
+                    const float px = (float(col) + 0.5f - 0.5f * W) * f.psi.upp;
+                    const float py = (float(row) + 0.5f - 0.5f * H) * f.psi.upp;
+                    const StreamProbe a = streamProbe(f.psi, px, py, 1.0f);
+                    const ArrowLevel l = arrowLevel(f.psi, a, f.arrow, shape, 1.0f);
+                    if (l.near)
+                        out[size_t(row) * W + size_t(col)] =
+                            arrowCoverage(f.psi, a, f.phi, streamPixel(f.phi, px, py), f.arrow, shape, l);
+                }
+            return out;
+        };
+        // blobs of covered pixels (> 0.5): their pixels
+        auto blobs = [&](const std::vector<float> &m) {
+            std::vector<std::vector<std::pair<int, int>>> out;
+            std::vector<char> seen(m.size(), 0);
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x) {
+                    if (seen[size_t(y) * W + size_t(x)] || m[size_t(y) * W + size_t(x)] <= 0.5f)
+                        continue;
+                    std::vector<std::pair<int, int>> blob, todo{{x, y}};
+                    seen[size_t(y) * W + size_t(x)] = 1;
+                    while (!todo.empty()) {
+                        const auto [cx, cy] = todo.back();
+                        todo.pop_back();
+                        blob.push_back({cx, cy});
+                        for (const auto &[dx, dy] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                            const int nx = cx + dx, ny = cy + dy;
+                            if (nx < 0 || ny < 0 || nx >= W || ny >= H || seen[size_t(ny) * W + size_t(nx)]
+                                || m[size_t(ny) * W + size_t(nx)] <= 0.5f)
+                                continue;
+                            seen[size_t(ny) * W + size_t(nx)] = 1;
+                            todo.push_back({nx, ny});
+                        }
+                    }
+                    out.push_back(std::move(blob));
+                }
+            return out;
+        };
+        for (double alpha : {0.0, 180.0}) {
+            const physics::Scene uniform{make(T::Uniform, {{"V", 1.0}, {"alpha", alpha}})};
+            const auto m = arrowMap(uniform, {-4, 4, -2.5, 2.5}, 1.0);
+            const auto bs = blobs(m);
+            int whole = 0;
+            for (const auto &b : bs) {
+                int x0 = W, x1 = -1, y0 = H, y1 = -1;
+                double cx = 0;
+                for (const auto &[x, y] : b) {
+                    x0 = std::min(x0, x);
+                    x1 = std::max(x1, x);
+                    y0 = std::min(y0, y);
+                    y1 = std::max(y1, y);
+                    cx += x;
+                }
+                cx /= double(b.size());
+                if (x0 == 0 || x1 == W - 1 || b.size() < 12)
+                    continue;                                 // (cut by the edge)
+                ++whole;
+                QVERIFY(x1 - x0 >= 6 && x1 - x0 <= 11 && y1 - y0 <= 8);   // ~8.8 × 6.5 px, lying along the flow
+                // a triangle's centroid lies a third of the way from its base: the base is upstream
+                if (alpha == 0.0)
+                    QVERIFY2(cx - x0 < x1 - cx, qPrintable(QStringLiteral("blob at %1 points left").arg(cx)));
+                else
+                    QVERIFY2(cx - x0 > x1 - cx, qPrintable(QStringLiteral("blob at %1 points right").arg(cx)));
+            }
+            QVERIFY2(whole >= 6 && whole <= 60, qPrintable(QString::number(whole)));
+        }
+        // a pan by 40 px (a slow, curved flow): the same arrows, 40 px further
+        const physics::Scene half{make(T::Uniform, {{"V", 1.0}, {"alpha", 20.0}}), make(T::Source, {{"m", 2.0}})};
+        const Rect r{-3, 5, -2.5, 2.5};
+        const double shift = 40.0 * r.width() / W;
+        const auto a = arrowMap(half, r, 1.0);
+        const auto b = arrowMap(half, {r.x0 + shift, r.x1 + shift, r.y0, r.y1}, 1.0);
+        int arrowPx = 0, moved = 0;
+        for (int y = 0; y < H; ++y)
+            for (int x = 40; x < W; ++x) {
+                const float va = a[size_t(y) * W + size_t(x)], vb = b[size_t(y) * W + size_t(x - 40)];
+                arrowPx += va > 0.5f ? 1 : 0;
+                moved += std::abs(va - vb) > 0.25f ? 1 : 0;
+            }
+        std::fprintf(stderr, "test_stream: arrows, a pan by 40 px: %d of %d arrow pixels differ\n", moved, arrowPx);
+        QVERIFY(arrowPx > 300);
+        QVERIFY2(moved <= arrowPx / 100, qPrintable(QString::number(moved)));
+        // the arrow density: more arrows
+        QVERIFY(blobs(arrowMap(half, r, 3.0)).size() > 2 * blobs(arrowMap(half, r, 1.0)).size());
     }
 };
 
