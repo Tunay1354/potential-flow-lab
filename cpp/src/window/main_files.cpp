@@ -74,9 +74,10 @@ model::SceneDocument MainWindow::currentDocument() const {
         } else if (key == "field_quality") {
             value.x = saved(key) ? saved(key)->x : 2.0;
         } else if (key == "cp_reference") {
-            if (!saved(key) || saved(key)->x == 0.0)
+            const std::optional<double> custom = settings_->cpReference();
+            if (!custom)
                 continue;                         // (none = V∞ of the uniform flow: not written, as 1.x)
-            value.x = saved(key)->x;
+            value.x = *custom;
         } else {
             value.x = settings_->sliderValue(QString::fromStdString(key));
         }

@@ -159,6 +159,13 @@ void PlotWidget::mouseReleaseEvent(QMouseEvent *e) {
                        && std::hypot(e->position().x() - pressPos_.x(), e->position().y() - pressPos_.y()) <= CLICK_PX;
     drag_ = Drag::None;
     setCursorForMode();
+    if (click)                                   // a "needs a reference speed" card: Set V_ref (V2-16)
+        for (const QRectF &card : noteCards_)
+            if (card.contains(e->position())) {
+                emit cpReferenceRequested();
+                e->accept();
+                return;
+            }
     if (click && mode_ != MouseMode::Pan) {      // (Pan never selects)
         // everything under the mouse, nearest first: stagnation points, then elements; a click again on symbols on
         // the same spot (a doublet + a vortex) selects the next one

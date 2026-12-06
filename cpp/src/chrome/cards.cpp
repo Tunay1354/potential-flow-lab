@@ -2,7 +2,9 @@
 
 #include "theme/theme.h"
 
+#include <QComboBox>
 #include <QHBoxLayout>
+#include <QStyledItemDelegate>
 #include <QPainter>
 #include <QVBoxLayout>
 
@@ -157,6 +159,13 @@ void DropIndicator::paintEvent(QPaintEvent *) {
     pen.setCosmetic(true);
     p.setPen(pen);
     p.drawRect(deviceLineRect(this));
+}
+
+QComboBox *themedCombo(QComboBox *combo) {
+    combo->setItemDelegate(new QStyledItemDelegate(combo));
+    combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    combo->setMinimumContentsLength(8);
+    return combo;
 }
 
 }  // namespace flowy

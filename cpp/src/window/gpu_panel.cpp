@@ -1,5 +1,6 @@
 #include "window/gpu_panel.h"
 
+#include "chrome/cards.h"
 #include "plot/frame_meter.h"
 #include "plot/plot_widget.h"
 #include "theme/theme.h"
@@ -60,7 +61,7 @@ GpuPanel::GpuPanel(plot::PlotWidget *plot, QWidget *parent) : QFrame(parent), pl
     auto *form = new QFormLayout;
     form->setContentsMargins(0, 6, 0, 0);
     rate_ = new QComboBox(this);
-    rate_->setItemDelegate(new QStyledItemDelegate(rate_));
+    themedCombo(rate_);
     rate_->setToolTip(QStringLiteral("How often the plot draws a new frame while it moves (View → Frame rate)"));
     rate_->addItem(QStringLiteral("Match screen"), false);
     rate_->addItem(QStringLiteral("Unlimited"), true);

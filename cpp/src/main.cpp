@@ -6,7 +6,7 @@
 //         [--gpu-check]                               Help → Check the GPU against the CPU, printed, then quit
 //         [--gpu-report DIR]                          Help → Save a GPU report into DIR, then quit
 //         [--view x0,x1,y0,y1] [--density D]          (checks)
-//         [--layers streamlines,arrows,phi,speed|cp,stagnation,dividing,bodies]   the plot's layers for this run (checks)
+//         [--layers streamlines,arrows,phi,speed|cp,stagnation,dividing,bodies,surface]   the plot's layers for this run (checks)
 //         [--selftest]                                every result against 1.x's golden data, printed; exit code
 //         [--verify DIR [--no-figures]]               the verification report into DIR (HTML / MD / CSV + figures);
 //                                                     exit code 0 = every check OK (Help → Write the verification report)
@@ -21,6 +21,9 @@
 #include "window/window_host.h"
 
 #include <QApplication>
+#include "window/panels.h"
+
+#include <QCheckBox>
 #include <QCommandLineParser>
 #include <QPixmap>
 #include <QScreen>
@@ -77,7 +80,7 @@ int main(int argc, char **argv) {
                                                    "draws as the CPU, 1: it differs, 2: no report)"),
                                     QStringLiteral("dir"));
     QCommandLineOption layersOpt(QStringLiteral("layers"),
-                                 QStringLiteral("the plot's layers: a list of streamlines, arrows, phi, speed, cp, stagnation, dividing, bodies (checks)"),
+                                 QStringLiteral("the plot's layers: a list of streamlines, arrows, phi, speed, cp, stagnation, dividing, bodies, surface (checks)"),
                                  QStringLiteral("list"));
     QCommandLineOption densityOpt(QStringLiteral("density"), QStringLiteral("streamline density for this run (checks)"),
                                   QStringLiteral("D"));
@@ -149,6 +152,8 @@ int main(int argc, char **argv) {
                                                                           : flowy::plot::MapKind::None,
                                       l.contains(QStringLiteral("stagnation")), l.contains(QStringLiteral("dividing")),
                                       l.contains(QStringLiteral("arrows")), l.contains(QStringLiteral("bodies")));
+        if (l.contains(QStringLiteral("surface")))      // (Surface pressure: the layer and its panel)
+            host.window()->settingsPanel()->layer(QStringLiteral("surface"))->setChecked(true);
     }
     if (args.isSet(gpuCheckOpt)) {
         host.window()->resize(1536, 830);
@@ -194,7 +199,8 @@ int main(int argc, char **argv) {
             QScreen *screen = host.window()->screen();
             const QPixmap shot = screen ? screen->grabWindow(host.window()->winId()) : host.window()->grab();
             shot.save(file);
-            app.quit();
+            app.exit(0);                                    // (not quit(): Qt 6 would close the window first and
+                                                             // a preset is an unsaved scene: "Save changes?" would wait)
         });
     } else {
         host.window()->showMaximized();

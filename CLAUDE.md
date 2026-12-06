@@ -181,6 +181,17 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > `dialogIcon` (kind kept in property "flowy_icon"), its default (or only) button `makePrimary` (objectName + re-polish:
 > setting the name after the button exists does nothing without it), no button icons. New dialogs need nothing extra.
 > Overlay boxes on the plot (stagnation box, coordinate box) are clipped to `data_` (never over the axes' numbers).
+> **V2-16 notes:** Surface pressure = 1.x surface_layer.py + surface_panel.py. `plot/plot_surface.cpp` (PlotWidget's part):
+> body surfaces once per scene on `surfacePool_` (1 thread, `surfaceGeneration_`), walls 120 ms after the view settles
+> (`wallTimer_`), only while `surfacesWanted()` (layer on ∥ panel open: `setSurfacesWanted`); 48 colour bins, `surfaceCpLow`
+> = 1.x cp_scale (round value below the 0.5 % percentile: the traced cylinder gives −4, as 1.x); legend top left; without V∞
+> a note card (`noteCards_`, a click → `cpReferenceRequested`, the Cp map's card too). `cpReference()` = custom V_ref
+> (`setCpReference`) else V∞; `mapBands(..., vRef)`. `window/surface_panel` (CpGraph + SurfacePanel; ticks via
+> `plot::tickValues` + the fill limits, as the plot's axes). The dock opens with the layer, its width remembered in
+> `layout/surface_width` (1.x). Every QComboBox goes through `chrome/cards themedCombo` (may be narrower than its longest
+> item: without it Plot settings was 405 px at least). `~MainWindow` disconnects its children and removes the app event
+> filter: ~QWidget closes the window after the body and a focused field's editingFinished reached the dead window.
+> `--screenshot` ends with `app.exit(0)` (Qt 6 `quit()` closes windows → "Save changes?" for a preset). `--layers …,surface`.
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

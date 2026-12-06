@@ -128,13 +128,14 @@ Bands cpBands(const std::vector<double> &cp, const std::array<Rgb, 3> &colours) 
 }
 
 MapBands mapBands(MapKind kind, const physics::Scene &elements, const physics::ImageSystem &system, const View &view,
-                  const std::vector<Rgb> &speedStops, const std::array<Rgb, 3> &cpColours) {
+                  const std::vector<Rgb> &speedStops, const std::array<Rgb, 3> &cpColours,
+                  std::optional<double> vRef) {
     MapBands out;
     out.kind = kind;
     if (kind == MapKind::None || system.flows.empty())
         return out;
     if (kind == MapKind::Cp) {
-        const auto ref = physics::referenceSpeed(elements);
+        const auto ref = vRef ? vRef : physics::referenceSpeed(elements);
         if (!ref || !(*ref > 0)) {
             out.noReference = true;
             return out;

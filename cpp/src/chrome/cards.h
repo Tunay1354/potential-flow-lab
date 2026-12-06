@@ -7,6 +7,8 @@
 #include <QMap>
 #include <QWidget>
 
+class QComboBox;
+
 namespace flowy {
 
 class Theme;
@@ -18,6 +20,10 @@ void paintPaperGrid(QPainter &p, const QRect &rect, const Theme &theme);
 void frameLines(QPainter &p, const QRectF &r, const Theme &theme, bool top, bool bottom);
 // the rectangle whose 1 px cosmetic border lies on the outermost DEVICE pixels of the widget (also at 125 %)
 QRectF deviceLineRect(const QWidget *w);
+// a drop-down list whose items follow the style sheet (padding, hover colour; Fusion's menu-like delegate would ignore
+// it) and whose field may be narrower than its longest item: 8 characters at least, the open list shows the whole text
+// (1.x themed_combo). Every QComboBox of the program goes through it.
+QComboBox *themedCombo(QComboBox *combo);
 
 // a dock's parts know the paper left around the card (to the window edge)
 class DockPart : public QWidget {

@@ -44,7 +44,7 @@ bool buildProgram(QOpenGLShaderProgram &prog, const char *fragment, QString &err
 }
 
 constexpr int BANDS_SETTLE_MS = 120;      // the colour map's bands: worked out again this long after the view stops
-constexpr double LEGEND_W = 92, LEGEND_H = 214, NOTE_W = 206, NOTE_H = 76;   // 1.x ColorLegend (the note: no link yet)
+constexpr double LEGEND_W = 92, LEGEND_H = 214, NOTE_W = 206, NOTE_H = 96;   // 1.x ColorLegend (the note: with its link)
 constexpr double EDGE_ROOM_PX = 24.0;     // walls are cut this far outside the view (their ends never show)
 
 // pyqtgraph's symbols (ScatterPlotItem.Symbols), unit size, centred
@@ -102,6 +102,11 @@ PlotWidget::PlotWidget(QWidget *parent) : QOpenGLWidget(parent) {
         update();
     });
     pool_.setMaxThreadCount(1);                // (the stagnation points: one background job at a time)
+    surfacePool_.setMaxThreadCount(1);         // (the body surfaces: one job at a time, V2-16)
+    wallTimer_ = new QTimer(this);
+    wallTimer_->setSingleShot(true);
+    wallTimer_->setInterval(120);
+    connect(wallTimer_, &QTimer::timeout, this, [this] { updateWalls(); });
     setAcceptDrops(true);                      // (an element type dragged from the palette)
     zoomTimer_ = new QTimer(this);             // (the smooth wheel)
     zoomTimer_->setTimerType(Qt::PreciseTimer);
@@ -156,6 +161,7 @@ void PlotWidget::applyTheme(const Theme &theme) {
     hud_->applyTheme(theme);
     layoutAreas();
     refreshBands();                            // (the bands' colours)
+    recolourSurfaces();
     update();
 }
 
@@ -184,6 +190,7 @@ void PlotWidget::setElements(const physics::Scene &elements, bool keepFeatures) 
     selected_.reset();
     selectedZ_.reset();
     requestFeatures();
+    surfacesSceneChanged();
     update();
 }
 
@@ -212,6 +219,8 @@ double PlotWidget::zoomVsFit() const {
 void PlotWidget::changed() {
     update();
     requestFeatures();
+    if (surfacesWanted())
+        wallTimer_->start();                   // (the walls' wetted part over the view, when it settles)
     if (map_ != MapKind::None)
         bandsTimer_->start();
     emit viewChanged();
@@ -435,7 +444,10 @@ void PlotWidget::paintOverlay(QPainter &p) {
         drawDividing(p);
         drawBodies(p);                 // (1.x: over the streamlines and dividing lines, under the symbols)
     }
+    drawSurfaces(p, false);            // (V2-16: the bodies' Cp under the symbols, the walls' over the wall lines)
     drawElements(p);
+    drawSurfaces(p, true);
+    drawSurfaceMarker(p);
     if (features)
         drawStagnation(p);
     drawGhost(p);
@@ -565,7 +577,7 @@ void PlotWidget::refreshBands() {
     const std::vector<Rgb> speed = themeStops(*theme_, "map_speed"), cp = themeStops(*theme_, "map_cp");
     if (speed.size() < 2 || cp.size() != 3)
         return;
-    bands_ = plot::mapBands(map_, elements_, images_, view_, speed, {cp[0], cp[1], cp[2]});
+    bands_ = plot::mapBands(map_, elements_, images_, view_, speed, {cp[0], cp[1], cp[2]}, cpRef_);
 }
 
 void PlotWidget::setEquipotentialsShown(bool on) {
@@ -914,48 +926,68 @@ QString legendLabel(double v) {                // 1.x legend._label
 }  // namespace
 
 void PlotWidget::drawLegend(QPainter &p) {
+    noteCards_.clear();
+    drawSurfaceLegend(p);                      // (top left; V2-16)
     if (map_ == MapKind::None || !theme_)
         return;
+    if (bands_.noReference) {                  // Cp without V∞: a note instead of the bands (1.x set_note)
+        drawNoteCard(p, QRectF(data_.right() - 12 - NOTE_W, data_.top() + 12, NOTE_W, NOTE_H), QStringLiteral("Cp"),
+                     QStringLiteral("Cp = 1 − (V / V∞)² needs a reference speed. This scene has no uniform flow (V∞)."));
+        return;
+    }
+    if (!bands_.valid())
+        return;
+    std::vector<QColor> colours;
+    for (const Rgb &c : bands_.bands.colours)
+        colours.emplace_back(c[0], c[1], c[2]);
+    drawBandCard(p, QRectF(data_.right() - 12 - LEGEND_W, data_.top() + 12, LEGEND_W, LEGEND_H),
+                 map_ == MapKind::Cp ? QStringLiteral("Cp") : QStringLiteral("|V|  [m/s]"), bands_.bands.edges, colours);
+}
+
+void PlotWidget::drawNoteCard(QPainter &p, const QRectF &card, const QString &title, const QString &text) {
+    // 1.x ColorLegend.set_note: a card with a message and a clickable action (Set V_ref …)
+    const QFont mono = makeFont("mono", fontSize("mono_size_pt") - 1.5);
+    QFont body = makeFont("families", fontSize("size_pt") - 1.5);
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, false);
+    p.setPen(QPen(theme_->color("accent"), 1));
+    p.setBrush(theme_->color("panel_bg"));
+    p.drawRect(card.adjusted(0.5, 0.5, -0.5, -0.5));
+    p.setFont(mono);
+    p.setPen(theme_->color("text"));
+    p.drawText(QRectF(card.left() + 10, card.top() + 6, card.width() - 20, 16), Qt::AlignLeft | Qt::AlignVCenter,
+               title);
+    p.setFont(body);
+    p.drawText(QRectF(card.left() + 10, card.top() + 24, card.width() - 20, card.height() - 46),
+               Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap, text);
+    body.setUnderline(true);
+    body.setWeight(QFont::DemiBold);
+    p.setFont(body);
+    p.setPen(theme_->color("accent"));
+    p.drawText(QRectF(card.left() + 10, card.bottom() - 22, card.width() - 20, 16), Qt::AlignLeft | Qt::AlignVCenter,
+               QStringLiteral("Set V_ref in Computation  →"));
+    p.restore();
+    noteCards_.push_back(card);
+}
+
+void PlotWidget::drawBandCard(QPainter &p, const QRectF &card, const QString &title, const std::vector<double> &edges,
+                              const std::vector<QColor> &colours) {
+    // 1.x ColorLegend.set_bands: the bands (the highest value on top) with at most ~7 labels
     const QFont mono = makeFont("mono", fontSize("mono_size_pt") - 1.5);
     p.save();
     p.setRenderHint(QPainter::Antialiasing, false);
-    if (bands_.noReference) {                  // Cp without V∞: a note instead of the bands (1.x set_note)
-        const QRectF card(data_.right() - 12 - NOTE_W, data_.top() + 12, NOTE_W, NOTE_H);
-        p.setPen(QPen(theme_->color("accent"), 1));
-        p.setBrush(theme_->color("panel_bg"));
-        p.drawRect(card.adjusted(0.5, 0.5, -0.5, -0.5));
-        p.setFont(mono);
-        p.setPen(theme_->color("text"));
-        p.drawText(QRectF(card.left() + 10, card.top() + 6, NOTE_W - 20, 16), Qt::AlignLeft | Qt::AlignVCenter,
-                   QStringLiteral("Cp"));
-        p.setFont(makeFont("families", fontSize("size_pt") - 1.5));
-        p.drawText(QRectF(card.left() + 10, card.top() + 24, NOTE_W - 20, NOTE_H - 30),
-                   Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
-                   QStringLiteral("Cp = 1 − (V / V∞)² needs a reference speed. This scene has no uniform flow (V∞)."));
-        p.restore();
-        return;
-    }
-    if (!bands_.valid()) {
-        p.restore();
-        return;
-    }
-    const QRectF card(data_.right() - 12 - LEGEND_W, data_.top() + 12, LEGEND_W, LEGEND_H);
     p.setPen(QPen(theme_->color("border"), 1));
     p.setBrush(theme_->color("panel_bg"));
     p.drawRect(card.adjusted(0.5, 0.5, -0.5, -0.5));
     p.setFont(mono);
     p.setPen(theme_->color("text"));
-    p.drawText(QRectF(card.left() + 8, card.top() + 5, LEGEND_W - 12, 16), Qt::AlignLeft | Qt::AlignVCenter,
-               map_ == MapKind::Cp ? QStringLiteral("Cp") : QStringLiteral("|V|  [m/s]"));
-    const double top = card.top() + 26.0, bottom = card.top() + LEGEND_H - 10.0, x0 = card.left() + 10.0, bw = 14.0;
-    const auto &colours = bands_.bands.colours;
-    const auto &edges = bands_.bands.edges;
+    p.drawText(QRectF(card.left() + 8, card.top() + 5, card.width() - 12, 16), Qt::AlignLeft | Qt::AlignVCenter, title);
+    const double top = card.top() + 26.0, bottom = card.bottom() - 10.0, x0 = card.left() + 10.0, bw = 14.0;
     const int n = int(colours.size());
-    const double hb = (bottom - top) / n;
-    for (int k = 0; k < n; ++k) {             // the highest value on top
+    const double hb = (bottom - top) / std::max(n, 1);
+    for (int k = 0; k < n; ++k) {
         const double y = bottom - (k + 1) * hb;
-        const Rgb &c = colours[size_t(k)];
-        p.fillRect(QRectF(x0, y, bw, hb + 0.5), QColor(c[0], c[1], c[2]));
+        p.fillRect(QRectF(x0, y, bw, hb + 0.5), colours[size_t(k)]);
     }
     p.setPen(QPen(theme_->color("border"), 1));
     p.setBrush(Qt::NoBrush);
@@ -964,13 +996,13 @@ void PlotWidget::drawLegend(QPainter &p) {
     std::vector<int> shown;
     for (int k = 0; k < int(edges.size()); k += every)
         shown.push_back(k);
-    if (shown.back() != int(edges.size()) - 1)
+    if (!shown.empty() && shown.back() != int(edges.size()) - 1)
         shown.back() = int(edges.size()) - 1;  // always the top value, never two crowded
     p.setPen(theme_->color("text"));
     for (int k : shown) {
         const double y = bottom - k * hb;
         p.drawLine(QPointF(x0 + bw, y), QPointF(x0 + bw + 4, y));
-        p.drawText(QRectF(x0 + bw + 7, y - 7, LEGEND_W - 10 - bw - 9, 14), Qt::AlignLeft | Qt::AlignVCenter,
+        p.drawText(QRectF(x0 + bw + 7, y - 7, card.width() - 10 - bw - 9, 14), Qt::AlignLeft | Qt::AlignVCenter,
                    legendLabel(edges[size_t(k)]));
     }
     p.restore();

@@ -1,5 +1,6 @@
 #include "window/element_dialog.h"
 
+#include "chrome/cards.h"
 #include "chrome/icons.h"
 #include "theme/theme.h"
 
@@ -87,7 +88,7 @@ ElementDialog::ElementDialog(const ElementView &view, const Theme &theme, bool e
             connect(g, &QButtonGroup::idToggled, this, [this] { updateInfo(); });
         } else if (!p.choices.isEmpty()) {
             auto *c = new QComboBox;
-            c->setItemDelegate(new QStyledItemDelegate(c));
+            themedCombo(c);
             c->addItems(p.choices);
             c->setCurrentIndex(int(p.defaultValue));
             connect(c, &QComboBox::currentIndexChanged, this, [this] { updateInfo(); });

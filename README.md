@@ -57,6 +57,11 @@ tıklanınca bütün sorunları listeler (satıra tıkla = eleman seçilir). Bü
 çubuğu, programın ikonları, ana düğme kahverengi; V2-15a). Kaydedilmemiş sahnenin kopyası birkaç saniyede bir
 veri klasörüne yazılır; program çökerse açılışta "Restore unsaved scene" sorar. Log: `%LOCALAPPDATA%\IZTECH\Flowy 2
 (development)\logs\flowy.log` (Help → Open log folder); beklenmeyen bir hata programı kapatmaz, bir pencere söyler.
+**Surface pressure** (V2-16): Layers → Surface pressure (Cp on surfaces) = body yüzeyleri ve duvarlar Cp renginde + "Cp
+surface" lejandı; solda **Surface pressure paneli** açılır (View → Panels'ten de): yüzey seç, eksen (θ / x / s), Cp
+grafiği (silindirde analitik eğri kesikli), üstünde gezinince plot'ta halka, altında lift / drag ↔ Kutta–Joukowski /
+d'Alembert, ρ. **Computation → Cp reference**: V∞ ya da Custom V_ref (sahneyle kaydedilir); V∞'suz sahnede Layers'ta
+"set V_ref…" notu, lejant kartına tıklamak da oraya götürür.
 Henüz gelmeyen özelliklerin düğmeleri soluk, tooltip'inde paketi yazıyor. Plot: OpenGL (sol sürükle = pan,
 tekerlek / sağ sürükle = zoom, **F** = Fit, zoom 10 000× limitli; grid, eksenler, elemanların sembolleri ve duvarlar,
 **streamline'lar** her pikselde çok seviyeli ψ çizgileri olarak, duvarlı sahnelerde method of images ile; kart
@@ -64,7 +69,7 @@ zorlanırsa dynamic resolution; **φ çizgileri** (kesikli, streamline'larla ak�
 legend da her pikselde; streamline'larda **yön okları** (pan'de kaymıyor, zoom'da yumuşakça girip çıkıyor);
 **stagnation point'ler** (⊗, tıkla = seç: koordinatlar + dividing streamline'lar), arka planda
 hesaplanıyor), **Solid bodies** (body'lerin içi dolu + taralı, kenarı yüzey boyunca), **View → Frame rate**: ekranın yenileme hızı (vsync) / Unlimited. Komut satırı: `Flowy [sahne.pflow] [--theme dark] [--fps unlimited] [--fps-meter]
-[--view x0,x1,y0,y1] [--density D] [--benchmark DOSYA [--seconds S] [--quit]] [--screenshot DOSYA [--gpu-panel]] [--gpu-check] [--gpu-report KLASÖR] [--layers streamlines,arrows,phi,speed|cp,stagnation,dividing,bodies] [--selftest] [--verify KLASÖR [--no-figures]]`.
+[--view x0,x1,y0,y1] [--density D] [--benchmark DOSYA [--seconds S] [--quit]] [--screenshot DOSYA [--gpu-panel]] [--gpu-check] [--gpu-report KLASÖR] [--layers streamlines,arrows,phi,speed|cp,stagnation,dividing,bodies,surface] [--selftest] [--verify KLASÖR [--no-figures]]`.
 **Help → Write the verification report…** (V2-12): 1.x'in doğrulama raporu (108 kontrol: analitik formüller, ödevin 10
 sahnesi, accuracy) Belgeler\\Flowy verification\\<tarih> klasörüne — `verification.html` (figürler içinde, satıra tıkla →
 nasıl hesaplandığı), `.md`, `.csv`, `figures\\`; "Open the report" tarayıcıda açar.
@@ -72,7 +77,7 @@ nasıl hesaplandığı), `.md`, `.csv`, `figures\\`; "Open the report" tarayıc�
 | Klasör / dosya | İçerik |
 |---|---|
 | `cpp/CMakeLists.txt`, `cpp/CMakePresets.json` | C++ projesi; `windows-dev` (onun PC'si), `linux-dev` (sunucu), `windows-ci` |
-| `cpp/src/` | `main.cpp`, `app_info.h` (isim / sürüm), `theme/` (renkler, fontlar, boyutlar, eleman sembolleri; `stylesheet` = 1.x'in Qt stylesheet'i), `chrome/` (header + SHEET pill + GPU kutusu, `cards` (kağıt, çift çerçeveli kartlar, title block), `icons` (kodla çizilen ikonlar), `palette` (ADD paleti)), `window/` (pencere: `main_window` (menüler, dock'lar, status bar, yerleşim), `plot_card` (bar + plot + title block), `panels` (Elements, Plot settings), `gpu_panel` (▾ Graphics card), `window_host` = Frame rate değişince pencereyi yeniden kurar; V2-14: `element_specs` (her eleman tipinin metinleri, formülü, birimleri, işaret düğmeleri), `element_dialog` (Add / Edit diyaloğu), `shortcuts` (değiştirilebilir kısayollar + diyalog)), `app_settings.h` (programın ayarları; testler kendi adlarını kullanır) |
+| `cpp/src/` | `main.cpp`, `app_info.h` (isim / sürüm), `theme/` (renkler, fontlar, boyutlar, eleman sembolleri; `stylesheet` = 1.x'in Qt stylesheet'i), `chrome/` (header + SHEET pill + GPU kutusu, `cards` (kağıt, çift çerçeveli kartlar, title block), `icons` (kodla çizilen ikonlar), `palette` (ADD paleti)), `window/` (pencere: `main_window` (menüler, dock'lar, status bar, yerleşim), `plot_card` (bar + plot + title block), `panels` (Elements, Plot settings), `gpu_panel` (▾ Graphics card), `surface_panel` (Surface pressure paneli, V2-16), `window_host` = Frame rate değişince pencereyi yeniden kurar; V2-14: `element_specs` (her eleman tipinin metinleri, formülü, birimleri, işaret düğmeleri), `element_dialog` (Add / Edit diyaloğu), `shortcuts` (değiştirilebilir kısayollar + diyalog)), `app_settings.h` (programın ayarları; testler kendi adlarını kullanır) |
 | `cpp/src/physics/` (V2-08 … V2-11) | `tracer` (1.x free_trace: RK4 + durma kuralları), `origin` (akışkan nereden geliyor = body'nin tanımı), `stagnation` (Newton, türler, dividing streamline'lar), `bodies` (1.x body_map, surface_pieces), `surface` (body / wall yüzeyleri, Cp, pressure force, Kutta–Joukowski), `particles` (parçacıklar, travel times), `numpy_sum.h` (NumPy'nin toplama sırası) |
 | `cpp/src/plot/` | plot motoru: `view` (görünüm double'da, Fit, zoom limitleri), `ticks` (pyqtgraph eksenleri), `grid` (shader'daki data grid), `wall_geometry` (1.x `app/geometry.py`), `frame_meter` + `frame_hud` (F3), `stream_field` (streamline'ların CPU tarafı + shader'ın C++ ikizi; φ çizgileri = i·F'nin ψ'si, `quarterTurn`), `field_maps` (\|V\| / Cp bantları, 1.x `contours.py`), `field_render` (bir karenin bütün piksel katmanları + CPU renderer), `stream_gl` (hepsini GPU'da çizen geçiş), `body_shapes` (Solid bodies'in dolgusu ve kenarı), `gpu_report` (Help → Developer (2.0) → Save a GPU report), `plot_widget` (OpenGL: her kare baştan), `plot_editing` (V2-14: fare modları, eleman seçme / sürükleme, Shift-ızgara, yumuşak tekerlek, paletten bırakma) |
 | `cpp/shaders/` | GPU programları (GLSL): `fullscreen.vert`, `grid.frag`, `streamlines.frag`, `upscale.frag` (dynamic resolution) — programın içine gömülür |

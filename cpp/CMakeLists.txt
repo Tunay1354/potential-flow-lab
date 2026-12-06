@@ -74,7 +74,7 @@ add_library(flowy_core STATIC
     src/plot/drawn_lines.h src/plot/drawn_lines.cpp
     src/verify/program_checks.h src/verify/program_checks.cpp
     src/verify/report.h src/verify/report.cpp
-    src/plot/plot_widget.h src/plot/plot_widget.cpp src/plot/gpu_report.cpp src/plot/plot_editing.cpp
+    src/plot/plot_widget.h src/plot/plot_widget.cpp src/plot/gpu_report.cpp src/plot/plot_editing.cpp src/plot/plot_surface.cpp
     src/window/main_window.h src/window/main_window.cpp
     src/window/plot_card.h src/window/plot_card.cpp
     src/window/panels.h src/window/panels.cpp
@@ -84,6 +84,7 @@ add_library(flowy_core STATIC
     src/window/shortcuts.h src/window/shortcuts.cpp
     src/window/issues_popup.h src/window/issues_popup.cpp
     src/window/main_files.cpp
+    src/window/surface_panel.h src/window/surface_panel.cpp
     src/app/errors.h src/app/errors.cpp
     src/app/recovery.h src/app/recovery.cpp
     src/app/recent_files.h src/app/recent_files.cpp
@@ -154,4 +155,5 @@ flowy_test(test_plot)
 flowy_test(test_stream)
 flowy_test(test_edit)
 flowy_test(test_files)
+flowy_test(test_surface)
 flowy_test(test_gpu NATIVE_ON_WINDOWS)

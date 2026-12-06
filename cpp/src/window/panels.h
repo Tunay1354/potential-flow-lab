@@ -20,6 +20,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QFormLayout;
 class QGroupBox;
 class QLabel;
@@ -130,6 +131,15 @@ public:
     // Computation → While dragging (a program setting): 0 everything live, 1 hide the features, 2 freeze
     QComboBox *dragMode() const { return dragMode_; }
     QCheckBox *layer(const QString &key) const { return layers_.value(key); }
+    // Computation → Cp reference (V2-16): "From uniform flow (V∞)" (none) or a custom V_ref; set without a signal
+    std::optional<double> cpReference() const;
+    void setCpReference(std::optional<double> vRef);
+    QComboBox *cpReferenceBox() const { return cpRef_; }
+    QDoubleSpinBox *vRefBox() const { return vRef_; }
+    // the Cp layers' "needs a reference speed V_ref: set V_ref…" notes (no V∞ and no custom V_ref)
+    void setCpAvailable(bool available);
+    bool cpNoteShown(const QString &key) const;
+    void showCpReference();                    // the V_ref field in view: Computation shown, Custom chosen, focused
     QStringList layerKeys() const { return layerOrder_; }
 
     // the sections the user can hide (right-click on the panel's title, or View → Panels)
@@ -145,6 +155,7 @@ signals:
     void settingChanged(const QString &key, double value);
     void arrowsChanged(bool on);
     void dragModeChanged(int index);
+    void cpReferenceChanged();                 // (cpReference() has the new value)
     void layerChanged(const QString &key, bool on);
     void sectionsChanged();
     void message(const QString &text);
@@ -158,7 +169,9 @@ private:
     void viewTyped();
     ViewSpinBox *xmin_ = nullptr, *xmax_ = nullptr, *ymin_ = nullptr, *ymax_ = nullptr;
     QCheckBox *arrows_ = nullptr;
-    QComboBox *dragMode_ = nullptr;
+    QComboBox *dragMode_ = nullptr, *cpRef_ = nullptr;
+    QDoubleSpinBox *vRef_ = nullptr;
+    QMap<QString, QLabel *> cpNotes_;
     QMap<QString, QSlider *> sliders_;
     QMap<QString, QCheckBox *> layers_;
     QStringList layerOrder_;

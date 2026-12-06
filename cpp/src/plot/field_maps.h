@@ -10,6 +10,7 @@
 #include "plot/view.h"
 
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -46,7 +47,9 @@ struct MapBands {
     double vRef = 0.0;
     bool valid() const { return kind != MapKind::None && bands.edges.size() >= 2; }
 };
+// vRef: Cp's reference speed (Computation → Cp reference: a custom V_ref); none = V∞ of the uniform flow(s)
 MapBands mapBands(MapKind kind, const physics::Scene &elements, const physics::ImageSystem &system, const View &view,
-                  const std::vector<Rgb> &speedStops, const std::array<Rgb, 3> &cpColours);
+                  const std::vector<Rgb> &speedStops, const std::array<Rgb, 3> &cpColours,
+                  std::optional<double> vRef = std::nullopt);
 
 }  // namespace flowy::plot

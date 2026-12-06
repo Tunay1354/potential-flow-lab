@@ -105,9 +105,10 @@ private slots:
         QCOMPARE(menus, (QStringList{QStringLiteral("File"), QStringLiteral("Edit"), QStringLiteral("Elements"),
                                      QStringLiteral("View"), QStringLiteral("Presets"), QStringLiteral("Help")}));
         const auto docks = w.findChildren<QDockWidget *>();
-        QCOMPARE(docks.size(), 2);
+        QCOMPARE(docks.size(), 3);                 // Elements, Plot settings; Surface pressure (V2-16)
         for (QDockWidget *d : docks)
-            QCOMPARE(w.dockWidgetArea(d), Qt::RightDockWidgetArea);
+            QCOMPARE(w.dockWidgetArea(d), d == w.surfaceDock() ? Qt::LeftDockWidgetArea : Qt::RightDockWidgetArea);
+        QVERIFY(w.surfaceDock()->isHidden());      // (it opens with its layer)
         QCOMPARE(w.findChild<ElementPalette *>()->findChildren<QToolButton *>().size(), 6);
         QCOMPARE(w.card()->titleBlock()->value(QStringLiteral("file")), QStringLiteral("not saved"));
 
@@ -133,7 +134,7 @@ private slots:
         QCOMPARE(w.plot()->map(), plot::MapKind::Cp);
         sp->setSliderValue(QStringLiteral("density"), 1.6);
         QCOMPARE(w.plot()->streamSettings().density, 1.6);
-        QVERIFY(!sp->layer(QStringLiteral("surface"))->isEnabled());   // (V2-16)
+        QVERIFY(sp->layer(QStringLiteral("surface"))->isEnabled());    // (since V2-16; test_surface)
 
         // the layout: palette side, hidden sections, reset
         w.setPaletteSide(QStringLiteral("right"));

@@ -46,6 +46,7 @@ class GpuPanel;
 class HeaderBar;
 class PlotCard;
 class SettingsPanel;
+class SurfacePanel;
 class Theme;
 struct GpuInfo;
 class ElementDialog;
@@ -73,6 +74,7 @@ struct WindowState {
     QByteArray docks;                          // QMainWindow::saveState
     QString paletteSide = QStringLiteral("left");
     QStringList hiddenSections;
+    std::optional<double> cpReference;         // Computation → Cp reference (custom V_ref)
 };
 
 class MainWindow : public QMainWindow {
@@ -86,6 +88,10 @@ public:
     PlotCard *card() const { return card_; }
     SettingsPanel *settingsPanel() const { return settings_; }
     ElementsPanel *elementsPanel() const { return elements_; }
+    SurfacePanel *surfacePanel() const { return surfacePanel_; }
+    QDockWidget *surfaceDock() const { return dockSurface_; }
+    QDockWidget *settingsDock() const { return dockSettings_; }
+    void showCpReference();                        // "set V_ref…" (a note card, the panels): the V_ref field in view
     QString infoText() const;                      // what the program runs on (the Graphics card panel, About, tests)
     // ---- the scene as a file (V2-15; 1.x app/window/files.py). Each returns false when cancelled or failed.
     bool newScene();                               // File → New: empty scene, default view, empty undo history
@@ -201,7 +207,7 @@ private:
     PlotCard *card_ = nullptr;
     ElementsPanel *elements_ = nullptr;
     SettingsPanel *settings_ = nullptr;
-    QDockWidget *dockElements_ = nullptr, *dockSettings_ = nullptr;
+    QDockWidget *dockElements_ = nullptr, *dockSettings_ = nullptr, *dockSurface_ = nullptr;
     bool layoutIsDefault_ = true;
     bool shownOnce_ = false;
     GpuPanel *gpuPanel_ = nullptr;
@@ -225,6 +231,14 @@ private:
     std::shared_ptr<model::SceneDocument> sceneDoc_;
     QString sceneDocPath_;
     RecentFiles recent_;
+    SurfacePanel *surfacePanel_ = nullptr;
+    void updateCpAvailable();
+    void fitSurfaceDock();
+    bool surfaceAlone() const;
+    std::pair<int, int> surfaceWidthRange() const;
+    int surfaceWidth() const;
+    void rememberSurfaceWidth();
+    bool surfaceFitted_ = false;                   // opened and set to its width (a hiding after it remembers it)
     recovery::SessionRecovery *recovery_ = nullptr;
     QMenu *recentMenu_ = nullptr;
     bool writeScene(const QString &path);

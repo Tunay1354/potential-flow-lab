@@ -25,6 +25,7 @@
 #include "window/gpu_panel.h"
 #include "window/panels.h"
 #include "window/plot_card.h"
+#include "window/surface_panel.h"
 
 #include <mutex>
 
@@ -80,6 +81,7 @@ namespace flowy {
 
 namespace {
 
+constexpr const char *SURFACE_WIDTH_KEY = "layout/surface_width";   // the Surface pressure panel's width (1.x)
 constexpr int LAYOUT_STATE_VERSION = 2013;      // bump when the dock layout changes (an old saved layout is ignored)
 constexpr int DEFAULT_ELEMENTS_HEIGHT = 260;    // px: the Elements panel of the default layout
 
@@ -167,6 +169,9 @@ MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(
     dockElements_->widget()->setMinimumHeight(int(layoutValue("elements_panel_min_height")));
     settings_ = new SettingsPanel;
     dockSettings_ = makeDock(QStringLiteral("Plot settings"), settings_);
+    surfacePanel_ = new SurfacePanel;              // (V2-16: on the left, hidden; it opens with its layer)
+    surfacePanel_->setPlot(plot());
+    dockSurface_ = makeDock(QStringLiteral("Surface pressure"), surfacePanel_);
     defaultDockLayout();
     gpuPanel_ = new GpuPanel(plot(), this);                // over the window's right part (not a side panel)
 
@@ -254,6 +259,11 @@ MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(
 MainWindow::~MainWindow() {
     if (errors::Reporter::instance().windowParent == this)
         errors::Reporter::instance().windowParent = nullptr;
+    // ~QWidget closes the window AFTER this body: the focus leaves a field (V_ref's editingFinished …) and events still
+    // come — nothing of that may reach this half-destroyed window (its model and panels' data are gone by then)
+    qApp->removeEventFilter(this);
+    for (QObject *child : findChildren<QObject *>())
+        QObject::disconnect(child, nullptr, this, nullptr);
 }
 
 plot::PlotWidget *MainWindow::plot() const { return card_->plot(); }
@@ -291,9 +301,15 @@ void MainWindow::placeDockCard(QDockWidget *d) {
 }
 
 void MainWindow::defaultDockLayout() {
-    // Elements above Plot settings on the right; the heights again once the window has its final size
-    for (QDockWidget *d : {dockElements_, dockSettings_})
+    // Elements above Plot settings on the right; the heights again once the window has its final size. Surface
+    // pressure on the left (the graph needs the height), hidden: View → Panels, or it opens with its layer (1.x);
+    // an open one stays open
+    const bool surfaceOpen = dockSurface_->isVisible();
+    for (QDockWidget *d : {dockElements_, dockSettings_, dockSurface_})
         removeDockWidget(d);
+    addDockWidget(Qt::LeftDockWidgetArea, dockSurface_);
+    placeDockCard(dockSurface_);
+    dockSurface_->setVisible(surfaceOpen);
     addDockWidget(Qt::RightDockWidgetArea, dockElements_);
     addDockWidget(Qt::RightDockWidgetArea, dockSettings_);
     splitDockWidget(dockElements_, dockSettings_, Qt::Vertical);
@@ -329,7 +345,12 @@ void MainWindow::resizeDock(QDockWidget *d, int size, Qt::Orientation o) {
 }
 
 void MainWindow::resetLayout() {
+    // the layout of the first start; an open Surface pressure panel stays open, in its default place and width
+    const bool surfaceOpen = dockSurface_->isVisible();
     defaultDockLayout();
+    settings().remove(QString::fromLatin1(SURFACE_WIDTH_KEY));   // (after: hiding it just remembered its width)
+    if (surfaceOpen)
+        dockSurface_->show();
     setPaletteSide(QStringLiteral("left"));
     for (const QString &k : settings_->sectionKeys())
         settings_->setSectionVisible(k, true);
@@ -343,6 +364,8 @@ void MainWindow::saveLayout() {
     s.setValue(QStringLiteral("layout/state"), saveState(LAYOUT_STATE_VERSION));
     s.setValue(QStringLiteral("layout/palette_side"), paletteSide_);
     s.setValue(QStringLiteral("layout/hidden_sections"), settings_->hiddenSections().join(QLatin1Char(',')));
+    if (dockSurface_->isVisible())
+        rememberSurfaceWidth();
 }
 
 void MainWindow::restoreLayout() {
@@ -354,14 +377,14 @@ void MainWindow::restoreLayout() {
     const QByteArray state = s.value(QStringLiteral("layout/state")).toByteArray();
     if (!state.isEmpty() && QMainWindow::restoreState(state, LAYOUT_STATE_VERSION)) {
         layoutIsDefault_ = false;
-        for (QDockWidget *d : {dockElements_, dockSettings_}) {
+        for (QDockWidget *d : {dockElements_, dockSettings_, dockSurface_}) {
             const Qt::DockWidgetArea a = dockWidgetArea(d);
             if (d->isFloating() || (a != Qt::LeftDockWidgetArea && a != Qt::RightDockWidgetArea)) {
                 defaultDockLayout();               // never a forbidden place
                 break;
             }
         }
-        for (QDockWidget *d : {dockElements_, dockSettings_})
+        for (QDockWidget *d : {dockElements_, dockSettings_, dockSurface_})
             placeDockCard(d);
     }
     setPaletteSide(s.value(QStringLiteral("layout/palette_side"), QStringLiteral("left")).toString());
@@ -530,7 +553,7 @@ void MainWindow::buildMenus() {
     QMenu *panels = view->addMenu(QStringLiteral("Panels"));
     panels->addAction(dockElements_->toggleViewAction());
     panels->addAction(dockSettings_->toggleViewAction());
-    disabledAction(panels, QStringLiteral("Surface pressure"), "V2-16");
+    panels->addAction(dockSurface_->toggleViewAction());
     QAction *gpuPanel = panels->addAction(QStringLiteral("Graphics card"));     // = the arrow beside the GPU box
     gpuPanel->setCheckable(true);
     connect(gpuPanel, &QAction::toggled, this, &MainWindow::setGpuPanelShown);
@@ -857,7 +880,7 @@ QString MainWindow::probeText() const {
     const physics::cplx w = physics::complexVelocity(els, z);
     const double u = w.real(), v = -w.imag(), V = std::hypot(u, v);
     QString text = where + QStringLiteral("u = %1   v = %2   |V| = %3").arg(fixed(u), fixed(v), fixed(V));
-    if (const auto vRef = physics::referenceSpeed(els))
+    if (const auto vRef = plot()->cpReference())
         text += QStringLiteral("   Cp = %1").arg(fixed(1.0 - (V / *vRef) * (V / *vRef)));
     else
         text += QStringLiteral("   Cp: no V_ref");
@@ -952,6 +975,32 @@ void MainWindow::connectPanels() {
         settings_->slider(QStringLiteral("arrow_density"))->setEnabled(on);
     });
     connect(settings_, &SettingsPanel::layerChanged, this, &MainWindow::layerToggled);
+    // Cp's reference speed (V2-16) and the Surface pressure panel
+    connect(settings_, &SettingsPanel::cpReferenceChanged, this, [this] {
+        plot()->setCpReference(settings_->cpReference());
+        probe_->setText(probeText());
+        updateCpAvailable();
+    });
+    connect(plot(), &plot::PlotWidget::cpReferenceRequested, this, &MainWindow::showCpReference);
+    connect(surfacePanel_, &SurfacePanel::cpReferenceRequested, this, &MainWindow::showCpReference);
+    connect(dockSurface_, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+        plot()->setSurfacesWanted(visible);
+        if (visible)
+            surfacePanel_->refresh();
+        else
+            plot()->showSurfaceMarker(std::nullopt);
+        // opened: as wide as last time (or the default); closed: its width is remembered (1.x). Not while it is
+        // dragged to another place (Qt hides and shows it then)
+        if (dockSurface_->isFloating() || (QApplication::mouseButtons() & Qt::LeftButton))
+            return;
+        if (visible) {
+            if (!surfaceFitted_)
+                QTimer::singleShot(0, this, [this] { fitSurfaceDock(); });
+        } else if (surfaceFitted_) {             // (not the hiding while a layout is restored)
+            rememberSurfaceWidth();
+            surfaceFitted_ = false;
+        }
+    });
     connect(settings_, &SettingsPanel::message, this, [this](const QString &t) { flash(t); });
     connect(settings_, &SettingsPanel::sectionsChanged, this, [this] {
         const QStringList hidden = settings_->hiddenSections();
@@ -1010,6 +1059,11 @@ void MainWindow::layerToggled(const QString &key, bool on) {
         p->setBodiesShown(on);
     else if (key == QLatin1String("grid"))
         p->setGridShown(on);
+    else if (key == QLatin1String("surface")) {
+        p->setSurfaceShown(on);
+        if (on != dockSurface_->isVisible())   // the graph and the forces come and go with the colours (1.x)
+            dockSurface_->setVisible(on);
+    }
     else if (key == QLatin1String("speed") || key == QLatin1String("cp")) {
         QCheckBox *speed = settings_->layer(QStringLiteral("speed")), *cp = settings_->layer(QStringLiteral("cp"));
         if (on)                                   // (one map at a time, as 1.x)
@@ -1033,6 +1087,12 @@ void MainWindow::setFieldLayers(bool streamlines, bool equipotentials, plot::Map
 // ------------------------------------------------------------------------------------------------ scenes
 void MainWindow::applySceneSettings(const model::SceneDocument &doc) {
     // the plot settings saved with a scene (1.x writes them all): those that 2.0 draws so far
+    std::optional<double> cpRef;                  // (missing: V∞ of the uniform flow, as 1.x)
+    for (const auto &[key, v] : doc.settings)
+        if (key == "cp_reference" && !v.isBool && v.x > 0)
+            cpRef = v.x;
+    settings_->setCpReference(cpRef);
+    plot()->setCpReference(cpRef);
     for (const auto &[key, v] : doc.settings) {
         const QString k = QString::fromStdString(key);
         if (v.isBool) {
@@ -1140,10 +1200,13 @@ void MainWindow::zoomLimit(bool closer) {
 void MainWindow::onModelChanged(std::optional<int> focus) {
     // the model changed (any command, undo, redo, load): the list with the row to select, the plot, the rest
     sceneDoc_->elements = model_->elements();
+    if (surfacePanel_)
+        surfacePanel_->setElements(model_->elements());
     if (recovery_)
         recovery_->changed();                     // (a copy a few seconds later, or none when nothing is unsaved)
     plot()->setElements(model_->elements(), keepFeatures_);
     keepFeatures_ = false;
+    updateCpAvailable();                          // (after the plot has the new scene: its V∞ decides)
     sceneChanged(focus);
     plot()->setSelectedElement(elements_->currentRow());
     updateEditActions();
@@ -1397,6 +1460,7 @@ WindowState MainWindow::state() const {
     s.docks = saveState(LAYOUT_STATE_VERSION);
     s.paletteSide = paletteSide_;
     s.hiddenSections = settings_->hiddenSections();
+    s.cpReference = settings_->cpReference();
     return s;
 }
 
@@ -1415,13 +1479,15 @@ void MainWindow::restoreState(const WindowState &s) {
     settings_->setSliderValue(QStringLiteral("density"), s.density);
     settings_->setSliderValue(QStringLiteral("line_width"), s.lineWidth);
     settings_->setSliderValue(QStringLiteral("arrow_density"), s.arrowDensity);
+    settings_->setCpReference(s.cpReference);
+    plot()->setCpReference(s.cpReference);
     settings_->arrows()->setChecked(s.arrows);
     for (auto it = s.layers.begin(); it != s.layers.end(); ++it)
         if (QCheckBox *c = settings_->layer(it.key()))
             c->setChecked(it.value());
     if (!s.docks.isEmpty() && QMainWindow::restoreState(s.docks, LAYOUT_STATE_VERSION)) {
         layoutIsDefault_ = false;
-        for (QDockWidget *d : {dockElements_, dockSettings_})
+        for (QDockWidget *d : {dockElements_, dockSettings_, dockSurface_})
             placeDockCard(d);
     }
     setPaletteSide(s.paletteSide);
@@ -1528,7 +1594,9 @@ void MainWindow::applyTheme(const Theme &theme) {
     pal.setColor(QPalette::Link, theme.color("accent"));
     qApp->setPalette(pal);
     header_->applyTheme(theme);
-    for (QDockWidget *d : {dockElements_, dockSettings_}) {
+    if (surfacePanel_)
+        surfacePanel_->applyTheme(theme);
+    for (QDockWidget *d : {dockElements_, dockSettings_, dockSurface_}) {
         static_cast<DockPart *>(d->titleBarWidget())->setTheme(&theme);
         static_cast<DockPart *>(d->widget())->setTheme(&theme);
     }
@@ -1638,6 +1706,65 @@ void MainWindow::refreshLive() {
 
 void MainWindow::colourTitleBar() {
     flowy::colourTitleBar(this, *theme_);                // (chrome/window_chrome: every other window gets it when shown)
+}
+
+}  // namespace flowy
+
+namespace flowy {
+
+// ------------------------------------------------------------------------------------------------ V2-16 Cp reference
+void MainWindow::showCpReference() {
+    if (!dockSettings_->isVisible())
+        dockSettings_->show();
+    settings_->showCpReference();
+    flash(QStringLiteral("Enter a reference speed V_ref for Cp (Computation → Cp reference)."));
+}
+
+void MainWindow::updateCpAvailable() {
+    // the "needs a reference speed V_ref" notes: only when there is something to compute (an empty page has no V∞
+    // either, but nothing is missing there)
+    bool any = false;
+    for (const physics::Element &e : model_->elements())
+        any = any || e.enabled;
+    settings_->setCpAvailable(!any || plot()->cpReference().has_value());
+}
+
+bool MainWindow::surfaceAlone() const {
+    // nothing else open on its side: its column's width is its own
+    const Qt::DockWidgetArea area = dockWidgetArea(dockSurface_);
+    for (QDockWidget *d : {dockElements_, dockSettings_})
+        if (d->isVisible() && dockWidgetArea(d) == area)
+            return false;
+    return true;
+}
+
+std::pair<int, int> MainWindow::surfaceWidthRange() const {
+    // a remembered width outside [240 px, 45 % of the window] is not used (1.x SURFACE_WIDTH_RANGE)
+    const int lo = 240;
+    return {lo, std::max(lo + 60, int(0.45 * std::max(width(), 1)))};
+}
+
+int MainWindow::surfaceWidth() const {
+    // the width it opens with: the remembered one, or the default (LAYOUT surface_panel_width)
+    const auto [lo, hi] = surfaceWidthRange();
+    const int w = settings().value(QString::fromLatin1(SURFACE_WIDTH_KEY), 0).toInt();
+    return lo <= w && w <= hi ? w : int(layoutValue("surface_panel_width"));
+}
+
+void MainWindow::rememberSurfaceWidth() {
+    const auto [lo, hi] = surfaceWidthRange();
+    const int w = dockSurface_->width();
+    if (!dockSurface_->isFloating() && surfaceAlone() && lo <= w && w <= hi)
+        settings().setValue(QString::fromLatin1(SURFACE_WIDTH_KEY), w);
+}
+
+void MainWindow::fitSurfaceDock() {
+    // a newly opened Surface pressure panel: as wide as last time (1.x _fit_surface_dock)
+    if (!dockSurface_->isVisible() || dockSurface_->isFloating() || (QApplication::mouseButtons() & Qt::LeftButton))
+        return;                                   // (where the user drags it, it stays: saveState keeps it)
+    if (surfaceAlone())
+        resizeDock(dockSurface_, surfaceWidth(), Qt::Horizontal);
+    surfaceFitted_ = true;
 }
 
 }  // namespace flowy

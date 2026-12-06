@@ -12,6 +12,7 @@
 
 #include "physics/field.h"
 #include "physics/stagnation.h"
+#include "physics/surface.h"
 #include "plot/body_shapes.h"
 #include "plot/field_render.h"
 #include "plot/frame_meter.h"
@@ -85,6 +86,8 @@ public:
     // image); prepareFrame() lays out the axes for the current view first
     void prepareFrame();
     void paintOverlay(QPainter &p);
+    void paintLegends(QPainter &p) { drawLegend(p); }   // the legends' cards (top left / right; tests, pictures)
+    QPointF widgetPoint(physics::cplx z) const { return toWidget(z); }
     std::optional<QPointF> cursorData() const; // the mouse's position in data coordinates (over the data area)
 
     const GpuInfo &gpuInfo() const { return gpu_; }
@@ -131,6 +134,23 @@ public:
     void setGridShown(bool on);                // V2-13: the background grid
     bool gridShown() const { return showGrid_; }
     const BodyShapes *bodies() const;          // the view's level's (nullptr: not worked out)
+    // Surface pressure (V2-16; 1.x app/canvas/surface_layer.py): the body surfaces and the walls drawn as thick lines
+    // coloured by Cp (blue = suction, red = stagnation, Cp = 1), legend top left. The bodies belong to the whole scene
+    // (worked out in the background when it changes), the walls to the view (sampled again 120 ms after it settles).
+    // Only worked out while someone needs them: this layer, or the Surface pressure panel (setSurfacesWanted)
+    void setSurfaceShown(bool on);
+    bool surfaceShown() const { return showSurface_; }
+    void setSurfacesWanted(bool on);
+    std::vector<physics::Surface> surfaces() const;   // the bodies, then the walls over the view
+    bool surfacesComputing() const { return surfacesComputing_; }
+    bool surfacesPending() const { return surfacesComputing_ || wallTimer_->isActive(); }   // (tests)
+    double surfaceCpLow() const { return surfaceLo_; }     // the lowest Cp of the colour scale
+    QColor surfaceColour(double cp) const;     // a Cp value's colour on the plot (in its 48 steps)
+    void showSurfaceMarker(std::optional<physics::cplx> z);   // a ring on a surface (the panel's hover)
+    // Cp's reference speed (Computation → Cp reference): a custom V_ref, or none = V∞ of the uniform flow(s)
+    void setCpReference(std::optional<double> vRef);
+    std::optional<double> customCpReference() const { return cpRef_; }
+    std::optional<double> cpReference() const;
     FieldStyle fieldStyle() const;             // the theme's colours of the per-pixel layers
 
     // the GPU against the CPU (Help → Check the GPU against the CPU): the current view's streamlines drawn by the
@@ -214,6 +234,8 @@ signals:
     void viewChanged();
     void cursorMoved();
     void zoomLimitReached(bool closer);        // the user's zoom arrived at the inner (true) / outer limit
+    void surfacesChanged();                    // new surfaces or colours (the Surface pressure panel)
+    void cpReferenceRequested();               // a "needs a reference speed" card clicked: Set V_ref
 
 protected:
     void initializeGL() override;
@@ -395,6 +417,30 @@ private:
     void setCursorForMode();
     QPointF last_, pressPos_;
     std::optional<QPointF> mouse_;
+    // ---- V2-16 Surface pressure
+    bool showSurface_ = false, surfacePanel_ = false;
+    bool surfacesWanted() const { return showSurface_ || surfacePanel_; }
+    std::vector<physics::Surface> bodySurfaces_, wallSurfaces_;
+    bool surfacesComputing_ = false, surfacesStale_ = true;
+    int surfaceGeneration_ = 0;
+    QTimer *wallTimer_ = nullptr;
+    double surfaceLo_ = -1.0;
+    std::vector<QColor> surfaceBins_;          // the 48 colours of the ramp
+    std::optional<physics::cplx> surfaceMarker_;
+    std::optional<double> cpRef_;
+    std::vector<QRectF> noteCards_;            // "needs a reference speed" cards drawn (a click: cpReferenceRequested)
+    void surfacesSceneChanged();
+    void refreshSurfaces();
+    void startSurfaces();
+    void updateWalls(bool notify = true);
+    void recolourSurfaces();
+    void drawSurfaces(QPainter &p, bool walls);
+    void drawSurfaceLegend(QPainter &p);
+    void drawSurfaceMarker(QPainter &p);
+    void drawBandCard(QPainter &p, const QRectF &card, const QString &title, const std::vector<double> &edges,
+                      const std::vector<QColor> &colours);
+    void drawNoteCard(QPainter &p, const QRectF &card, const QString &title, const QString &text);
+    QThreadPool surfacePool_;                  // (the body surfaces: one job at a time, apart from the features)
 };
 
 }  // namespace plot

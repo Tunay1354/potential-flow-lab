@@ -1,5 +1,6 @@
 #include "window/panels.h"
 
+#include "chrome/cards.h"
 #include "chrome/icons.h"
 #include "theme/theme.h"
 
@@ -18,6 +19,7 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QShortcut>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QStyledItemDelegate>
 #include <QTimer>
@@ -454,7 +456,7 @@ SettingsPanel::SettingsPanel(QWidget *parent) : QScrollArea(parent) {
                   {"markers", "Element markers", true, nullptr},
                   {"walls", "Walls", true, nullptr},
                   {"bodies", "Solid bodies (filled)", false, nullptr},
-                  {"surface", "Surface pressure (Cp on surfaces)", false, "V2-16"},
+                  {"surface", "Surface pressure (Cp on surfaces)", false, nullptr},
                   {"grid", "Background grid", true, nullptr}};
     for (const auto &l : layers) {
         const QString key = QString::fromLatin1(l.key);
@@ -468,6 +470,17 @@ SettingsPanel::SettingsPanel(QWidget *parent) : QScrollArea(parent) {
         v->addWidget(c);
         layers_.insert(key, c);
         layerOrder_ << key;
+        if (key == QLatin1String("cp") || key == QLatin1String("surface")) {
+            // under the box, not in its text: a longer text would make the panel wider than it is (1.x)
+            auto *note = new QLabel(QStringLiteral("needs a reference speed V_ref: <a href=\"vref\">set V_ref…</a>"));
+            note->setObjectName(QStringLiteral("LayerNote"));
+            note->setWordWrap(true);
+            note->setTextFormat(Qt::RichText);
+            connect(note, &QLabel::linkActivated, this, [this] { showCpReference(); });
+            note->setVisible(false);
+            v->addWidget(note);
+            cpNotes_.insert(key, note);
+        }
     }
     addSection(QStringLiteral("layers"), QStringLiteral("Layers"), g, lay);
 
@@ -487,28 +500,35 @@ SettingsPanel::SettingsPanel(QWidget *parent) : QScrollArea(parent) {
     g = new QGroupBox(QStringLiteral("COMPUTATION"));
     f = new QFormLayout(g);
     auto *quality = new QComboBox;
-    quality->setItemDelegate(new QStyledItemDelegate(quality));
+    themedCombo(quality);
     quality->addItems({QStringLiteral("Low (fast)"), QStringLiteral("Medium"), QStringLiteral("High (export quality)")});
     quality->setCurrentIndex(2);
     quality->setEnabled(false);
     quality->setToolTip(QStringLiteral("2.0 draws the φ lines and the |V| / Cp color bands in every pixel: always the "
                                        "highest quality"));
     f->addRow(QStringLiteral("Grid quality"), quality);
-    auto *ref = new QComboBox;
-    ref->setItemDelegate(new QStyledItemDelegate(ref));
-    ref->addItems({QStringLiteral("From uniform flow (V∞)"), QStringLiteral("Custom")});
-    ref->setEnabled(false);
-    ref->setToolTip(QStringLiteral("Cp = 1 − (V / V_ref)²  (probe, Cp color bands, exported data) — ") + later("V2-16"));
-    f->addRow(QStringLiteral("Cp reference"), ref);
-    auto *vref = new QDoubleSpinBox;
-    vref->setRange(0.001, 1e6);
-    vref->setDecimals(3);
-    vref->setValue(1.0);
-    vref->setSuffix(QStringLiteral("  m/s"));
-    vref->setEnabled(false);
-    f->addRow(QStringLiteral("V_ref"), vref);
+    cpRef_ = new QComboBox;
+    themedCombo(cpRef_);
+    cpRef_->addItems({QStringLiteral("From uniform flow (V∞)"), QStringLiteral("Custom")});
+    cpRef_->setToolTip(QStringLiteral("Cp = 1 − (V / V_ref)²  (probe, Cp color bands, Cp on surfaces, exported data)"));
+    f->addRow(QStringLiteral("Cp reference"), cpRef_);
+    vRef_ = new QDoubleSpinBox;
+    vRef_->setRange(0.001, 1e6);
+    vRef_->setDecimals(3);
+    vRef_->setValue(1.0);
+    vRef_->setSuffix(QStringLiteral("  m/s"));
+    vRef_->setEnabled(false);
+    f->addRow(QStringLiteral("V_ref"), vRef_);
+    connect(cpRef_, &QComboBox::currentIndexChanged, this, [this] {
+        vRef_->setEnabled(cpRef_->currentIndex() == 1);
+        emit cpReferenceChanged();
+    });
+    connect(vRef_, &QDoubleSpinBox::editingFinished, this, [this] {
+        if (cpRef_->currentIndex() == 1)
+            emit cpReferenceChanged();
+    });
     dragMode_ = new QComboBox;
-    dragMode_->setItemDelegate(new QStyledItemDelegate(dragMode_));
+    themedCombo(dragMode_);
     dragMode_->addItems({QStringLiteral("Everything live"), QStringLiteral("Hide stagnation & bodies"),
                          QStringLiteral("Freeze until released")});
     dragMode_->setToolTip(QStringLiteral(
@@ -554,6 +574,42 @@ void SettingsPanel::addSection(const QString &key, const QString &title, QGroupB
 }
 
 QString SettingsPanel::sectionTitle(const QString &key) const { return sections_.value(key).first; }
+
+std::optional<double> SettingsPanel::cpReference() const {
+    return cpRef_->currentIndex() == 1 ? std::optional<double>(vRef_->value()) : std::nullopt;
+}
+
+void SettingsPanel::setCpReference(std::optional<double> vRef) {
+    QSignalBlocker a(cpRef_), b(vRef_);
+    cpRef_->setCurrentIndex(vRef ? 1 : 0);
+    if (vRef)
+        vRef_->setValue(*vRef);
+    vRef_->setEnabled(bool(vRef));
+}
+
+void SettingsPanel::setCpAvailable(bool available) {
+    // the Cp layers (colour bands, surface pressure) need a reference speed: V∞ of a uniform flow, or a custom V_ref
+    for (auto it = cpNotes_.begin(); it != cpNotes_.end(); ++it) {
+        it.value()->setVisible(!available);
+        layers_.value(it.key())->setToolTip(available ? QString()
+                                                      : QStringLiteral("This scene has no uniform flow (V∞): set a "
+                                                                       "custom V_ref in Computation → Cp reference"));
+    }
+}
+
+bool SettingsPanel::cpNoteShown(const QString &key) const {
+    QLabel *n = cpNotes_.value(key);
+    return n && !n->isHidden();
+}
+
+void SettingsPanel::showCpReference() {
+    setSectionVisible(QStringLiteral("computation"), true);
+    if (cpRef_->currentIndex() != 1)
+        cpRef_->setCurrentIndex(1);            // (emits cpReferenceChanged with the current V_ref)
+    ensureWidgetVisible(vRef_);
+    vRef_->setFocus();
+    vRef_->selectAll();
+}
 
 void SettingsPanel::setSectionVisible(const QString &key, bool on) {
     QGroupBox *g = sections_.value(key).second;
