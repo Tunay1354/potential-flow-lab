@@ -487,12 +487,11 @@ SettingsPanel::SettingsPanel(QWidget *parent) : QScrollArea(parent) {
     // --- the animations
     for (const auto &[key, title] : {std::pair{"particles", "Particles"}, std::pair{"pulses", "Pulses"}}) {
         g = new QGroupBox(QString::fromLatin1(title).toUpper());
-        g->setToolTip(QStringLiteral("Settings of the %1 view (button above the plot) — %2")
-                          .arg(QLatin1String(title), later("V2-17")));
+        g->setToolTip(QStringLiteral("Settings of the %1 view (button above the plot)").arg(QLatin1String(title)));
         f = new QFormLayout(g);
         for (const SliderSpec &s : sliderSpecs())
             if (qstrcmp(s.section, key) == 0)
-                addSlider(f, QString::fromLatin1(s.key))->setEnabled(false);
+                addSlider(f, QString::fromLatin1(s.key));
         addSection(QString::fromLatin1(key), QString::fromLatin1(title), g, lay);
     }
 

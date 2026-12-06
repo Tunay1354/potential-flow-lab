@@ -7,6 +7,7 @@
 //         [--gpu-report DIR]                          Help → Save a GPU report into DIR, then quit
 //         [--view x0,x1,y0,y1] [--density D]          (checks)
 //         [--layers streamlines,arrows,phi,speed|cp,stagnation,dividing,bodies,surface]   the plot's layers for this run (checks)
+//         [--animate particles|pulses]                the animation runs from the start (checks)
 //         [--selftest]                                every result against 1.x's golden data, printed; exit code
 //         [--verify DIR [--no-figures]]               the verification report into DIR (HTML / MD / CSV + figures);
 //                                                     exit code 0 = every check OK (Help → Write the verification report)
@@ -79,6 +80,9 @@ int main(int argc, char **argv) {
                                     QStringLiteral("save a GPU report of the view into DIR, quit (exit code 0: the card "
                                                    "draws as the CPU, 1: it differs, 2: no report)"),
                                     QStringLiteral("dir"));
+    QCommandLineOption animateOpt(QStringLiteral("animate"),
+                                  QStringLiteral("the animation from the start: particles or pulses (checks)"),
+                                  QStringLiteral("mode"));
     QCommandLineOption layersOpt(QStringLiteral("layers"),
                                  QStringLiteral("the plot's layers: a list of streamlines, arrows, phi, speed, cp, stagnation, dividing, bodies, surface (checks)"),
                                  QStringLiteral("list"));
@@ -95,7 +99,8 @@ int main(int argc, char **argv) {
                                    QStringLiteral("--screenshot: with the Graphics card panel open"));
     QCommandLineOption noFiguresOpt(QStringLiteral("no-figures"), QStringLiteral("--verify: without the figures"));
     args.addOptions({themeOpt, fpsOpt, shotOpt, afterOpt, benchOpt, secondsOpt, quitOpt, viewOpt, meterOpt, gpuCheckOpt,
-                     gpuReportOpt, densityOpt, layersOpt, selftestOpt, verifyOpt, noFiguresOpt, gpuPanelOpt});
+                     gpuReportOpt, densityOpt, layersOpt, selftestOpt, verifyOpt, noFiguresOpt, gpuPanelOpt,
+                     animateOpt});
     args.addPositionalArgument(QStringLiteral("scene"), QStringLiteral("a .pflow scene to open"),
                                QStringLiteral("[scene.pflow]"));
     args.process(app);
@@ -155,6 +160,8 @@ int main(int argc, char **argv) {
         if (l.contains(QStringLiteral("surface")))      // (Surface pressure: the layer and its panel)
             host.window()->settingsPanel()->layer(QStringLiteral("surface"))->setChecked(true);
     }
+    if (args.isSet(animateOpt))
+        host.window()->setViewMode(args.value(animateOpt));
     if (args.isSet(gpuCheckOpt)) {
         host.window()->resize(1536, 830);
         host.window()->show();

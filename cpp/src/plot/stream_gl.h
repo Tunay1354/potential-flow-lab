@@ -44,8 +44,13 @@ public:
               float minLinePx = 0.0f, int debug = 0);
     // the same at scale × the resolution (scale < 1: an offscreen picture, stretched into the viewport vx, vy, vw, vh
     // of the framebuffer `target`); scale >= 1 draws directly
+    // keep (V2-17: while an animation runs): the picture is drawn into the offscreen picture also at scale 1 and kept
+    // there; drawKept() lays it over the viewport again without computing a pixel
     void drawScaled(const FieldFrame &f, const FieldStyle &style, int vx, int vy, int vw, int vh, float areaW,
-                    float areaH, float dpr, float scale, GLuint target);
+                    float areaH, float dpr, float scale, GLuint target, bool keep = false);
+    bool drawKept(int vx, int vy, int vw, int vh, GLuint target);   // false: nothing kept for this size
+    float keptScale() const { return kept_ ? keptScale_ : 0.0f; }
+    void dropKept() { kept_ = false; }
 
 private:
     QOpenGLExtraFunctions *gl_ = nullptr;
@@ -54,6 +59,10 @@ private:
     std::unique_ptr<QOpenGLVertexArrayObject> vao_;
     GLuint elemTex_ = 0, tableTex_ = 0, tileTex_ = 0;
     GLuint elemTexB_ = 0, tableTexB_ = 0, tileTexB_ = 0;   // the φ frame (V2-07)
+    bool kept_ = false;                          // small_ holds the last picture (drawn with keep)
+    int keptW_ = 0, keptH_ = 0, keptSw_ = 0, keptSh_ = 0;
+    float keptScale_ = 0.0f;
+    void blit(int vx, int vy, int vw, int vh, int sw, int sh, GLuint target);
 };
 
 }  // namespace flowy::plot

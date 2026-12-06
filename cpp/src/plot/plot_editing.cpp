@@ -307,6 +307,7 @@ void PlotWidget::applyPreview(const Element &moved) {
     selectedZ_.reset();
     bandsTimer_->start();                         // (the map's bands when it stops moving)
     requestFeatures();                            // (→ the drag's job)
+    animSceneChanged();                           // (the particles flow round it, the pulses' lines follow)
     update();
 }
 

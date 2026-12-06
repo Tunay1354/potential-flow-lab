@@ -1,5 +1,6 @@
 #include "plot/plot_widget.h"
 
+#include "plot/anim_gl.h"
 #include "plot/field_maps.h"
 #include "plot/field_render.h"
 #include "plot/frame_hud.h"
@@ -119,8 +120,9 @@ PlotWidget::PlotWidget(QWidget *parent) : QOpenGLWidget(parent) {
         refreshBands();
         update();
     });
+    pulsePool_.setMaxThreadCount(1);           // (the Pulses' lines: one job at a time, V2-17)
     connect(this, &QOpenGLWidget::frameSwapped, this, [this] {
-        if (continuous_)
+        if (continuous_ || (animated() && !paused_ && !animFrozen()))
             update();                      // next frame as soon as this one is on screen
     });
 }
@@ -129,6 +131,8 @@ PlotWidget::~PlotWidget() {
     makeCurrent();
     if (streams_)
         streams_->release();
+    if (animGl_)
+        animGl_->release();
     timer_.reset();
     vao_.reset();
     grid_.reset();
@@ -162,6 +166,8 @@ void PlotWidget::applyTheme(const Theme &theme) {
     layoutAreas();
     refreshBands();                            // (the bands' colours)
     recolourSurfaces();
+    animColours();
+    pulseUpload_ = true;
     update();
 }
 
@@ -191,6 +197,7 @@ void PlotWidget::setElements(const physics::Scene &elements, bool keepFeatures) 
     selectedZ_.reset();
     requestFeatures();
     surfacesSceneChanged();
+    animSceneChanged();
     update();
 }
 
@@ -394,6 +401,7 @@ void PlotWidget::paintGL() {
     if (!theme_)
         return;
     prepareFrame();
+    stepAnimation(animated() ? animDt() : 0.0);   // (V2-17: the particles move, the pulses' time goes on)
     {
         QPainter p(this);
         p.beginNativePainting();               // (raw OpenGL inside the painter: it restores its own state after)
@@ -409,6 +417,7 @@ void PlotWidget::paintGL() {
         drawStreamlines();
         if (capture_ && !capture_->done)
             captureStreams();                  // (Help → Save a GPU report: gpu_report.cpp)
+        drawAnimation();                       // (over the streamlines, under the symbols)
         p.endNativePainting();
         paintOverlay(p);
         if (!gpu_.ok)
@@ -507,7 +516,7 @@ PlotWidget::GpuCheck PlotWidget::checkGpuAgainstCpu() {
         return r;
     }
     // the layers that are on (V2-07: φ lines and colour maps too), every pixel's colour against the CPU renderer
-    const FieldFrame f = prepareField(elements_, images_, view_, streamSettings_, fieldLayers(), bands_);
+    const FieldFrame f = prepareField(elements_, images_, view_, shownStreamSettings(), fieldLayers(), bands_);
     const int W = view_.pixelWidth(), H = view_.pixelHeight();
     if (!f.any() || W <= 0 || H <= 0) {
         r.note = QStringLiteral("nothing drawn per pixel in this view");
@@ -544,6 +553,12 @@ PlotWidget::GpuCheck PlotWidget::checkGpuAgainstCpu() {
     return r;
 }
 
+StreamSettings PlotWidget::shownStreamSettings() const {
+    StreamSettings st = streamSettings_;
+    st.arrows = st.arrows && !animated();      // (animated: the particles / pulses show the direction, 1.x)
+    return st;
+}
+
 FieldStyle PlotWidget::fieldStyle() const {
     FieldStyle s;
     if (!theme_)
@@ -552,6 +567,8 @@ FieldStyle PlotWidget::fieldStyle() const {
     s.streamline = rgb(theme_->color("streamline"));
     s.equipotential = rgb(theme_->color("equipotential"));
     s.mapLine = rgb(theme_->color("plot_axis"));
+    if (animated())                            // (the particles / pulses are the main thing then; 1.x ANIMATED_ALPHA)
+        s.streamlineAlpha = animMode_ == AnimMode::Pulses ? 0.45f : 0.35f;
     return s;
 }
 
@@ -594,10 +611,35 @@ void PlotWidget::setMap(MapKind kind) {
 void PlotWidget::drawStreamlines() {
     if (!gpu_.ok)
         return;
-    const FieldFrame f = prepareField(elements_, images_, view_, streamSettings_, fieldLayers(), bands_);
     int vx, vy, vw, vh;
-    if (!f.any() || !dataViewport(vx, vy, vw, vh))
+    if (!dataViewport(vx, vy, vw, vh))
         return;
+    // V2-17: while an animation runs, the per-pixel picture is kept and laid down again as long as nothing it is made
+    // of changes (1.x cached its still items while animating): the frame time goes to the particles / pulses
+    bool keep = false;
+    if (animated() && !capture_) {
+        const Rect r = view_.shown();
+        const StreamSettings st = shownStreamSettings();
+        std::vector<double> key{r.x0, r.x1, r.y0, r.y1, double(vw), double(vh), devicePixelRatioF(),
+                                double(sceneGeneration_), st.density, st.lineWidth, double(st.arrows),
+                                st.arrowDensity, double(showStreamlines_), double(showPhi_), double(int(map_)),
+                                double(reinterpret_cast<quintptr>(theme_)), double(int(animMode_)),
+                                cpRef_ ? *cpRef_ : -1.0};
+        key.insert(key.end(), bands_.bands.edges.begin(), bands_.bands.edges.end());
+        const float want = sharpFrame_ ? 1.0f : forcedScale_ > 0 ? float(forcedScale_) : float(resScale_);
+        if (key == fieldKey_ && streams_->keptScale() >= want - 1e-6f &&
+            streams_->drawKept(vx, vy, vw, vh, defaultFramebufferObject())) {
+            sharpFrame_ = false;
+            return;
+        }
+        fieldKey_ = std::move(key);
+        keep = true;
+    }
+    const FieldFrame f = prepareField(elements_, images_, view_, shownStreamSettings(), fieldLayers(), bands_);
+    if (!f.any()) {
+        streams_->dropKept();
+        return;
+    }
     // dynamic resolution: the GPU time of the last measured streamline pass decides this frame's scale; a still
     // plot gets one sharp frame (stillTimer_)
     readStreamTimer();
@@ -612,7 +654,7 @@ void PlotWidget::drawStreamlines() {
     if (timing)
         timer_->begin();
     streams_->drawScaled(f, fieldStyle(), vx, vy, vw, vh, float(data_.width()), float(data_.height()),
-                         float(devicePixelRatioF()), scale, defaultFramebufferObject());
+                         float(devicePixelRatioF()), scale, defaultFramebufferObject(), keep);
     if (timing) {
         timer_->end();
         timerBusy_ = true;
@@ -642,6 +684,7 @@ void PlotWidget::readStreamTimer() {
 
 void PlotWidget::setStreamSettings(const StreamSettings &s) {
     streamSettings_ = s;
+    requestPulses();                           // (other lines: other pulses)
     update();
 }
 
@@ -851,6 +894,7 @@ void PlotWidget::leaveEvent(QEvent *e) {
 void PlotWidget::drawOnCpu(QPainter &p) {
     // (V2-07: the shader's C++ twin, in threads. The grid needs OpenGL; the full fallback comes with V2-20.)
     drawFieldOnCpu(p, devicePixelRatioF());
+    drawAnimationOnCpu(p, devicePixelRatioF());
     p.setPen(theme_->color("danger"));
     p.drawText(data_.adjusted(8, 8, -8, -8), Qt::AlignBottom | Qt::AlignLeft | Qt::TextWordWrap,
                QStringLiteral("No OpenGL 3.3 here: the lines are drawn by the processor (slower), no grid. ")
@@ -859,7 +903,7 @@ void PlotWidget::drawOnCpu(QPainter &p) {
 
 void PlotWidget::drawFieldOnCpu(QPainter &p, double dpr) {
     const int W = int(std::lround(data_.width() * dpr)), H = int(std::lround(data_.height() * dpr));
-    const FieldFrame f = prepareField(elements_, images_, view_, streamSettings_, fieldLayers(), bands_);
+    const FieldFrame f = prepareField(elements_, images_, view_, shownStreamSettings(), fieldLayers(), bands_);
     if (!f.any() || W <= 0 || H <= 0)
         return;
     const std::vector<float> rgba = renderField(f, fieldStyle(), W, H, float(data_.width()), float(data_.height()),
@@ -928,6 +972,15 @@ QString legendLabel(double v) {                // 1.x legend._label
 void PlotWidget::drawLegend(QPainter &p) {
     noteCards_.clear();
     drawSurfaceLegend(p);                      // (top left; V2-16)
+    if (map_ == MapKind::None && animated() && theme_ && int(animColours_.size()) == ANIM_BINS) {
+        // the animation's speed colours (1.x: its own legend unless a colour map shows one there)
+        std::vector<double> edges;
+        for (int k = 0; k <= ANIM_BINS; ++k)
+            edges.push_back(animTop_ * k / ANIM_BINS);
+        drawBandCard(p, QRectF(data_.right() - 12 - LEGEND_W, data_.top() + 12, LEGEND_W, LEGEND_H),
+                     QStringLiteral("|V|  [m/s]"), edges, animColours_);
+        return;
+    }
     if (map_ == MapKind::None || !theme_)
         return;
     if (bands_.noReference) {                  // Cp without V∞: a note instead of the bands (1.x set_note)

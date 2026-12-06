@@ -520,15 +520,16 @@ void MainWindow::buildMenus() {
         QAction *a = view->addAction(QString::fromLatin1(text));
         a->setCheckable(true);
         a->setChecked(qstrcmp(key, "static") == 0);
-        if (qstrcmp(key, "static") != 0) {
-            a->setEnabled(false);
-            a->setToolTip(later("V2-17"));
-        }
         viewModes->addAction(a);
         viewModeActions_.insert(QString::fromLatin1(key), a);
+        const QString mode = QString::fromLatin1(key);
+        connect(a, &QAction::triggered, this, [this, mode] { setViewMode(mode); });
     }
-    pauseAct_ = disabledAction(view, QStringLiteral("Pause animation"), "V2-17");
+    pauseAct_ = view->addAction(QStringLiteral("Pause animation"));
+    pauseAct_->setCheckable(true);
+    pauseAct_->setEnabled(false);              // (only while an animation runs)
     pauseAct_->setShortcut(QKeySequence(QStringLiteral("Space")));
+    connect(pauseAct_, &QAction::triggered, this, &MainWindow::togglePause);
     view->addSeparator();
     QAction *fit = fitAct_ = view->addAction(QStringLiteral("Fit view"));
     fit->setShortcut(QKeySequence(QStringLiteral("F")));
@@ -893,11 +894,9 @@ QString MainWindow::issueText() const { return issue_->text(); }
 // ------------------------------------------------------------------------------------------------ wiring
 void MainWindow::connectPanels() {
     CanvasBar *bar = card_->bar();
-    // the bar: Static now; Particles / Pulses (V2-17) and Export (V2-18) later
-    for (const char *mode : {"particles", "pulses"}) {
-        bar->viewButton(QString::fromLatin1(mode))->setEnabled(false);
-        bar->viewButton(QString::fromLatin1(mode))->setToolTip(later("V2-17"));
-    }
+    // the bar: Static · Particles · Pulses (V2-17); Export later (V2-18)
+    connect(bar, &CanvasBar::viewModeSelected, this, &MainWindow::setViewMode);
+    connect(plot(), &plot::PlotWidget::pausedChanged, pauseAct_, &QAction::setChecked);
     bar->exportButton()->setEnabled(false);
     bar->exportButton()->setToolTip(later("V2-18"));
     connect(bar->fitButton(), &QToolButton::clicked, plot(), &plot::PlotWidget::fitView);
@@ -1036,9 +1035,59 @@ void MainWindow::applySetting(const QString &key, double value) {
         st.lineWidth = value;
     else if (key == QLatin1String("arrow_density"))
         st.arrowDensity = value;
-    else
-        return;                                   // (the animations' sliders: V2-17)
+    else {
+        plot::PlotWidget::AnimSettings a = plot()->animSettings();   // (the animations' sliders, V2-17)
+        const int v = int(std::lround(value));
+        if (key == QLatin1String("particles"))
+            a.particles = v;
+        else if (key == QLatin1String("anim_speed"))
+            a.speed = v;
+        else if (key == QLatin1String("trail"))
+            a.trail = v;
+        else if (key == QLatin1String("pulse_speed"))
+            a.pulseSpeed = v;
+        else if (key == QLatin1String("pulse_length"))
+            a.pulseLength = v;
+        else if (key == QLatin1String("pulse_spacing"))
+            a.pulseSpacing = v;
+        else
+            return;
+        plot()->setAnimSettings(a);
+        return;
+    }
     plot()->setStreamSettings(st);
+}
+
+void MainWindow::setViewMode(const QString &mode) {
+    // Static · Particles · Pulses (the bar's buttons, View menu; 1.x canvas.set_view_mode)
+    using M = plot::PlotWidget::AnimMode;
+    const M m = mode == QLatin1String("particles") ? M::Particles : mode == QLatin1String("pulses") ? M::Pulses : M::Static;
+    plot()->setAnimMode(m);
+    const QString key = m == M::Particles ? QStringLiteral("particles") : m == M::Pulses ? QStringLiteral("pulses")
+                                                                                       : QStringLiteral("static");
+    if (QAction *a = viewModeActions_.value(key))
+        a->setChecked(true);
+    if (QToolButton *b = card_->bar()->viewButton(key))
+        b->setChecked(true);
+    pauseAct_->setEnabled(m != M::Static);
+    pauseAct_->setChecked(plot()->paused());
+}
+
+QString MainWindow::viewMode() const {
+    using M = plot::PlotWidget::AnimMode;
+    const M m = plot()->animMode();
+    return m == M::Particles ? QStringLiteral("particles") : m == M::Pulses ? QStringLiteral("pulses")
+                                                                            : QStringLiteral("static");
+}
+
+void MainWindow::togglePause() {
+    // Space: pause / continue the animation (nothing in Static mode; 1.x _toggle_pause)
+    if (!plot()->animated()) {
+        pauseAct_->setChecked(false);
+        return;
+    }
+    plot()->setPaused(!plot()->paused());
+    flash(plot()->paused() ? QStringLiteral("Animation paused — press Space to continue.") : QString());
 }
 
 void MainWindow::layerToggled(const QString &key, bool on) {

@@ -11,8 +11,10 @@
 #pragma once
 
 #include "physics/field.h"
+#include "physics/particles.h"
 #include "physics/stagnation.h"
 #include "physics/surface.h"
+#include "plot/anim_raster.h"
 #include "plot/body_shapes.h"
 #include "plot/field_render.h"
 #include "plot/frame_meter.h"
@@ -51,8 +53,10 @@ struct GpuInfo {
 
 namespace plot {
 
+class AnimRenderer;
 class FrameHud;
 class StreamRenderer;
+struct PulseLines;
 
 inline constexpr double RES_BUDGET_SHARE = 0.55;   // the streamlines may take this share of a frame at the screen's rate
 inline constexpr double RES_MIN_SCALE = 0.35;      // never fewer pixels than this (per side)
@@ -152,6 +156,43 @@ public:
     std::optional<double> customCpReference() const { return cpRef_; }
     std::optional<double> cpReference() const;
     FieldStyle fieldStyle() const;             // the theme's colours of the per-pixel layers
+    StreamSettings shownStreamSettings() const;   // the settings as drawn now (no arrows while animated)
+
+    // ---- the animations (V2-17; 1.x app/canvas/animation_layer.py, particle_layer.py, pulse_layer.py)
+    //   Static     the streamlines with their direction arrows
+    //   Particles  tracer particles carried by the flow, with fading trails, coloured by speed
+    //   Pulses     bright dashes running along the drawn streamlines at the local speed (puffs of dye released at the
+    //              same moment, again and again)
+    // Animated: the streamlines faint, no arrows, a speed legend top right (unless a colour map shows its own). Every
+    // frame the time goes on by the real time since the last one (at most 0.1 s); paused (Space): nothing moves.
+    enum class AnimMode { Static, Particles, Pulses };
+    void setAnimMode(AnimMode m);
+    AnimMode animMode() const { return animMode_; }
+    bool animated() const { return animMode_ != AnimMode::Static; }
+    void setPaused(bool on);
+    bool paused() const { return paused_; }
+    struct AnimSettings {                      // the Plot settings sliders (1.x SLIDERS)
+        int particles = 1500;                  // Count
+        int speed = 5;                         // Particles: Speed 1 … 10
+        int trail = 4;                         // Particles: Trail length 0 … 10
+        int pulseSpeed = 5;
+        int pulseLength = 4;                   // 0 … 10
+        int pulseSpacing = 4;                  // 1 … 10
+    };
+    void setAnimSettings(const AnimSettings &s);
+    const AnimSettings &animSettings() const { return anim_; }
+    // (tests, pictures) one frame of dt seconds without painting: the particles step, the pulses' time goes on; the
+    // processor's picture of it (the GPU's twin)
+    void advanceAnimation(double dt);
+    const AnimPicture &animationPicture() const { return cpuAnim_; }
+    const physics::Particles &particles() const { return particles_; }
+    std::shared_ptr<const PulseLines> pulseLines() const { return pulseLines_; }
+    bool pulsesPending() const { return pulseJob_ || pulsesWanted(); }   // (tests) lines being worked out
+    double pulsePeriod() const { return pulsePeriod_; }
+    double pulseClock() const { return pulseClock_; }            // the pulses' time, in periods
+    double animTop() const { return animTop_; }                  // the speed of the legend's top band
+    static double speedFactor(int slider);     // 1 … 10 → × 0.25 … × 5.7 (5: × 1)
+    static double trailSeconds(int slider);    // 0 … 10 → how long a trail takes to fade (0: dots only)
 
     // the GPU against the CPU (Help → Check the GPU against the CPU): the current view's streamlines drawn by the
     // graphics card in this window's own OpenGL context, pixel by pixel against the shader's C++ twin
@@ -235,6 +276,7 @@ signals:
     void cursorMoved();
     void zoomLimitReached(bool closer);        // the user's zoom arrived at the inner (true) / outer limit
     void surfacesChanged();                    // new surfaces or colours (the Surface pressure panel)
+    void pausedChanged(bool paused);
     void cpReferenceRequested();               // a "needs a reference speed" card clicked: Set V_ref
 
 protected:
@@ -440,6 +482,58 @@ private:
     void drawBandCard(QPainter &p, const QRectF &card, const QString &title, const std::vector<double> &edges,
                       const std::vector<QColor> &colours);
     void drawNoteCard(QPainter &p, const QRectF &card, const QString &title, const QString &text);
+    // ---- V2-17 the animations (plot_anim.cpp)
+    AnimMode animMode_ = AnimMode::Static;
+    bool paused_ = false;
+    AnimSettings anim_;
+    physics::Particles particles_{1500};
+    double animTop_ = 1.0;                     // the legend's top speed (1.x nice_top(2 × typical))
+    Rect animView_;                            // the view the particles / pulses were last set up for
+    std::vector<double> fieldKey_;             // what the kept per-pixel picture was made of (animating)
+    AnimPalette animPalette_;
+    std::vector<QColor> animColours_;          // (the legend's bands)
+    QElapsedTimer animClock_;
+    double animLast_ = -1.0;                   // the clock at the last step (−1: the next step is the first)
+    std::vector<float> animSegs_;              // this frame's particle steps (device px of the picture)
+    float animKeep_ = 0.0f, animEps_ = 0.0f;
+    bool animClear_ = true;                    // the trails start again (a new mode, scene, …)
+    AnimPicture cpuAnim_, cpuAnimOld_;         // the processor's picture (no OpenGL 3.3; tests)
+    Rect cpuAnimView_;
+    std::unique_ptr<AnimRenderer> animGl_;
+    // Pulses: the lines (worked out in the background), the period, the time in periods
+    std::shared_ptr<const PulseLines> pulseLines_;
+    int pulseLinesGeneration_ = -1;            // the scene generation they were worked out for
+    double pulseLinesDensity_ = 0.0;
+    int pulseLinesWidth_ = 0;
+    bool pulseJob_ = false;
+    double pulsePeriod_ = 1.0, pulseClock_ = 0.0, pulseVTyp_ = 0.0;
+    std::vector<float> pulsePieces_;           // the pieces as sent to the GPU (band, phase)
+    bool pulseUpload_ = true;                  // (the GPU needs them again)
+    long pulseKey_ = 0;                        // what the uploaded pieces were made from (lines, colours, bodies, T)
+    long pulseKeyNow() const;
+    QThreadPool pulsePool_;
+    // the solid bodies as a raster (no particles / pulses inside them while that layer is on)
+    struct BodyRaster {
+        Rect box;
+        double upp = 0.0;
+        QImage mask;
+        const void *from = nullptr;            // the BodyShapes it was made of
+        bool contains(physics::cplx z) const;
+    };
+    std::shared_ptr<BodyRaster> particleBodies_, pulseBodies_;
+    std::shared_ptr<BodyRaster> bodyRaster(const Rect &box, double upp) const;
+    void animSceneChanged();
+    void animViewChanged();
+    void animColours();
+    bool pulsesWanted() const;
+    void requestPulses();
+    void preparePulses();                      // the pieces for this frame (band, phase) when what they depend on changed
+    void stepAnimation(double dt);
+    double animDt();
+    bool animFrozen() const;                   // a Freeze drag: nothing moves
+    void drawAnimation();                      // (GL, in paintGL's native painting)
+    void drawAnimationOnCpu(QPainter &p, double dpr);
+    void renderAnimationOnCpu(int w, int h);
     QThreadPool surfacePool_;                  // (the body surfaces: one job at a time, apart from the features)
 };
 

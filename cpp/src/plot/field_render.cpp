@@ -114,6 +114,7 @@ std::vector<float> renderField(const FieldFrame &f, const FieldStyle &style, int
             float *o = &out[k * 4];
             float cov = a.coverage;
             if (plain) {
+                cov *= style.streamlineAlpha;
                 o[0] = style.streamline[0] * cov;
                 o[1] = style.streamline[1] * cov;
                 o[2] = style.streamline[2] * cov;
@@ -168,7 +169,7 @@ std::vector<float> renderField(const FieldFrame &f, const FieldStyle &style, int
             if (al.near)
                 cov = std::max(cov, arrowCoverage(A, a, f.phi, b.pixel, f.arrow, shape, al));
             if (f.streamlines)
-                over(style.streamline, cov);
+                over(style.streamline, cov * style.streamlineAlpha);
             o[0] = col3[0];
             o[1] = col3[1];
             o[2] = col3[2];

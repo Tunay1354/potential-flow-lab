@@ -28,6 +28,7 @@ uniform float u_floor;       // slowest speed counted (normalised)
 uniform float u_width;       // line width, logical px
 uniform float u_minLine;     // at least this wide (device px): 0, or ~1.2 when drawn at a lowered resolution
 uniform vec3 u_color;
+uniform float u_lineAlpha;   // the streamlines' opacity: 1, faint under an animation (V2-17)
 // V2-07: the equipotential lines (frame B: the flow i·F, whose ψ is F's φ; the same layout as frame A) and the
 // colour maps. Frame A (the uniforms above) always runs: its speed and its ψ (the φ lines' dashes) are needed.
 uniform int u_layers;        // bit 0: streamlines, bit 1: φ lines (frame B); 1 alone = the V2-06 picture exactly
@@ -524,6 +525,7 @@ void main() {
     float cov = lineCover(psiSum, jumps, speed, ti, u_table, u_q, u_base, u_kN, u_jump, u_jumpWhole, u_width,
                           r1, s1, frac, toPx);
     if (u_layers == 1 && u_map == 0) {                     // the streamlines alone (V2-05 … V2-06f, exactly)
+        cov *= u_lineAlpha;
         frag = vec4(u_color * cov, cov);
         return;
     }
@@ -568,6 +570,7 @@ void main() {
     if (arrows)
         cov = max(cov, arrowCover(psiSum, jumps, psiB, jumpsB, speed, ti, am, afrac, atoPx));
     if ((u_layers & 1) != 0) {
+        cov *= u_lineAlpha;
         col = u_color * cov + col * (1.0 - cov);
         a = cov + a * (1.0 - cov);
     }

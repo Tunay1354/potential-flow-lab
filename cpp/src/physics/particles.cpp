@@ -1,5 +1,7 @@
 #include "physics/particles.h"
 
+#include "physics/parallel.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -257,9 +259,16 @@ void Particles::step(double dtReal, double speed) {
         return;
     const double width = box_->x1 - box_->x0;
     prev = pos;
+    // the steps on every core (each particle alone: the same result as one loop), the restarts after them in order
+    // (they draw from one random sequence)
+    std::vector<char> moved(pos.size());
+    parallelFor(pos.size(), 64, [&](size_t b, size_t e) {
+        for (size_t i = b; i < e; ++i)
+            moved[i] = advectParticle(world_, pos[i], speedOf[i], dt, width / STEPS_ACROSS, MAX_SUBSTEPS,
+                                      width / GUARD_ACROSS, *box_);
+    });
     for (size_t i = 0; i < pos.size(); ++i) {
-        bool ok = advectParticle(world_, pos[i], speedOf[i], dt, width / STEPS_ACROSS, MAX_SUBSTEPS,
-                                 width / GUARD_ACROSS, *box_);
+        bool ok = moved[i] != 0;
         age[i] += dtReal;
         ok = ok && age[i] <= LIFETIME_S;
         fresh[i] = !ok;

@@ -32,6 +32,7 @@ add_library(flowy_physics STATIC
     src/physics/stagnation.h src/physics/stagnation.cpp
     src/physics/bodies.h src/physics/bodies.cpp
     src/physics/surface.h src/physics/surface.cpp
+    src/physics/parallel.h src/physics/parallel.cpp
     src/physics/particles.h src/physics/particles.cpp
     src/physics/verification.h src/physics/verification.cpp
 )
@@ -72,9 +73,13 @@ add_library(flowy_core STATIC
     src/plot/body_shapes.h src/plot/body_shapes.cpp
     src/plot/stream_truth.h src/plot/stream_truth.cpp
     src/plot/drawn_lines.h src/plot/drawn_lines.cpp
+    src/plot/anim_raster.h src/plot/anim_raster.cpp
+    src/plot/anim_gl.h src/plot/anim_gl.cpp
+    src/plot/pulse_lines.h src/plot/pulse_lines.cpp
     src/verify/program_checks.h src/verify/program_checks.cpp
     src/verify/report.h src/verify/report.cpp
     src/plot/plot_widget.h src/plot/plot_widget.cpp src/plot/gpu_report.cpp src/plot/plot_editing.cpp src/plot/plot_surface.cpp
+        src/plot/plot_anim.cpp
     src/window/main_window.h src/window/main_window.cpp
     src/window/plot_card.h src/window/plot_card.cpp
     src/window/panels.h src/window/panels.cpp
@@ -156,4 +161,5 @@ flowy_test(test_stream)
 flowy_test(test_edit)
 flowy_test(test_files)
 flowy_test(test_surface)
+flowy_test(test_anim)
 flowy_test(test_gpu NATIVE_ON_WINDOWS)

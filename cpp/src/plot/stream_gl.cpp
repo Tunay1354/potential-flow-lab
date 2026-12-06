@@ -151,6 +151,7 @@ void StreamRenderer::draw(const FieldFrame &ff, const FieldStyle &style, int vx,
     prog_->setUniformValue("u_width", f.lineWidthPx);
     prog_->setUniformValue("u_minLine", minLinePx);
     prog_->setUniformValue("u_color", vec3(style.streamline));
+    prog_->setUniformValue("u_lineAlpha", style.streamlineAlpha);
     // V2-07: the layers, frame B (φ), the map
     const bool map = ff.map != MapKind::None && debug == 0;
     prog_->setUniformValue("u_layers", (ff.streamlines || debug != 0 ? 1 : 0) | (phi && ff.phiLines ? 2 : 0)
@@ -206,12 +207,14 @@ void StreamRenderer::draw(const FieldFrame &ff, const FieldStyle &style, int vx,
 }
 
 void StreamRenderer::drawScaled(const FieldFrame &f, const FieldStyle &style, int vx, int vy, int vw, int vh,
-                                float areaW, float areaH, float dpr, float scale, GLuint target) {
-    if (scale >= 0.999f || !upscale_ || !upscale_->isLinked()) {
+                                float areaW, float areaH, float dpr, float scale, GLuint target, bool keep) {
+    kept_ = false;
+    if ((scale >= 0.999f && !keep) || !upscale_ || !upscale_->isLinked()) {
         gl_->glViewport(vx, vy, vw, vh);
         draw(f, style, vx, vy, areaW, areaH, dpr);
         return;
     }
+    scale = std::min(scale, 1.0f);
     const int sw = std::max(1, int(std::ceil(vw * scale))), sh = std::max(1, int(std::ceil(vh * scale)));
     // one picture of the full size, kept while the plot's size stays: the lines go into its lower-left sw × sh
     // (a new picture per scale would stall the GPU every frame)
@@ -235,7 +238,24 @@ void StreamRenderer::drawScaled(const FieldFrame &f, const FieldStyle &style, in
     gl_->glClear(GL_COLOR_BUFFER_BIT);
     gl_->glDisable(GL_SCISSOR_TEST);
     // (lines at least 1.2 small pixels wide: thinner ones would come out pale once stretched)
-    draw(f, style, 0, 0, areaW, areaH, dpr * float(sw) / float(vw), 1.2f);
+    draw(f, style, 0, 0, areaW, areaH, dpr * float(sw) / float(vw), sw == vw && sh == vh ? 0.0f : 1.2f);
+    kept_ = keep;
+    keptW_ = vw;
+    keptH_ = vh;
+    keptSw_ = sw;
+    keptSh_ = sh;
+    keptScale_ = scale;
+    blit(vx, vy, vw, vh, sw, sh, target);
+}
+
+bool StreamRenderer::drawKept(int vx, int vy, int vw, int vh, GLuint target) {
+    if (!kept_ || !small_ || vw != keptW_ || vh != keptH_)
+        return false;
+    blit(vx, vy, vw, vh, keptSw_, keptSh_, target);
+    return true;
+}
+
+void StreamRenderer::blit(int vx, int vy, int vw, int vh, int sw, int sh, GLuint target) {
     // 2) stretched over the data area, blended over the grid
     gl_->glBindFramebuffer(GL_FRAMEBUFFER, target);
     gl_->glViewport(vx, vy, vw, vh);

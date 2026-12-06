@@ -22,6 +22,7 @@ using Rgbf = std::array<float, 3>;               // 0 … 1
 
 struct FieldStyle {
     Rgbf streamline{0, 0, 0};
+    float streamlineAlpha = 1.0f;                // faint under an animation (1.x ANIMATED_ALPHA: 0.35 / 0.45)
     Rgbf equipotential{0, 0, 0};
     Rgbf mapLine{0, 0, 0};                       // the bands' edge lines (1.x: plot_axis, alpha 0.28, 0.8 px)
     float mapLineAlpha = 0.28f;

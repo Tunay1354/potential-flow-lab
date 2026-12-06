@@ -2,6 +2,8 @@
 // the two must stay in step (a slip in the shader — a wrong texel, a sign — shows here at once). Needs an OpenGL 3.3
 // context: on Windows the test runs on the real graphics card; where there is none (the offscreen test platform on
 // Linux) it is skipped. (On the server: DISPLAY=:99 QT_QPA_PLATFORM=xcb test_gpu, llvmpipe.)
+#include "plot/anim_gl.h"
+#include "plot/anim_raster.h"
 #include "plot/field_maps.h"
 #include "plot/field_render.h"
 #include "plot/stream_field.h"
@@ -17,6 +19,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <random>
 #include <tuple>
 
 using namespace flowy;
@@ -404,6 +407,102 @@ private slots:
         QVERIFY2(std::abs(gpuInk - cpuInk) < 0.25 * cpuInk && overlap > 0.5 * cpuInk,
                  qPrintable(QStringLiteral("ink %1 vs %2, overlap %3").arg(gpuInk).arg(cpuInk).arg(overlap)));
         renderer.release();
+    }
+
+    void animationPicturesMatchTheTwin() {
+        // V2-17: the Particles' trails (fade, carry over a pan by a fraction of a pixel and a zoom, pieces OVER the
+        // picture) and the Pulses' pieces (phase, MAX) on the GPU against plot/anim_raster, frame after frame
+        if (!ready_)
+            QSKIP("no OpenGL 3.3 here (offscreen test platform)");
+        AnimRenderer gl;
+        QString error;
+        QVERIFY2(gl.init(error), qPrintable(error));
+        AnimPalette pal;
+        for (int k = 0; k < ANIM_BINS; ++k)
+            pal.rgba[size_t(k)] = {0.1f + 0.1f * k, 0.8f - 0.08f * k, 0.3f + 0.05f * k, 235.0f / 255.0f};
+        std::mt19937 rng(7);
+        std::uniform_real_distribution<float> U(0.0f, 1.0f);
+        const int W = 301, H = 203;
+        auto pieces = [&](int n, bool phase) {
+            std::vector<float> v;
+            for (int i = 0; i < n; ++i) {
+                const float ax = U(rng) * W, ay = U(rng) * H;
+                const float ang = U(rng) * 6.2832f, len = 1.0f + 12.0f * U(rng);
+                v.insert(v.end(), {ax, ay, ax + len * std::cos(ang), ay + len * std::sin(ang),
+                                   float(int(U(rng) * 9.0f) - 1), phase ? U(rng) : 1.0f, phase ? U(rng) : 1.0f});
+            }
+            return v;
+        };
+        auto compare = [&](const AnimPicture &cpu, AnimRenderer::Kind kind, const char *what) {
+            AnimPicture gpu;
+            QVERIFY(gl.read(kind, gpu));
+            QCOMPARE(gpu.w, cpu.w);
+            QCOMPARE(gpu.h, cpu.h);
+            double worst = 0.0, sum = 0.0, ink = 0.0;
+            for (size_t i = 0; i < cpu.px.size(); ++i) {
+                const double d = std::abs(double(gpu.px[i]) - double(cpu.px[i]));
+                worst = std::max(worst, d);
+                sum += d;
+                ink += cpu.px[i];
+            }
+            std::fprintf(stderr, "test_gpu: %s worst %.3g, mean diff %.3g (ink %.4g)\n", what, worst,
+                         sum / double(cpu.px.size()), ink);
+            // (RGBA16F on the card: ~3 decimal digits per frame, a pixel's edge may round the other way)
+            QVERIFY2(sum < 2e-3 * std::max(ink, 1.0) && worst < 0.06,
+                     qPrintable(QStringLiteral("%1: worst %2, mean diff %3 of ink %4")
+                                    .arg(QLatin1String(what)).arg(worst).arg(sum / double(cpu.px.size())).arg(ink)));
+        };
+        // Particles: 12 frames — the same view, a pan by 3.4 px (carried by whole pixels), a 1.3× zoom (stretched)
+        AnimPicture cpu, old;
+        Rect view{0.0, 3.0, 0.0, 3.0 * H / W}, cpuView = view;
+        bool fresh = true;
+        for (int frame = 0; frame < 12; ++frame) {
+            Rect next = view;
+            if (frame == 5) {
+                const double dx = 3.4 * view.width() / W;
+                next = {view.x0 + dx, view.x1 + dx, view.y0, view.y1};
+            } else if (frame == 9) {
+                const double c = view.cx(), r = 0.5 * view.width() / 1.3, cy = view.cy(), ry = 0.5 * view.height() / 1.3;
+                next = {c - r, c + r, cy - ry, cy + ry};
+            }
+            view = next;
+            const float keep = trailKeep(1.0 / 60.0, 0.22), eps = trailEps(1.0 / 60.0);
+            // the twin
+            std::swap(cpu, old);
+            cpu.resize(W, H);
+            float rx = 1, ry = 1, ox = 0, oy = 0;
+            Rect shows = view;
+            if (!fresh && cpuView == view) {
+                cpu = old;
+                shows = cpuView;
+                animFade(cpu, keep, eps);
+            } else if (!fresh && carryMap(cpuView, old.w, old.h, view, W, H, rx, ry, ox, oy, shows)) {
+                animCarry(cpu, old, rx, ry, ox, oy);
+                animFade(cpu, keep, eps);
+            }
+            cpuView = shows;
+            const std::vector<float> segs = pieces(400, false);
+            animSegments(cpu, segs, pal, 0.85f, PieceMap{}, false);
+            // the card
+            if (fresh)
+                gl.clearTrails();
+            gl.trails(W, H, view, keep, eps);
+            gl.particles(segs, pal, 0.85f);
+            fresh = false;
+        }
+        compare(cpu, AnimRenderer::Kind::Trails, "trails");
+        // Pulses: the pieces once, two times
+        const std::vector<float> segs = pieces(3000, true);
+        gl.setPieces(segs);
+        PieceMap map{1.5f, -2.0f, 0.97f, 1.03f};
+        for (const float t : {0.31f, 0.87f}) {
+            AnimPicture p;
+            p.resize(W, H);
+            animSegments(p, segs, pal, 1.5f, map, true, t, 0.316f);
+            gl.pulses(W, H, map, pal, 1.5f, t, 0.316f);
+            compare(p, AnimRenderer::Kind::Pulses, "pulses");
+        }
+        gl.release();
     }
 };
 

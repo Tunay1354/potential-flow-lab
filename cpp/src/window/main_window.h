@@ -91,6 +91,10 @@ public:
     SurfacePanel *surfacePanel() const { return surfacePanel_; }
     QDockWidget *surfaceDock() const { return dockSurface_; }
     QDockWidget *settingsDock() const { return dockSettings_; }
+    void setViewMode(const QString &mode);     // static, particles, pulses (V2-17: the bar's buttons, View menu)
+    QString viewMode() const;
+    void togglePause();                        // Space: pause / continue the animation
+    QAction *pauseAction() const { return pauseAct_; }
     void showCpReference();                        // "set V_ref…" (a note card, the panels): the V_ref field in view
     QString infoText() const;                      // what the program runs on (the Graphics card panel, About, tests)
     // ---- the scene as a file (V2-15; 1.x app/window/files.py). Each returns false when cancelled or failed.

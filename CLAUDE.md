@@ -192,6 +192,22 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > item: without it Plot settings was 405 px at least). `~MainWindow` disconnects its children and removes the app event
 > filter: ~QWidget closes the window after the body and a focused field's editingFinished reached the dead window.
 > `--screenshot` ends with `app.exit(0)` (Qt 6 `quit()` closes windows → "Save changes?" for a preset). `--layers …,surface`.
+> **V2-17 notes:** animation = 1.x animation_layer / particle_layer / pulse_layer / gl_animation. `plot/plot_anim.cpp`
+> (PlotWidget: `AnimMode` Static / Particles / Pulses, `setPaused`, `AnimSettings` = the 6 sliders, `advanceAnimation(dt)`
+> = a frame without painting + the CPU picture for tests). paintGL: `stepAnimation(animDt())` before drawing (dt ≤ 0.1 s;
+> the view is compared every frame — a resize changes it without `changed()`), `drawAnimation()` after the streamlines in the
+> native painting; `frameSwapped` → `update()` while animated and not paused / frozen. Particles step on every core via
+> `physics/parallel` (a pool that stays; the restarts stay serial: one rng). GPU: `plot/anim_gl` (RGBA16F pictures; trails
+> ping-pong: fade + carry in one pass `anim_fade.frag`, pieces = instanced quads `anim_seg.vert/frag`, 7 floats: ax ay bx by
+> band alpha|phase weight), twin `plot/anim_raster` (test_gpu `animationPicturesMatchTheTwin`). `carryMap` returns what the
+> carried picture shows (pan by whole px without adding up the roundings). Pulses: `plot/pulse_lines` = drawnLines' points →
+> one physical trace per drawn line (Tracer scale 240 upp ⇒ 1 px steps, occupancy 1 px cells) in view ± 1 view → 2 px pieces
+> with τ; `lineWeight` = streamProbe's level rule for the line's ψ at that speed (pulses fade where their line does); phases
+> matched to the previous lines (old phase moved along to the exact point). Lines worked out on `pulsePool_` when
+> `pulsesWanted()` (scene generation, density, width, view left the box, zoom > 1.5×). Streamlines while animated: faint
+> (`FieldStyle::streamlineAlpha`, shader `u_lineAlpha`; 1.0 = the old picture bit for bit), no arrows (`shownStreamSettings`),
+> and KEPT (`StreamRenderer::drawScaled(..., keep)` / `drawKept`, `fieldKey_`): only recomputed when what it is made of
+> changes. Body exclusion: `BodyRaster` (the view's level's fill on a raster) for particles and pulse pieces. `--animate`.
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.
