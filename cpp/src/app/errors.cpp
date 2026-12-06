@@ -276,7 +276,8 @@ QString setupLogging(const QString &folder) {
             s.crashLock->setStaleLockTime(0);              // stale only when its program is gone
             s.crashLock->tryLock(0);
 #ifdef Q_OS_WIN
-            crashFile = _wfopen(reinterpret_cast<const wchar_t *>(s.crashPath.utf16()), L"w");
+            if (_wfopen_s(&crashFile, reinterpret_cast<const wchar_t *>(s.crashPath.utf16()), L"w") != 0)
+                crashFile = nullptr;
 #else
             crashFile = std::fopen(QFile::encodeName(s.crashPath).constData(), "w");
 #endif
