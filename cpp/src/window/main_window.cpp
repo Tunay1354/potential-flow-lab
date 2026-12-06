@@ -19,6 +19,9 @@
 #include "system_info.h"
 #include "theme/stylesheet.h"
 #include "theme/theme.h"
+#include "help/conventions_dialog.h"
+#include "help/user_guide.h"
+#include "help/verification_dialog.h"
 #include "verify/report.h"
 #include "window/element_dialog.h"
 #include "window/element_specs.h"
@@ -211,6 +214,7 @@ MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(
         return QFileDialog::getSaveFileName(this, QStringLiteral("Save scene as"), suggested, filter);
     };
     questions.exportOptions = [](QDialog &dlg) { return dlg.exec() == QDialog::Accepted; };
+    questions.modal = [](QDialog &dlg) { dlg.exec(); };
     questions.exportPath = [this](const QString &suggested, const QString &filter) {
         return QFileDialog::getSaveFileName(this, QStringLiteral("Export"), suggested, filter);
     };
@@ -655,40 +659,15 @@ void MainWindow::buildMenus() {
 
     // Help
     QMenu *help = bar->addMenu(QStringLiteral("&Help"));
-    guideAct_ = disabledAction(help, QStringLiteral("User guide"), "V2-19");
+    guideAct_ = help->addAction(QStringLiteral("User guide"));
     guideAct_->setShortcut(QKeySequence(QStringLiteral("F1")));
-    disabledAction(help, QStringLiteral("Sign conventions"), "V2-19");
-    QAction *verifyAction = help->addAction(QStringLiteral("Write the verification report…"));
-    verifyAction->setToolTip(QStringLiteral("Every check of the program against the theory (the dialog with the "
-                                            "explanations: V2-19)"));
-    connect(verifyAction, &QAction::triggered, this, [this] {
-        // (V2-12: `Flowy --verify DIR` from the window; the verification dialog with its explanations comes in V2-19)
-        const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-        const QString dir = QDir(docs).filePath(
-            QStringLiteral("%1 verification/%2")
-                .arg(QLatin1String(app_info::APP_NAME), QDateTime::currentDateTime().toString(QStringLiteral(
-                                                            "yyyy-MM-dd_HH-mm-ss"))));
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        std::string lines;
-        int code = 1;
-        try {
-            code = verify::run(dir, true, [&lines](const std::string &line) { lines += line + "\n"; });
-        } catch (const std::exception &e) {
-            lines += std::string("Stopped: ") + e.what() + "\n";
-        }
-        QApplication::restoreOverrideCursor();
-        QMessageBox box(this);
-        box.setWindowTitle(QStringLiteral("Verification report"));
-        box.setIcon(code == 0 ? QMessageBox::Information : QMessageBox::Warning);
-        box.setText(code == 0 ? QStringLiteral("Every check holds.") : QStringLiteral("Some checks FAILED."));
-        box.setInformativeText(QStringLiteral("<pre style='font-family: \"%1\"'>%2</pre>")
-                                   .arg(makeFont("mono", 9).family(), QString::fromStdString(lines).toHtmlEscaped()));
-        QPushButton *openReport = box.addButton(QStringLiteral("Open the report"), QMessageBox::AcceptRole);
-        box.addButton(QMessageBox::Close);
-        box.exec();
-        if (box.clickedButton() == openReport)
-            QDesktopServices::openUrl(QUrl::fromLocalFile(dir + QStringLiteral("/verification.html")));
-    });
+    connect(guideAct_, &QAction::triggered, this, [this] { showUserGuide(); });
+    connect(help->addAction(QStringLiteral("Sign conventions")), &QAction::triggered, this,
+            &MainWindow::showConventions);
+    QAction *verifyAction = help->addAction(QStringLiteral("Run verification…"));
+    verifyAction->setToolTip(QStringLiteral("Every check of the program against the theory, with how each one is "
+                                            "computed"));
+    connect(verifyAction, &QAction::triggered, this, &MainWindow::runVerification);
     connect(help->addAction(QStringLiteral("Keyboard shortcuts…")), &QAction::triggered, this,
             &MainWindow::editShortcuts);
     QMenu *beaverMenu = help->addMenu(QStringLiteral("Beaver"));
@@ -791,16 +770,8 @@ void MainWindow::buildMenus() {
             runBenchmark(QString(), 3.0, false);
     });
     help->addSeparator();
-    QAction *about = help->addAction(QStringLiteral("About"));
-    connect(about, &QAction::triggered, this, [this] {
-        QMessageBox::about(this, QStringLiteral("About %1").arg(QString::fromUtf8(app_info::APP_NAME)),
-                           QStringLiteral("<b>%1 %2</b><br>%3<br><br>The C++ rewrite of Flowy (2.0), being built "
-                                          "package by package (ROADMAP_V2.md) — now: %4.<br><br>%5")
-                               .arg(QString::fromUtf8(app_info::APP_NAME), QString::fromUtf8(app_info::APP_VERSION),
-                                    QString::fromUtf8(app_info::APP_SUBTITLE), QString::fromUtf8(app_info::STAGE),
-                                    infoText().toHtmlEscaped().replace('\n', QStringLiteral("<br>"))));
-    });
-    addActions({newAct_, open, saveAct_, saveAs, quit, fit, hudAction_, undo_, redo_, dupAct_});   // (their keys work anywhere, as in 1.x)
+    connect(help->addAction(QStringLiteral("About")), &QAction::triggered, this, &MainWindow::showAbout);
+    addActions({newAct_, open, saveAct_, saveAs, quit, fit, hudAction_, undo_, redo_, dupAct_, guideAct_});   // (their keys work anywhere, as in 1.x)
 }
 
 void MainWindow::rebuildElementsMenu() {
@@ -1654,6 +1625,10 @@ void MainWindow::applyTheme(const Theme &theme) {
     header_->applyTheme(theme);
     if (surfacePanel_)
         surfacePanel_->applyTheme(theme);
+    if (guide_)
+        guide_->applyTheme(theme);
+    if (verification_)
+        verification_->applyTheme(theme);
     for (QDockWidget *d : {dockElements_, dockSettings_, dockSurface_}) {
         static_cast<DockPart *>(d->titleBarWidget())->setTheme(&theme);
         static_cast<DockPart *>(d->widget())->setTheme(&theme);
@@ -1706,6 +1681,50 @@ void MainWindow::closeEvent(QCloseEvent *e) {
     saveLayout();
     recovery_->close();                           // closed normally: no copy to restore next time
     QMainWindow::closeEvent(e);
+}
+
+// ------------------------------------------------------------------------------------------------ Help (V2-19)
+void MainWindow::showUserGuide(const QString &chapter) {
+    if (!guide_)
+        guide_ = new help::UserGuideDialog(*theme_, &shortcuts_, this);
+    if (!chapter.isEmpty())
+        guide_->showKey(chapter);
+    guide_->show();
+    guide_->raise();
+    guide_->activateWindow();
+}
+
+void MainWindow::runVerification() {
+    // one dialog, kept: a finished report stays (Run again makes a new one)
+    if (!verification_)
+        verification_ = new help::VerificationDialog(*theme_, this);
+    verification_->show();
+    verification_->raise();
+    verification_->activateWindow();
+    if (!verification_->running() && !verification_->report())
+        verification_->start();
+}
+
+void MainWindow::showConventions() {
+    help::ConventionsDialog dlg(*theme_, this);
+    questions.modal(dlg);
+}
+
+void MainWindow::showAbout() {
+    const QString app = QString::fromUtf8(app_info::APP_NAME);
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("About %1").arg(app));
+    box.setIconPixmap(windowIcon().pixmap(64, 64));
+    box.setTextFormat(Qt::RichText);
+    box.setText(QStringLiteral("<b>%1</b> %2 — %3<br>Interactive 2D incompressible, irrotational flow builder.<br><br>"
+                               "Aerodynamics semester project, IZTECH Mechanical Engineering.")
+                    .arg(app, QString::fromUtf8(app_info::APP_VERSION), QString::fromUtf8(app_info::APP_SUBTITLE)));
+    // (while 2.0 is built: the facts of this build, as in the ▾ Graphics card panel)
+    box.setInformativeText(QStringLiteral("<span style='font-family: \"%1\"; font-size: 8pt'>%2</span>")
+                               .arg(makeFont("mono", 8).family(),
+                                    infoText().toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"))));
+    box.addButton(QMessageBox::Ok);
+    questions.modal(box);
 }
 
 QString MainWindow::infoText() const {

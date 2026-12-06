@@ -87,9 +87,14 @@ legend da her pikselde; streamline'larda **yön okları** (pan'de kaymıyor, zoo
 **stagnation point'ler** (⊗, tıkla = seç: koordinatlar + dividing streamline'lar), arka planda
 hesaplanıyor), **Solid bodies** (body'lerin içi dolu + taralı, kenarı yüzey boyunca), **View → Frame rate**: ekranın yenileme hızı (vsync) / Unlimited. Komut satırı: `Flowy [sahne.pflow] [--theme dark] [--fps unlimited] [--fps-meter]
 [--view x0,x1,y0,y1] [--density D] [--benchmark DOSYA [--seconds S] [--quit]] [--screenshot DOSYA [--gpu-panel]] [--gpu-check] [--gpu-report KLASÖR] [--layers streamlines,arrows,phi,speed|cp,stagnation,dividing,bodies,surface] [--animate particles|pulses] [--selftest] [--verify KLASÖR [--no-figures]]`.
-**Help → Write the verification report…** (V2-12): 1.x'in doğrulama raporu (108 kontrol: analitik formüller, ödevin 10
-sahnesi, accuracy) Belgeler\\Flowy verification\\<tarih> klasörüne — `verification.html` (figürler içinde, satıra tıkla →
-nasıl hesaplandığı), `.md`, `.csv`, `figures\\`; "Open the report" tarayıcıda açar.
+**Help** (V2-19, 1.x'in Help menüsü): **User guide (F1)** — açık kalabilen pencere: solda bölümler, sağda metin (2.0'a
+göre güncellendi), arama (Enter = sonraki), kısayol tablosu o anki tuşlarla, "Save as web page…"; **Sign conventions** —
+her eleman için kodla çizilmiş şekil, complex potential, + / − anlamları, basınç ve kuvvetler; **Run verification…** —
+108 kontrol arka planda, sonra 10 sahnenin figürleri; ağaç (bölüm → sahne → kontrol), sağda "nasıl hesaplandı" (theory,
+program, tolerance, sayılar) ve sahnenin figürü; Open full report / Open folder / Save report to… / Run again (rapor
+programın veri klasöründe `verification\`); **About**. Komut satırında aynı rapor: `Flowy --verify KLASÖR`.
+**Ayarlar**: 2.0'ınkiler 1.x'inkilerden ayrı (iki sürüm aynı PC'de birbirini bozmaz); ilk açılışta 1.x'in kısayolları,
+export seçimleri, Open recent, son klasör, ρ ve sürükleme ayarı bir kez kopyalanır (`app/settings_from_1x`).
 
 | Klasör / dosya | İçerik |
 |---|---|
@@ -99,10 +104,11 @@ nasıl hesaplandığı), `.md`, `.csv`, `figures\\`; "Open the report" tarayıc�
 | `cpp/src/plot/` | plot motoru: `view` (görünüm double'da, Fit, zoom limitleri), `ticks` (pyqtgraph eksenleri), `grid` (shader'daki data grid), `wall_geometry` (1.x `app/geometry.py`), `frame_meter` + `frame_hud` (F3), `stream_field` (streamline'ların CPU tarafı + shader'ın C++ ikizi; φ çizgileri = i·F'nin ψ'si, `quarterTurn`), `field_maps` (\|V\| / Cp bantları, 1.x `contours.py`), `field_render` (bir karenin bütün piksel katmanları + CPU renderer), `stream_gl` (hepsini GPU'da çizen geçiş), `body_shapes` (Solid bodies'in dolgusu ve kenarı), `gpu_report` (Help → Developer (2.0) → Save a GPU report), `plot_widget` (OpenGL: her kare baştan), `plot_editing` (V2-14: fare modları, eleman seçme / sürükleme, Shift-ızgara, yumuşak tekerlek, paletten bırakma), `plot_surface` (V2-16: Surface pressure katmanı), V2-17 animasyon: `plot_anim` (Particles / Pulses, kareler, lejant), `anim_gl` (GPU: izler, parçalar), `anim_raster` (aynısı işlemcide: GPU'nun ikizi), `pulse_lines` (çizilen çizgileri izleyip pulse parçaları + seyahat süreleri) |
 | `cpp/shaders/` | GPU programları (GLSL): `fullscreen.vert`, `grid.frag`, `streamlines.frag`, `upscale.frag` (dynamic resolution) — programın içine gömülür |
 | `cpp/src/physics/` | elemanlar, method of images (`images`: köşeler, kanallar kapalı formda), superposition, sahne kontrolü (Qt'siz; 1.x `physics/`'in C++ hali); `ddouble` (double-double: ~32 basamak, streamline'ların referans değerleri) |
-| `cpp/src/app/` (V2-15) | programın servisleri: `errors` (log, crash dosyası, hata penceresi, `Application::notify`), `recovery` (autosave + çökme sonrası kurtarma), `recent_files` (Open recent) |
+| `cpp/src/app/` (V2-15) | programın servisleri: `errors` (log, crash dosyası, hata penceresi, `Application::notify`), `recovery` (autosave + çökme sonrası kurtarma), `recent_files` (Open recent), `settings_from_1x` (V2-19: ilk açılışta 1.x'in ayarlarından bir kez kopya) |
 | `cpp/src/model/` | `.pflow` okuma / yazma (1.x ile byte byte aynı), JSON; `scene_model` (V2-14: sahne modeli, her değişiklik undo / redo'lu bir komut; 1.x `scene_model.py` + `preview.py`) |
 | `cpp/src/physics/verification`, `cpp/src/verify/` (V2-12) | doğrulama raporu: analitik formüller (`physics/verification`), programın sonuçları (`program_checks`: çizilen çizgiler `plot/drawn_lines` ile ölçülür, tam ψ `plot/stream_truth`), rapor (`report`: HTML / MD / CSV + figürler) |
 | `cpp/src/export/` (V2-18) | File → Export: `figure` (PNG / SVG / PDF, GIF / MP4'nin kareleri), `gif_writer` (kendi GIF encoder'ımız: median cut palet, LZW), `video_writer` (MP4: ffmpeg'e ham kareler; `findFfmpeg`), `data_tables` (1.x'in CSV tabloları), `cli_export` (komut satırının `--figure` / `--data`'sı); plot tarafı `plot/plot_export.cpp`, diyaloglar `window/export_dialogs`, pencere komutları `window/main_export.cpp` |
+| `cpp/src/help/` (V2-19) | Help menüsünün pencereleri: `guide_text` (User guide'ın metni: bölüm bölüm HTML — bir özellik değişince buradaki bölümü de güncelle), `user_guide`, `verification_dialog` (`verify/report`'un üstünde), `conventions_dialog` |
 | `cpp/src/dev/` | 2.0 bitene kadar: 1.x ile karşılaştırma (Help → Developer (2.0) → Compare with 1.x), smoothness benchmark (Help → Developer (2.0) → Smoothness benchmark) |
 | `cpp/tests/golden/`, `cpp/tools/make_golden.py` | 1.x'in hesapladığı referans sonuçlar (C++ testleri bunlarla karşılaştırır); `python cpp/tools/make_golden.py` yeniden üretir |
 | `cpp/tests/` | C++ testleri (Qt Test, `ctest`); `test_gpu` ekran kartında çizilen resmi (streamline'lar, φ çizgileri, renk bantları) C++ ikiziyle / CPU renderer'la karşılaştırır (Windows'ta gerçek kartta) |

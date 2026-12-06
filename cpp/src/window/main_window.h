@@ -49,6 +49,10 @@ class PlotCard;
 class SettingsPanel;
 class SurfacePanel;
 class Theme;
+namespace help {
+class UserGuideDialog;
+class VerificationDialog;
+}  // namespace help
 
 QString safeFileName(const QString &text, const QString &fallback);   // without the characters Windows forbids
 struct GpuInfo;
@@ -119,10 +123,19 @@ public:
         std::function<void(bool warning, const QString &title, const QString &text)> notify;
         std::function<QString(const recovery::RecoveredScene &)> restore;   // "restore" | "discard" | "later"
         std::function<bool(QDialog &)> exportOptions;                   // an export dialog: true = Export…
+        std::function<void(QDialog &)> modal;                           // Sign conventions, About (tests: no exec)
         std::function<QString(const QString &suggested, const QString &filter)> exportPath;   // "" = cancelled
     } questions;
     recovery::SessionRecovery *sessionRecovery() const { return recovery_; }
     void showIssues();                             // the status bar's scene check clicked: every issue
+    // ---- Help (V2-19; 1.x menus._build_help_menu): the user guide (not modal, kept: F1 again brings it up at the
+    // chapter it shows), the verification dialog (kept: its report stays until Run again), sign conventions, About
+    void showUserGuide(const QString &chapter = QString());
+    void runVerification();
+    void showConventions();
+    void showAbout();
+    help::UserGuideDialog *userGuide() const { return guide_; }
+    help::VerificationDialog *verificationDialog() const { return verification_; }
     // ---- File → Export (V2-18; 1.x app/window/exporting.py, main_export.cpp): options dialog, where to save, write
     bool exportFigure();
     bool exportAnimation();                        // the plot switches to the chosen animation and stays there
@@ -248,6 +261,8 @@ private:
     QString sceneDocPath_;
     RecentFiles recent_;
     SurfacePanel *surfacePanel_ = nullptr;
+    help::UserGuideDialog *guide_ = nullptr;
+    help::VerificationDialog *verification_ = nullptr;
     void updateCpAvailable();
     void fitSurfaceDock();
     bool surfaceAlone() const;

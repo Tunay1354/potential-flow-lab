@@ -79,6 +79,10 @@ add_library(flowy_core STATIC
     src/verify/program_checks.h src/verify/program_checks.cpp
     src/verify/report.h src/verify/report.cpp
     src/export/cli_export.h src/export/cli_export.cpp
+    src/help/guide_text.h src/help/guide_text.cpp
+    src/help/user_guide.h src/help/user_guide.cpp
+    src/help/verification_dialog.h src/help/verification_dialog.cpp
+    src/help/conventions_dialog.h src/help/conventions_dialog.cpp
     src/export/data_tables.h src/export/data_tables.cpp
     src/export/figure.h src/export/figure.cpp
     src/export/gif_writer.h src/export/gif_writer.cpp
@@ -99,6 +103,7 @@ add_library(flowy_core STATIC
     src/app/errors.h src/app/errors.cpp
     src/app/recovery.h src/app/recovery.cpp
     src/app/recent_files.h src/app/recent_files.cpp
+    src/app/settings_from_1x.h src/app/settings_from_1x.cpp
     src/window/window_host.h src/window/window_host.cpp
     src/dev/compare_1x.h src/dev/compare_1x.cpp
     src/dev/benchmark.h src/dev/benchmark.cpp
@@ -169,4 +174,5 @@ flowy_test(test_files)
 flowy_test(test_surface)
 flowy_test(test_anim)
 flowy_test(test_export)
+flowy_test(test_help)
 flowy_test(test_gpu NATIVE_ON_WINDOWS)

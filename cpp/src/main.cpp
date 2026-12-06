@@ -17,6 +17,7 @@
 //         [--width PX] [--height PX] [--scale 1…4] [--background white|paper|transparent] [--dark] [--vref V]
 //         [--grid N] [--separator ,|;|tab]          exit code 0 done, 2 wrong arguments / a file not read or written
 #include "app/errors.h"
+#include "app/settings_from_1x.h"
 #include "app_info.h"
 #include "dev/compare_1x.h"
 #include "export/cli_export.h"
@@ -214,6 +215,11 @@ int main(int argc, char **argv) {
     QApplication::setFont(flowy::makeFont("families", flowy::fontSize("size_pt")));
     // the log (and this program's crash file); what a crashed or killed previous session left goes into it
     flowy::errors::setupLogging();
+    {   // 2.0's own settings; on the first start what 1.x remembers is copied once (V2-19, his choice)
+        const QStringList copied = flowy::settings::copyFrom1xOnce();
+        if (!copied.isEmpty())
+            flowy::errors::info(QStringLiteral("settings copied from 1.x: ") + copied.join(QStringLiteral(", ")));
+    }
     struct LogEnd {
         ~LogEnd() { flowy::errors::shutdownLogging(); }   // (a normal end: no crash to report next time)
     } logEnd;

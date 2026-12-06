@@ -234,6 +234,16 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > draws on the card too). Window: `window/export_dialogs`, `window/main_export.cpp`; tests answer via
 > `questions.exportOptions` (the dialog, true = Export) and `questions.exportPath`. 1.x vs 2.0 on the same scene + CLI:
 > elements / stagnation / surface CSV byte-identical. MP4 on the server: /usr/local/bin/ffmpeg.
+> **V2-19 notes** (Help = 1.x's Help menu): `cpp/src/help/` — `guide_text` (the User guide's chapters as HTML; KEEP IT TRUE
+> to the program: a feature that changes → its chapter too; the beaver's chapter and "Your computer…" come back with V2-20 /
+> V2-21 / V2-22), `user_guide` (`help::UserGuideDialog`, kept by MainWindow, F1 = `showUserGuide(chapter)`; `openUrl` hook),
+> `verification_dialog` (checks on its own 1-thread pool + a cancel flag per run, results via queued invokeMethod to a
+> QPointer; figures one per event-loop turn; `setFiguresWanted(false)` / `openPath` for tests; report in
+> dataFolder("verification")), `conventions_dialog`. `verify/report.h` now exports `sections / sectionTitle / sectionText /
+> howHtml` (one wording for report and dialog). Modal Help dialogs go through `questions.modal` (tests capture them).
+> Settings: 2.0's own (`app_info::SETTINGS_NAME`; "Flowy 2" at V2-25) + `app/settings_from_1x` (`copyFrom1xOnce` in
+> main.cpp: shortcuts/*, export/*, recent_files, last_folder, surface/rho, plot/live_drag; never when FLOWY_SETTINGS_NAME
+> is set; key `settings/copied_from_1x`).
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

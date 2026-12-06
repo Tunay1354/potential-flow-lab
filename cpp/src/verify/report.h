@@ -64,6 +64,12 @@ using Log = std::function<void(const std::string &)>;
 Report collect(const QString &figuresDir, const Log &log);
 
 std::string num(double v);                      // 1.x report.num
+// the report's three sections (ANALYTIC, the scenes, accuracy), their titles and texts, and a check's "how" as HTML
+// (theory, program, tolerance, the result): the report and Help → Run verification… show the same words
+const std::vector<std::string> &sections();
+std::string sectionTitle(const std::string &section);
+std::string sectionText(const std::string &section);
+std::string howHtml(const physics::Check &c);
 std::string summary(const Report &rep);         // "108 of 108 checks OK"
 std::string htmlReport(const Report &rep);
 std::string markdown(const Report &rep, const QString &outDir);

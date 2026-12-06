@@ -36,40 +36,10 @@ constexpr double FIGURE_SCALE = 2.0;             // … at 2× in the PNG
 constexpr double FIGURE_MARGIN = 12.0;           // logical px round the plot
 const plot::Rect DEFAULT_VIEW{-4.0, 4.0, -3.0, 3.0};
 
-const std::vector<std::string> &sections() {
-    static const std::vector<std::string> s{ANALYTIC, SCENES, ACCURACY};
-    return s;
-}
-
-std::string sectionTitle(const std::string &s) {
-    if (s == SCENES)
-        return "The verification scenes of the assignment";
-    return s;                                    // "Analytic formulas", "Accuracy of the numerical methods"
-}
-
 std::string fmt(const char *f, double x) {
     char buf[64];
     std::snprintf(buf, sizeof buf, f, x);
     return buf;
-}
-
-std::string sectionText(const std::string &s) {
-    if (s == ANALYTIC)
-        return "The velocity formulas of the program against the closed-form solutions of the course, at sample points: "
-               "velocity components, flux and circulation around circles, the cylinder (velocity, Cp, forces), walls "
-               "and the method of images, sector flows. These are exact up to round-off: tolerance " +
-               fmt("%g", physics::VERIFY_TOLERANCE) + ".";
-    if (s == SCENES)
-        return "Each scene as the program opens it (Presets → 1 Verification cases). The checks compare what the "
-               "program draws and finds — the streamlines as drawn (every pixel evaluates the stream function; nothing "
-               "is traced), the stagnation points from the search (Newton), the body surface as traced, Cp on it and "
-               "the force from the pressure integral — with the theory. Saved → reopened: the scene written to a "
-               ".pflow file and opened again gives the same elements and the same streamlines (assignment, "
-               "verification case 5).";
-    return "Scenes with a known answer beyond the assignment's: ψ along the drawn streamlines (constant on a streamline; "
-           "the error in units of the ψ step between two drawn lines), stagnation points from the search (also double "
-           "and triple roots), body shapes from the traced surfaces, and the lift from the surface pressure for several "
-           "Γ (Kutta–Joukowski).";
 }
 
 const char *ROUNDTRIP_ELEMENTS =
@@ -132,16 +102,6 @@ std::vector<std::pair<std::string, std::string>> howParts(const std::string &how
         else
             out.emplace_back("", line);
     }
-    return out;
-}
-
-std::string howHtml(const Check &c) {
-    std::string out;
-    for (const auto &[k, t] : howParts(c.how))
-        out += (k.empty() ? "<p>" + html(t) + "</p>" : "<p><b>" + html(k) + ":</b> " + html(t) + "</p>") + "\n";
-    out += "<p><b>Result:</b> analytic " + html(num(c.analytic)) + ", program " + html(num(c.numerical)) +
-           " → error |program − analytic| = " + fmt("%.3g", c.error()) + (c.ok() ? " &lt;" : " ≥") + " tolerance " +
-           fmt("%g", c.tolerance) + " → <b>" + (c.ok() ? "OK" : "FAIL") + "</b></p>";
     return out;
 }
 
@@ -281,6 +241,46 @@ plot::Rect viewOf(const model::SceneDocument &doc) {
 }
 
 }  // namespace
+
+const std::vector<std::string> &sections() {
+    static const std::vector<std::string> s{ANALYTIC, SCENES, ACCURACY};
+    return s;
+}
+
+std::string sectionTitle(const std::string &s) {
+    if (s == SCENES)
+        return "The verification scenes of the assignment";
+    return s;                                    // "Analytic formulas", "Accuracy of the numerical methods"
+}
+
+std::string sectionText(const std::string &s) {
+    if (s == ANALYTIC)
+        return "The velocity formulas of the program against the closed-form solutions of the course, at sample points: "
+               "velocity components, flux and circulation around circles, the cylinder (velocity, Cp, forces), walls "
+               "and the method of images, sector flows. These are exact up to round-off: tolerance " +
+               fmt("%g", physics::VERIFY_TOLERANCE) + ".";
+    if (s == SCENES)
+        return "Each scene as the program opens it (Presets → 1 Verification cases). The checks compare what the "
+               "program draws and finds — the streamlines as drawn (every pixel evaluates the stream function; nothing "
+               "is traced), the stagnation points from the search (Newton), the body surface as traced, Cp on it and "
+               "the force from the pressure integral — with the theory. Saved → reopened: the scene written to a "
+               ".pflow file and opened again gives the same elements and the same streamlines (assignment, "
+               "verification case 5).";
+    return "Scenes with a known answer beyond the assignment's: ψ along the drawn streamlines (constant on a streamline; "
+           "the error in units of the ψ step between two drawn lines), stagnation points from the search (also double "
+           "and triple roots), body shapes from the traced surfaces, and the lift from the surface pressure for several "
+           "Γ (Kutta–Joukowski).";
+}
+
+std::string howHtml(const Check &c) {
+    std::string out;
+    for (const auto &[k, t] : howParts(c.how))
+        out += (k.empty() ? "<p>" + html(t) + "</p>" : "<p><b>" + html(k) + ":</b> " + html(t) + "</p>") + "\n";
+    out += "<p><b>Result:</b> analytic " + html(num(c.analytic)) + ", program " + html(num(c.numerical)) +
+           " → error |program − analytic| = " + fmt("%.3g", c.error()) + (c.ok() ? " &lt;" : " ≥") + " tolerance " +
+           fmt("%g", c.tolerance) + " → <b>" + (c.ok() ? "OK" : "FAIL") + "</b></p>";
+    return out;
+}
 
 std::string SceneCase::stem() const {
     const size_t dot = name.rfind('.');
