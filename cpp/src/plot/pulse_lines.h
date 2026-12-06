@@ -57,6 +57,11 @@ struct PulseLines {
     double phase(size_t k, double period) const;
 };
 
+// the lines the plot draws in `view` (a data area widthPx logical px wide), each followed once as a polyline through
+// the view (points about 2 px apart): File → Export data, "Streamlines in view" (V2-18; 1.x: its traced lines)
+std::vector<std::vector<physics::cplx>> drawnStreamlines(const physics::Scene &elements, const Rect &view, int widthPx,
+                                                        const StreamSettings &settings);
+
 // the lines of `view` (shown in a data area widthPx logical px wide) as the plot draws them with `settings`; `previous`
 // (may be null): the last lines, whose pulses go on where the new lines lie on old ones (period: the one they ran with)
 // quick (while an element is dragged: a new scene every frame): only the view's own lines, in the view

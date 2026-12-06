@@ -340,8 +340,8 @@ void PlotWidget::stepAnimation(double dt) {
         return;
     if (!(animView_ == view_.shown()))
         animViewChanged();
-    if (paused_ || animFrozen())
-        dt = 0.0;
+    if (paused_ || animFrozen() || exporting_)
+        dt = 0.0;                                // (while exporting the export steps it: export/figure.cpp)
     if (animMode_ == AnimMode::Pulses) {
         const double ts = physics::timeScale(box(view_.shown()), pulseVTyp_, speedFactor(anim_.pulseSpeed));
         if (pulsePeriod_ > 0 && dt > 0)
@@ -369,27 +369,33 @@ void PlotWidget::stepAnimation(double dt) {
     }
     if (dt <= 0)
         return;
-    physics::Particles &p = particles_;
-    p.step(dt, speedFactor(anim_.speed));
+    particles_.step(dt, speedFactor(anim_.speed));
     const double tau = trailSeconds(anim_.trail);
     animKeep_ = tau > 0 ? trailKeep(dt, tau) : 0.0f;
     animEps_ = tau > 0 ? trailEps(dt) : 0.0f;
-    // each particle's step since the last frame as a short line (a dot without trails), device px of the picture
-    const double dpr = devicePixelRatioF();
     int vx, vy, w, h;                            // (the picture: the data area's device pixels, as drawAnimation's)
     if (!dataViewport(vx, vy, w, h))
         return;
+    particleSegments(animSegs_, w, h, devicePixelRatioF());
+}
+
+void PlotWidget::particleSegments(std::vector<float> &out, int w, int h, double pxScale) const {
+    // each particle's step since the last frame as a short line (a dot without trails), in px of a w × h picture of
+    // the view (pxScale: its px per logical px)
+    const physics::Particles &p = particles_;
+    const Rect v = view_.shown();
     const double sx = w / v.width(), sy = h / v.height();
-    const bool trails = tau > 0;
-    animSegs_.reserve(p.pos.size() * ANIM_SEG_FLOATS);
+    const bool trails = trailSeconds(anim_.trail) > 0;
+    out.clear();
+    out.reserve(p.pos.size() * ANIM_SEG_FLOATS);
     for (size_t i = 0; i < p.pos.size(); ++i) {
         const cplx a = trails ? p.prev[i] : p.pos[i], b = p.pos[i];
         const float ax = float((a.real() - v.x0) * sx), ay = float((a.imag() - v.y0) * sy);
         const float bx = float((b.real() - v.x0) * sx), by = float((b.imag() - v.y0) * sy);
         bool draw = !trails || !p.fresh[i];
-        draw = draw && std::hypot(bx - ax, by - ay) <= MAX_STEP_PX * dpr;
+        draw = draw && std::hypot(bx - ax, by - ay) <= MAX_STEP_PX * pxScale;
         const int band = draw ? std::clamp(int(p.speedOf[i] / animTop_ * ANIM_BINS), 0, ANIM_BINS - 1) : -1;
-        animSegs_.insert(animSegs_.end(), {ax, ay, bx, by, float(band), 1.0f, -1.0f, 0.0f});
+        out.insert(out.end(), {ax, ay, bx, by, float(band), 1.0f, -1.0f, 0.0f});
     }
 }
 

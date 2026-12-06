@@ -216,6 +216,24 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > the lines drawn now at 5 px (`maskStreams_`, `StreamRenderer::drawPicture`, present shader `u_mask`) — misplaced
 > pulses (old scene while dragging) never show off a line. Drag: `quick` jobs (view only). Recompute: view within 0.25
 > view of the region's edge, zoom 1.4×. 8 floats per piece (ax ay bx by band attr xLine speed; particles: xLine −1).
+> **V2-18 notes** (export = 1.x app/export + exporting.py + the CLI's --figure / --data): `plot/plot_export.cpp` is the
+> plot's part — `paintPlotContent` (everything inside the plot area, no axes) + `drawAxes` (split out of paintOverlay),
+> `figureSize/Offset(mirror)` (four-sided axes: plot area centred; `drawMirroredAxes`), `fieldPicture(scale)` (the
+> per-pixel layers: `exportStreams_` StreamRenderer in the plot's own context + glReadPixels, else the CPU twin;
+> `setExportOnCard(false)` forces the twin — test_gpu `exportPictureMatchesTheTwin` compares them), `paintFigureUnder /
+> Over / Content / Axes`, the animation for export (`beginExportAnimation(w, h)` / `exportAnimationFrame(dt)` /
+> `endExportAnimation`: its own picture at export size; `exporting_` freezes the live animation meanwhile),
+> `bandsPending()`. `export/figure` writes the files (PNG at dpr = scale; SVG = two QSvgGenerator bodies (plot area,
+> axes) composed with a clipPath + font fallbacks, as 1.x `_write_svg`; PDF via QPdfWriter at 96 dpi; per-pixel layers
+> and animation at VECTOR_PICTURE_SCALE 4 inside SVG / PDF — his choice), `export/gif_writer` (own encoder: palette =
+> median cut of the FIRST frame, unchanged pixels = transparent index 255), `export/video_writer` (`findFfmpeg`:
+> FLOWY_FFMPEG, next to the exe, `<repo>/.venv` imageio_ffmpeg, PATH — ffmpeg.exe goes next to Flowy.exe in V2-25),
+> `export/data_tables` (1.x data.py exactly: `pyNumber` = repr(round(x, 10)), BOM, CRLF, `;` → decimal comma; the
+> streamline table = `plot::drawnStreamlines` (the drawn lines followed once, cut at the view's edges)), `export/cli_export`
+> (hidden PlotWidget: NOTE a sent QResizeEvent makes a QOpenGLWidget create its context even when never shown → the CLI
+> draws on the card too). Window: `window/export_dialogs`, `window/main_export.cpp`; tests answer via
+> `questions.exportOptions` (the dialog, true = Export) and `questions.exportPath`. 1.x vs 2.0 on the same scene + CLI:
+> elements / stagnation / surface CSV byte-identical. MP4 on the server: /usr/local/bin/ffmpeg.
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

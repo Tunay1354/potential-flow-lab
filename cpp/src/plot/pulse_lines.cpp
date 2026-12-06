@@ -74,7 +74,128 @@ double pointSegment(cplx p, cplx a, cplx b) {
     return std::abs(a + t * d - p);
 }
 
+// every drawn line once (in rounds: the first point of every line value not near a line followed yet), traced both ways
+// through the box with ~1 px steps; values: each line's ψ
+std::vector<std::vector<cplx>> followLines(const physics::Scene &active, const physics::ImageSystem &system,
+                                           std::initializer_list<const DrawnLines *> sources, const Rect &region,
+                                           double upp, std::vector<double> &lineValue) {
+    const physics::Box box{region.x0, region.x1, region.y0, region.y1};
+    physics::Tracer tracer(active, system, 240.0 * PULSE_TRACE_PX * upp);   // (its step: scale / 240)
+    Occupancy occ(region, upp);
+    std::vector<std::vector<cplx>> lines;
+    std::vector<std::vector<cplx>> byValue;
+    std::vector<double> values;
+    for (const DrawnLines *d : sources)
+        for (const auto &[value, pts] : d->lines) {
+            byValue.push_back(pts);
+            values.push_back(value);
+        }
+    std::vector<size_t> next(byValue.size(), 0);
+    for (int round = 0; round < MAX_ROUNDS && int(lines.size()) < MAX_LINES; ++round) {
+        std::vector<cplx> seeds;
+        std::vector<double> seedValue;
+        for (size_t v = 0; v < byValue.size(); ++v) {
+            while (next[v] < byValue[v].size() && occ.at(byValue[v][next[v]]))
+                ++next[v];
+            if (next[v] < byValue[v].size()) {
+                seeds.push_back(byValue[v][next[v]++]);
+                seedValue.push_back(values[v]);
+            }
+        }
+        if (seeds.empty())
+            break;
+        const std::vector<physics::Trace> down = tracer.freeTrace(seeds, +1.0, box);
+        const std::vector<physics::Trace> up = tracer.freeTrace(seeds, -1.0, box);
+        for (size_t k = 0; k < seeds.size(); ++k) {
+            if (occ.at(seeds[k]))                // (an earlier line of this round passed here: one copy)
+                continue;
+            std::vector<cplx> ln;
+            if (down[k].closed) {
+                ln = down[k].pts;
+            } else {
+                ln.assign(up[k].pts.rbegin(), up[k].pts.rend());
+                if (ln.empty())
+                    ln.push_back(seeds[k]);
+                if (down[k].pts.size() > 1)
+                    ln.insert(ln.end(), down[k].pts.begin() + 1, down[k].pts.end());
+            }
+            if (ln.size() < 2)
+                continue;
+            occ.mark(ln, 2);
+            lines.push_back(std::move(ln));
+            lineValue.push_back(seedValue[k]);
+        }
+    }
+    return lines;
+}
+
 }  // namespace
+
+std::vector<std::vector<cplx>> drawnStreamlines(const physics::Scene &elements, const Rect &view, int widthPx,
+                                                const StreamSettings &settings) {
+    if (widthPx < 2 || !(view.width() > 0) || !(view.height() > 0))
+        return {};
+    const DrawnLines own = drawnLines(elements, view, settings, widthPx, 2, 4.0);
+    if (!own.frame.draw || own.points.empty() || !(own.upp > 0))
+        return {};
+    const physics::Scene active = physics::activeElements(elements);
+    const physics::ImageSystem system = physics::buildImageSystem(active);
+    if (system.flows.empty())
+        return {};
+    std::vector<double> values;
+    std::vector<std::vector<cplx>> lines = followLines(active, system, {&own}, view, own.upp, values);
+    // cut at the view's edges (a trace ends with its first step out of the view: the table keeps only the view, the
+    // crossing point on the edge), then the points ~1 px apart thinned to every 2nd pixel (enough for a table)
+    std::vector<std::vector<cplx>> out;
+    for (const auto &ln : lines) {
+        std::vector<cplx> piece;
+        auto flush = [&] {
+            if (piece.size() >= 2) {
+                std::vector<cplx> thin{piece.front()};
+                for (size_t k = 1; k + 1 < piece.size(); ++k)
+                    if (std::abs(piece[k] - thin.back()) >= 2.0 * own.upp)
+                        thin.push_back(piece[k]);
+                thin.push_back(piece.back());
+                out.push_back(std::move(thin));
+            }
+            piece.clear();
+        };
+        for (size_t k = 0; k + 1 < ln.size(); ++k) {
+            // Liang–Barsky: the part of the step a → b inside the view
+            const cplx a = ln[k], d = ln[k + 1] - ln[k];
+            double t0 = 0, t1 = 1;
+            const double p[4] = {-d.real(), d.real(), -d.imag(), d.imag()};
+            const double q[4] = {a.real() - view.x0, view.x1 - a.real(), a.imag() - view.y0, view.y1 - a.imag()};
+            bool inside = true;
+            for (int i = 0; i < 4 && inside; ++i) {
+                if (p[i] == 0.0) {
+                    inside = q[i] >= 0;
+                } else {
+                    const double t = q[i] / p[i];
+                    if (p[i] < 0)
+                        t0 = std::max(t0, t);
+                    else
+                        t1 = std::min(t1, t);
+                    inside = t0 <= t1;
+                }
+            }
+            if (!inside) {
+                flush();
+                continue;
+            }
+            const cplx from = a + t0 * d, to = a + t1 * d;
+            if (t0 > 0)
+                flush();                         // (it comes back into the view: a new piece)
+            if (piece.empty())
+                piece.push_back(from);
+            piece.push_back(to);
+            if (t1 < 1)
+                flush();
+        }
+        flush();
+    }
+    return out;
+}
 
 std::shared_ptr<const PulseLines> pulseLines(const physics::Scene &elements, const Rect &view, int widthPx,
                                              const StreamSettings &settings, const PulseLines *previous,
@@ -120,57 +241,11 @@ std::shared_ptr<const PulseLines> pulseLines(const physics::Scene &elements, con
     const physics::ImageSystem system = physics::buildImageSystem(active);
     if (system.flows.empty())
         return out;
-    const physics::Box box{out->box.x0, out->box.x1, out->box.y0, out->box.y1};
     const double vTyp = physics::typicalSpeed(active, system, {view.x0, view.x1, view.y0, view.y1});
 
-    // 1) follow every drawn line once: in rounds, the first point of every line value not near a line followed yet
-    physics::Tracer tracer(active, system, 240.0 * PULSE_TRACE_PX * upp);   // (its step: scale / 240)
-    Occupancy occ(out->box, upp);
-    std::vector<std::vector<cplx>> lines;
+    // 1) follow every drawn line once
     std::vector<double> lineValue;
-    std::vector<std::vector<cplx>> byValue;
-    std::vector<double> values;
-    for (const DrawnLines *d : {&own, &dl})
-        for (const auto &[value, pts] : d->lines) {
-            byValue.push_back(pts);
-            values.push_back(value);
-        }
-    std::vector<size_t> next(byValue.size(), 0);
-    for (int round = 0; round < MAX_ROUNDS && int(lines.size()) < MAX_LINES; ++round) {
-        std::vector<cplx> seeds;
-        std::vector<double> seedValue;
-        for (size_t v = 0; v < byValue.size(); ++v) {
-            while (next[v] < byValue[v].size() && occ.at(byValue[v][next[v]]))
-                ++next[v];
-            if (next[v] < byValue[v].size()) {
-                seeds.push_back(byValue[v][next[v]++]);
-                seedValue.push_back(values[v]);
-            }
-        }
-        if (seeds.empty())
-            break;
-        const std::vector<physics::Trace> down = tracer.freeTrace(seeds, +1.0, box);
-        const std::vector<physics::Trace> up = tracer.freeTrace(seeds, -1.0, box);
-        for (size_t k = 0; k < seeds.size(); ++k) {
-            if (occ.at(seeds[k]))                // (an earlier line of this round passed here: one copy)
-                continue;
-            std::vector<cplx> ln;
-            if (down[k].closed) {
-                ln = down[k].pts;
-            } else {
-                ln.assign(up[k].pts.rbegin(), up[k].pts.rend());
-                if (ln.empty())
-                    ln.push_back(seeds[k]);
-                if (down[k].pts.size() > 1)
-                    ln.insert(ln.end(), down[k].pts.begin() + 1, down[k].pts.end());
-            }
-            if (ln.size() < 2)
-                continue;
-            occ.mark(ln, 2);
-            lines.push_back(std::move(ln));
-            lineValue.push_back(seedValue[k]);
-        }
-    }
+    std::vector<std::vector<cplx>> lines = followLines(active, system, {&own, &dl}, out->box, upp, lineValue);
 
     // 2) every line cut into pieces from its upstream end, with the travel time (1.x travel_times)
     const double step = PULSE_STEP_PX * upp;

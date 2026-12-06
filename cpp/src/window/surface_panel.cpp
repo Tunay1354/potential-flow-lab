@@ -38,9 +38,6 @@ constexpr double LEFT = 46, RIGHT = 10, TOP = 8, BOTTOM = 38;
 const char *AXES[3][2] = {{"theta", "θ  round the center"}, {"s", "s  along the surface"}, {"x", "x  along the flow"}};
 
 QFont buttonFont() { return makeFont("heading", fontSize("button_size_pt"), QFont::DemiBold, true, 108); }
-QString later(const char *package) {
-    return QStringLiteral("Comes with %1 (Flowy 2.0 is built package by package)").arg(QLatin1String(package));
-}
 
 QString num(double v, int digits = 5) {
     // 1.x _num: `digits` significant digits, a real minus sign, no "−0"
@@ -352,9 +349,7 @@ SurfacePanel::SurfacePanel(QWidget *parent) : QScrollArea(parent) {
     r->addStretch(1);
     export_ = new QPushButton(QStringLiteral("Export CSV…"));
     export_->setFont(buttonFont());
-    export_->setEnabled(false);
-    export_->setToolTip(QStringLiteral("Cp along all surfaces (x, y, s, θ, u, v, |V|, Cp) as a CSV table — ") +
-                        later("V2-18"));
+    export_->setToolTip(QStringLiteral("Cp along all surfaces (x, y, s, θ, u, v, |V|, Cp) as a CSV table"));
     connect(export_, &QPushButton::clicked, this, &SurfacePanel::exportRequested);
     export_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     r->addWidget(export_);

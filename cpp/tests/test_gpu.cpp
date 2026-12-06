@@ -9,8 +9,13 @@
 #include "plot/stream_field.h"
 #include "plot/stream_gl.h"
 #include "plot/view.h"
+#include "plot/plot_widget.h"
+#include "dev/compare_1x.h"
+#include "model/scene_file.h"
+#include "theme/theme.h"
 
-#include <QGuiApplication>
+#include <QApplication>
+#include <QResizeEvent>
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
 #include <QOpenGLExtraFunctions>
@@ -514,11 +519,64 @@ private slots:
         }
         gl.release();
     }
+
+    void exportPictureMatchesTheTwin() {
+        // V2-18: File → Export's per-pixel picture (streamlines, φ lines, the |V| map) at 2× drawn by the card in the
+        // plot's own context against the same picture by the processor (a plot without a context: the twin)
+        if (!ready_)
+            QSKIP("no OpenGL 3.3 here (offscreen test platform)");
+        const physics::Scene scene =
+            model::loadScene(dev::repoDir() + "/presets/1 Verification cases (assignment)/08_lifting_cylinder.pflow").elements;
+        auto setUp = [&](PlotWidget &w) {
+            w.applyTheme(Theme::light());
+            w.setElements(scene);
+            w.setEquipotentialsShown(true);
+            w.setMap(MapKind::Speed);
+            const QSize old = w.size();
+            w.resize(720, 520);
+            QResizeEvent e(w.size(), old);       // (a hidden widget gets it only when shown)
+            QApplication::sendEvent(&w, &e);
+            w.setView({-4, 4, -3, 3});
+            w.prepareFrame();
+        };
+        PlotWidget shown, hidden;
+        hidden.setAttribute(Qt::WA_DontShowOnScreen, true);
+        setUp(shown);
+        setUp(hidden);
+        shown.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&shown));
+        QElapsedTimer t;
+        t.start();
+        while ((shown.bandsPending() || hidden.bandsPending() || !shown.isValid()) && t.elapsed() < 10000)
+            QTest::qWait(20);
+        QTest::qWait(100);
+        QCOMPARE(shown.dataRect(), hidden.dataRect());
+        hidden.setExportOnCard(false);           // (the processor: the shader's twin)
+        const QImage gpu = shown.fieldPicture(2.0), cpu = hidden.fieldPicture(2.0);
+        ctx_.makeCurrent(&surface_);              // (the plot made its own context current)
+        QCOMPARE(gpu.size(), cpu.size());
+        int differ = 0;
+        double sum = 0;
+        for (int y = 0; y < gpu.height(); ++y) {
+            const uchar *a = gpu.constScanLine(y), *b = cpu.constScanLine(y);
+            for (int x = 0; x < gpu.width(); ++x) {
+                int worst = 0;
+                for (int c = 0; c < 4; ++c)
+                    worst = std::max(worst, std::abs(int(a[4 * x + c]) - int(b[4 * x + c])));
+                differ += worst > 2 ? 1 : 0;
+                sum += worst / 255.0;
+            }
+        }
+        const int pixels = gpu.width() * gpu.height();
+        std::fprintf(stderr, "test_gpu: export picture %dx%d, %d pixels differ, mean %.3g\n", gpu.width(), gpu.height(),
+                     differ, sum / pixels);
+        QVERIFY(differ <= pixels / 2000 && sum / pixels < 1e-3);
+    }
 };
 
 int main(int argc, char **argv) {
     std::fprintf(stderr, "test_gpu: start\n");
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);             // (V2-18: a PlotWidget in a window)
     TestGpu tc;
     const int rc = QTest::qExec(&tc, argc, argv);
     std::fprintf(stderr, "test_gpu: done (%d)\n", rc);

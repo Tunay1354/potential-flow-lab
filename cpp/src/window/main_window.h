@@ -31,6 +31,7 @@ class QDragEnterEvent;
 class QDropEvent;
 class QMimeData;
 class QActionGroup;
+class QDialog;
 class QDockWidget;
 class QLabel;
 class QMenu;
@@ -48,6 +49,8 @@ class PlotCard;
 class SettingsPanel;
 class SurfacePanel;
 class Theme;
+
+QString safeFileName(const QString &text, const QString &fallback);   // without the characters Windows forbids
 struct GpuInfo;
 class ElementDialog;
 namespace model {
@@ -115,9 +118,16 @@ public:
         std::function<QString(const QString &suggested)> savePath;      // "" = cancelled
         std::function<void(bool warning, const QString &title, const QString &text)> notify;
         std::function<QString(const recovery::RecoveredScene &)> restore;   // "restore" | "discard" | "later"
+        std::function<bool(QDialog &)> exportOptions;                   // an export dialog: true = Export…
+        std::function<QString(const QString &suggested, const QString &filter)> exportPath;   // "" = cancelled
     } questions;
     recovery::SessionRecovery *sessionRecovery() const { return recovery_; }
     void showIssues();                             // the status bar's scene check clicked: every issue
+    // ---- File → Export (V2-18; 1.x app/window/exporting.py, main_export.cpp): options dialog, where to save, write
+    bool exportFigure();
+    bool exportAnimation();                        // the plot switches to the chosen animation and stays there
+    bool exportData();
+    bool exportSurface();                          // the Surface pressure panel's Export CSV…: Cp along all surfaces
     const model::SceneDocument *scene() const { return sceneDoc_.get(); }
     model::SceneModel &sceneModel() { return *model_; }
     Shortcuts &shortcuts() { return shortcuts_; }
@@ -168,6 +178,8 @@ protected:
     void dropEvent(QDropEvent *e) override;
 
 private:
+    QString exportSuggestion(const QString &extension) const;   // the last export folder + the scene's name
+    QString askExportPath(const QString &extension, const QString &filter);   // with the extension added if missing
     QDockWidget *makeDock(const QString &title, QWidget *body);
     void placeDockCard(QDockWidget *d);
     void defaultDockLayout();

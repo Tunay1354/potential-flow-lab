@@ -136,6 +136,8 @@ PlotWidget::~PlotWidget() {
         animGl_->release();
     if (maskStreams_)
         maskStreams_->release();
+    if (exportStreams_)
+        exportStreams_->release();
     timer_.reset();
     vao_.reset();
     grid_.reset();
@@ -449,6 +451,14 @@ void PlotWidget::prepareFrame() {
 void PlotWidget::paintOverlay(QPainter &p) {
     if (!theme_)
         return;
+    paintPlotContent(p);
+    drawAxes(p, axes_[0], axes_[1]);
+}
+
+void PlotWidget::paintPlotContent(QPainter &p) {
+    // everything on the plot area that QPainter draws (the symbols, lines, bodies, surfaces …), not the axes
+    if (!theme_)
+        return;
     if (axes_[0].ticks.empty() && axes_[1].ticks.empty())
         prepareFrame();
     const bool features = !(drag_ == Drag::Element && dragMode_ == DragMode::HideFeatures);   // (1.x)
@@ -463,7 +473,6 @@ void PlotWidget::paintOverlay(QPainter &p) {
     if (features)
         drawStagnation(p);
     drawGhost(p);
-    drawAxes(p, axes_[0], axes_[1]);
 }
 
 void PlotWidget::drawGrid() {

@@ -69,6 +69,7 @@ public:
     ~PlotWidget() override;
 
     void applyTheme(const Theme &theme);
+    const Theme *theme() const { return theme_; }
     // the scene's zoom limits follow. keepFeatures (V2-14: after a drag): the stagnation points, dividing lines and
     // bodies shown stay until the new ones are worked out (else they go at once, as in 1.x)
     void setElements(const physics::Scene &elements, bool keepFeatures = false);
@@ -89,7 +90,8 @@ public:
     // the axes and the elements with any QPainter (the OpenGL frame uses it after the grid; the tests paint into an
     // image); prepareFrame() lays out the axes for the current view first
     void prepareFrame();
-    void paintOverlay(QPainter &p);
+    void paintOverlay(QPainter &p);            // paintPlotContent + the axes
+    void paintPlotContent(QPainter &p);        // the QPainter layers of the plot area (no axes)
     void paintLegends(QPainter &p) { drawLegend(p); }   // the legends' cards (top left / right; tests, pictures)
     QPointF widgetPoint(physics::cplx z) const { return toWidget(z); }
     std::optional<QPointF> cursorData() const; // the mouse's position in data coordinates (over the data area)
@@ -113,6 +115,10 @@ public:
     void setMap(MapKind kind);
     MapKind map() const { return map_; }
     const MapBands &mapBands() const { return bands_; }   // the map's bands of the settled view (the legend's)
+    bool bandsPending() const;                    // the view has not settled: the bands come soon (headless export)
+    // File → Export's per-pixel picture on the graphics card (default) or by the processor (the twin: test_gpu
+    // compares the two; V2-20's "draw with the processor")
+    void setExportOnCard(bool on) { exportOnCard_ = on; }
     FieldLayers fieldLayers() const { return {showStreamlines_, showPhi_, map_}; }
     // stagnation points (⊗) and the dividing streamlines through them (V2-08): worked out in the background for 3 × the
     // view (again when the view leaves it or zooms in 2.5 ×); a click on a point selects it (its coordinates, its
@@ -148,6 +154,8 @@ public:
     std::vector<physics::Surface> surfaces() const;   // the bodies, then the walls over the view
     bool surfacesComputing() const { return surfacesComputing_; }
     bool surfacesPending() const { return surfacesComputing_ || wallTimer_->isActive(); }   // (tests)
+    // the surfaces as on the plot are up to date (File → Export data uses them; else it works them out itself)
+    bool surfacesReady() const { return surfacesWanted() && !surfacesStale_ && !surfacesPending(); }
     double surfaceCpLow() const { return surfaceLo_; }     // the lowest Cp of the colour scale
     QColor surfaceColour(double cp) const;     // a Cp value's colour on the plot (in its 48 steps)
     void showSurfaceMarker(std::optional<physics::cplx> z);   // a ring on a surface (the panel's hover)
@@ -193,6 +201,27 @@ public:
     double animTop() const { return animTop_; }                  // the speed of the legend's top band
     static double speedFactor(int slider);     // 1 … 10 → × 0.25 … × 5.7 (5: × 1)
     static double trailSeconds(int slider);    // 0 … 10 → how long a trail takes to fade (0: dots only)
+
+    // ---- V2-18 export (plot_export.cpp; export/figure.cpp writes the files)
+    // A figure is the widget's picture without the program round it: the plot area with its axes; mirror: axes on
+    // all four sides (the top / right bars as wide as the bottom / left ones; the plot area as on the screen).
+    QSize figureSize(bool mirror) const;       // logical px
+    QPointF figureOffset(bool mirror) const;   // where the widget's (0, 0) is in the figure
+    // the per-pixel layers (streamlines, φ lines, colour map) of the data area at scale × (premultiplied, dpr = scale);
+    // the GPU draws it when it draws the window, else the processor (the same picture: test_gpu)
+    QImage fieldPicture(double scale);
+    void paintFigureUnder(QPainter &p, double fieldScale);   // the grid and the per-pixel layers (widget coordinates)
+    void paintFigureOver(QPainter &p, bool mirror, bool numbers, bool clipContent = true);   // symbols … legends, axes
+    void paintFigureAxes(QPainter &p, bool mirror, bool numbers);
+    void paintFigureContent(QPainter &p);      // symbols, lines, bodies, legends (in the plot area; no clip)
+    // the animation at export: its own picture of w × h px (the data area at w / its width ×); while exporting the
+    // window's animation stands still. Particles: dt > 0 steps them (1.x set_export_scale + advance); paused: the
+    // screen's picture as it is. Pulses: the time goes on by dt.
+    void beginExportAnimation(int w, int h);
+    const AnimPicture &exportAnimationFrame(double dt);
+    void endExportAnimation();
+    bool exporting() const { return exporting_; }
+    static QImage animImage(const AnimPicture &a, double dpr);   // premultiplied RGBA → QImage (top row first)
 
     // the GPU against the CPU (Help → Check the GPU against the CPU): the current view's streamlines drawn by the
     // graphics card in this window's own OpenGL context, pixel by pixel against the shader's C++ twin
@@ -491,6 +520,13 @@ private:
     Rect animView_;                            // the view the particles / pulses were last set up for
     std::vector<double> fieldKey_;             // what the kept per-pixel picture was made of (animating)
     std::unique_ptr<StreamRenderer> maskStreams_;   // the Pulses' mask (V2-17a): the lines drawn now, wide
+    std::unique_ptr<StreamRenderer> exportStreams_; // the figure's per-pixel picture (V2-18)
+    bool exportOnCard_ = true;
+    bool exporting_ = false;
+    AnimPicture exportAnim_;
+    bool exportAnimFresh_ = true;
+    void particleSegments(std::vector<float> &out, int w, int h, double pxScale) const;
+    void drawMirroredAxes(QPainter &p, bool numbers);
     GLuint maskTex_ = 0;
     float maskPartX_ = 1.0f, maskPartY_ = 1.0f;
     // the streamlines' levels as drawn now (V2-17a: which traced pulse lines show, plot/anim_raster LevelRule)

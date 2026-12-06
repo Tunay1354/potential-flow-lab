@@ -11,9 +11,15 @@
 //         [--selftest]                                every result against 1.x's golden data, printed; exit code
 //         [--verify DIR [--no-figures]]               the verification report into DIR (HTML / MD / CSV + figures);
 //                                                     exit code 0 = every check OK (Help → Write the verification report)
+//   Flowy scene.pflow [--figure FILE.png|svg|pdf] [--data FILE.csv]  File → Export figure / data without a window
+//         [--tables all|elements,stagnation,streamlines,field,surface] [--view x0,x1,y0,y1]
+//         [--layers +bodies,-markers | streamlines,bodies]  (the default layers changed, or exactly these)
+//         [--width PX] [--height PX] [--scale 1…4] [--background white|paper|transparent] [--dark] [--vref V]
+//         [--grid N] [--separator ,|;|tab]          exit code 0 done, 2 wrong arguments / a file not read or written
 #include "app/errors.h"
 #include "app_info.h"
 #include "dev/compare_1x.h"
+#include "export/cli_export.h"
 #include "system_info.h"
 #include "theme/theme.h"
 #include "verify/report.h"
@@ -27,6 +33,7 @@
 #include <QCheckBox>
 #include <QCommandLineParser>
 #include <QPixmap>
+#include <QRegularExpression>
 #include <QScreen>
 #include <QTimer>
 
@@ -98,9 +105,37 @@ int main(int argc, char **argv) {
     QCommandLineOption gpuPanelOpt(QStringLiteral("gpu-panel"),
                                    QStringLiteral("--screenshot: with the Graphics card panel open"));
     QCommandLineOption noFiguresOpt(QStringLiteral("no-figures"), QStringLiteral("--verify: without the figures"));
+    // File → Export figure / data without a window (1.x main.py scene --figure / --data)
+    QCommandLineOption figureOpt(QStringLiteral("figure"), QStringLiteral("write the plot of SCENE to FILE (.png, .svg, .pdf)"),
+                                 QStringLiteral("file"));
+    QCommandLineOption dataOpt(QStringLiteral("data"),
+                               QStringLiteral("write CSV tables of SCENE (several tables: FILE_<table>.csv)"),
+                               QStringLiteral("file"));
+    QCommandLineOption tablesOpt(QStringLiteral("tables"),
+                                 QStringLiteral("--data: all, or a list of elements, stagnation, streamlines, field, surface"),
+                                 QStringLiteral("list"), QStringLiteral("all"));
+    QCommandLineOption widthOpt(QStringLiteral("width"), QStringLiteral("--figure: plot area width in pixels (default 900)"),
+                                QStringLiteral("px"));
+    QCommandLineOption heightOpt(QStringLiteral("height"),
+                                 QStringLiteral("--figure: plot area height in pixels (default: from the view; with "
+                                                "--width too, the view is widened to that shape)"),
+                                 QStringLiteral("px"));
+    QCommandLineOption scaleOpt(QStringLiteral("scale"), QStringLiteral("PNG resolution: 1–4 × the screen (default 2)"),
+                                QStringLiteral("k"), QStringLiteral("2"));
+    QCommandLineOption backgroundOpt(QStringLiteral("background"),
+                                     QStringLiteral("figure background: white (default), paper, transparent"),
+                                     QStringLiteral("name"), QStringLiteral("white"));
+    QCommandLineOption darkOpt(QStringLiteral("dark"), QStringLiteral("--figure: dark theme colors (default: light)"));
+    QCommandLineOption vrefOpt(QStringLiteral("vref"), QStringLiteral("Cp reference speed (default: the scene's, or V∞)"),
+                               QStringLiteral("V"));
+    QCommandLineOption gridOpt(QStringLiteral("grid"), QStringLiteral("--data: grid points along x of the field table"),
+                               QStringLiteral("N"), QStringLiteral("101"));
+    QCommandLineOption separatorOpt(QStringLiteral("separator"), QStringLiteral("--data: CSV separator , ; or tab"),
+                                    QStringLiteral("sep"), QStringLiteral(","));
     args.addOptions({themeOpt, fpsOpt, shotOpt, afterOpt, benchOpt, secondsOpt, quitOpt, viewOpt, meterOpt, gpuCheckOpt,
                      gpuReportOpt, densityOpt, layersOpt, selftestOpt, verifyOpt, noFiguresOpt, gpuPanelOpt,
-                     animateOpt});
+                     animateOpt, figureOpt, dataOpt, tablesOpt, widthOpt, heightOpt, scaleOpt, backgroundOpt, darkOpt,
+                     vrefOpt, gridOpt, separatorOpt});
     args.addPositionalArgument(QStringLiteral("scene"), QStringLiteral("a .pflow scene to open"),
                                QStringLiteral("[scene.pflow]"));
     args.process(app);
@@ -108,6 +143,59 @@ int main(int argc, char **argv) {
         const flowy::dev::Report r = flowy::dev::compareWith1x();
         std::printf("%s\n%s\n", r.text().c_str(), r.oneLine().c_str());
         return r.ok() ? 0 : 1;
+    }
+    if (args.isSet(figureOpt) || args.isSet(dataOpt)) {
+        auto fail = [](const QString &why) {
+            std::fprintf(stderr, "Flowy: error: %s\n", why.toUtf8().constData());
+            return 2;
+        };
+        if (args.positionalArguments().isEmpty())
+            return fail(QStringLiteral("--figure / --data need a scene file (.pflow)"));
+        flowy::exporting::CliExport e;
+        e.scene = args.positionalArguments().first();
+        e.figure = args.value(figureOpt);
+        e.data = args.value(dataOpt);
+        e.tables = args.value(tablesOpt);
+        e.layers = args.value(layersOpt);
+        bool ok = true;
+        if (args.isSet(viewOpt)) {
+            const QStringList v = args.value(viewOpt).split(QRegularExpression(QStringLiteral("[,\\s]+")), Qt::SkipEmptyParts);
+            std::array<double, 4> r{};
+            for (int i = 0; i < 4 && v.size() == 4; ++i)
+                r[size_t(i)] = v[i].toDouble(&ok);
+            if (v.size() != 4 || !ok)
+                return fail(QStringLiteral("--view: four numbers x0,x1,y0,y1"));
+            e.view = r;
+        }
+        if (args.isSet(widthOpt))
+            e.width = args.value(widthOpt).toInt(&ok);
+        if (ok && args.isSet(heightOpt))
+            e.height = args.value(heightOpt).toInt(&ok);
+        if (ok)
+            e.scale = args.value(scaleOpt).toDouble(&ok);
+        if (ok && args.isSet(vrefOpt))
+            e.vref = args.value(vrefOpt).toDouble(&ok);
+        if (ok)
+            e.grid = args.value(gridOpt).toInt(&ok);
+        if (!ok)
+            return fail(QStringLiteral("--width / --height / --scale / --vref / --grid need a number"));
+        const QString bg = args.value(backgroundOpt);
+        if (bg != QLatin1String("white") && bg != QLatin1String("paper") && bg != QLatin1String("transparent"))
+            return fail(QStringLiteral("--background: white, paper or transparent"));
+        e.background = bg == QLatin1String("paper") ? flowy::exporting::Background::Paper
+                       : bg == QLatin1String("transparent") ? flowy::exporting::Background::Transparent
+                                                            : flowy::exporting::Background::White;
+        const QString sep = args.value(separatorOpt);
+        if (sep != QLatin1String(",") && sep != QLatin1String(";") && sep != QLatin1String("tab"))
+            return fail(QStringLiteral("--separator: , ; or tab"));
+        e.separator = sep == QLatin1String("tab") ? QLatin1Char('\t') : sep.at(0);
+        e.dark = args.isSet(darkOpt) || args.value(themeOpt) == QLatin1String("dark");
+        flowy::loadBundledFonts();               // (the figure's axes; the program's font, as the window)
+        QApplication::setFont(flowy::makeFont("families", flowy::fontSize("size_pt")));
+        return flowy::exporting::runCliExport(e, [](const QString &line) {
+            std::printf("%s\n", line.toUtf8().constData());
+            std::fflush(stdout);
+        });
     }
     if (args.isSet(verifyOpt)) {
         flowy::loadBundledFonts();               // (the figures' axes)

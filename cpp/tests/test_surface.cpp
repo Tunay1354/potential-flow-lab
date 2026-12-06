@@ -181,7 +181,7 @@ private slots:
         QVERIFY(std::abs(*force->lift - *force->kjLift) < 1e-2 * std::abs(*force->kjLift));
         panel.rhoBox()->setValue(2.0);
         QVERIFY(panel.infoText().contains(QStringLiteral("ρ = 2 kg/m³")));
-        QVERIFY(!panel.exportButton()->isEnabled());          // (Export CSV: V2-18)
+        QVERIFY(panel.exportButton()->isEnabled());           // (Export CSV, V2-18: the window writes it)
         // suction up: the lowest Cp at the top of the graph
         const QPointF lowest = panel.graph()->toScreen(0.0, d.y0), highest = panel.graph()->toScreen(0.0, d.y1);
         QVERIFY(lowest.y() < highest.y());

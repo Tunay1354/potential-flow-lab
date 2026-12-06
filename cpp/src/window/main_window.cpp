@@ -210,6 +210,10 @@ MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(
     questions.savePath = [this, filter](const QString &suggested) {
         return QFileDialog::getSaveFileName(this, QStringLiteral("Save scene as"), suggested, filter);
     };
+    questions.exportOptions = [](QDialog &dlg) { return dlg.exec() == QDialog::Accepted; };
+    questions.exportPath = [this](const QString &suggested, const QString &filter) {
+        return QFileDialog::getSaveFileName(this, QStringLiteral("Export"), suggested, filter);
+    };
     questions.notify = [this](bool warning, const QString &title, const QString &text) {
         if (warning)
             QMessageBox::warning(this, title, text);
@@ -462,11 +466,14 @@ void MainWindow::buildMenus() {
     saveAs->setShortcuts({QKeySequence::SaveAs, QKeySequence(QStringLiteral("Ctrl+Shift+S"))});
     connect(saveAs, &QAction::triggered, this, [this] { saveSceneAs(); });
     file->addSeparator();
-    exportFig_ = disabledAction(file, QStringLiteral("Export figure (PNG / SVG / PDF)…"), "V2-18");
+    exportFig_ = file->addAction(QStringLiteral("Export figure (PNG / SVG / PDF)…"));
     exportFig_->setShortcut(QKeySequence(QStringLiteral("Ctrl+E")));
-    exportAnim_ = disabledAction(file, QStringLiteral("Export animation (GIF / MP4)…"), "V2-18");
+    connect(exportFig_, &QAction::triggered, this, [this] { exportFigure(); });
+    exportAnim_ = file->addAction(QStringLiteral("Export animation (GIF / MP4)…"));
     exportAnim_->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+E")));
-    exportData_ = disabledAction(file, QStringLiteral("Export data (CSV)…"), "V2-18");
+    connect(exportAnim_, &QAction::triggered, this, [this] { exportAnimation(); });
+    exportData_ = file->addAction(QStringLiteral("Export data (CSV)…"));
+    connect(exportData_, &QAction::triggered, this, [this] { exportData(); });
     file->addSeparator();
     connect(file->addAction(QStringLiteral("Clear all")), &QAction::triggered, this, &MainWindow::clearAll);
     file->addSeparator();
@@ -894,11 +901,13 @@ QString MainWindow::issueText() const { return issue_->text(); }
 // ------------------------------------------------------------------------------------------------ wiring
 void MainWindow::connectPanels() {
     CanvasBar *bar = card_->bar();
-    // the bar: Static · Particles · Pulses (V2-17); Export later (V2-18)
+    // the bar: Static · Particles · Pulses (V2-17); Export ▾ = the File menu's three exports (V2-18)
     connect(bar, &CanvasBar::viewModeSelected, this, &MainWindow::setViewMode);
     connect(plot(), &plot::PlotWidget::pausedChanged, pauseAct_, &QAction::setChecked);
-    bar->exportButton()->setEnabled(false);
-    bar->exportButton()->setToolTip(later("V2-18"));
+    bar->exportMenu()->addAction(QStringLiteral("Figure (PNG / SVG / PDF)…"), this, [this] { exportFigure(); });
+    bar->exportMenu()->addAction(QStringLiteral("Animation (GIF / MP4)…"), this, [this] { exportAnimation(); });
+    bar->exportMenu()->addAction(QStringLiteral("Data (CSV)…"), this, [this] { exportData(); });
+    connect(surfacePanel_, &SurfacePanel::exportRequested, this, [this] { exportSurface(); });
     connect(bar->fitButton(), &QToolButton::clicked, plot(), &plot::PlotWidget::fitView);
     connect(bar, &CanvasBar::modeSelected, this, &MainWindow::setMouseMode);
     // the plot → the window (V2-14)

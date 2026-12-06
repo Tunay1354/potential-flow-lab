@@ -29,15 +29,15 @@
 
 namespace flowy {
 
-namespace {
-std::filesystem::path fsPath(const QString &path) { return std::filesystem::path(path.toStdU16String()); }
-
 QString safeFileName(const QString &text, const QString &fallback) {
     // without the characters Windows does not allow in file names
     QString s = QString(text).replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|]+")), QStringLiteral(" "))
                     .trimmed();
     return s.isEmpty() ? fallback : s;
 }
+
+namespace {
+std::filesystem::path fsPath(const QString &path) { return std::filesystem::path(path.toStdU16String()); }
 
 QString presetsFolder() {
     return QFileInfo(QString::fromUtf8(dev::repoDir().c_str()) + QStringLiteral("/presets")).canonicalFilePath();

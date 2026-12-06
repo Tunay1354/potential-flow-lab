@@ -78,8 +78,13 @@ add_library(flowy_core STATIC
     src/plot/pulse_lines.h src/plot/pulse_lines.cpp
     src/verify/program_checks.h src/verify/program_checks.cpp
     src/verify/report.h src/verify/report.cpp
+    src/export/cli_export.h src/export/cli_export.cpp
+    src/export/data_tables.h src/export/data_tables.cpp
+    src/export/figure.h src/export/figure.cpp
+    src/export/gif_writer.h src/export/gif_writer.cpp
+    src/export/video_writer.h src/export/video_writer.cpp
     src/plot/plot_widget.h src/plot/plot_widget.cpp src/plot/gpu_report.cpp src/plot/plot_editing.cpp src/plot/plot_surface.cpp
-        src/plot/plot_anim.cpp
+        src/plot/plot_anim.cpp src/plot/plot_export.cpp
     src/window/main_window.h src/window/main_window.cpp
     src/window/plot_card.h src/window/plot_card.cpp
     src/window/panels.h src/window/panels.cpp
@@ -88,7 +93,8 @@ add_library(flowy_core STATIC
     src/window/element_dialog.h src/window/element_dialog.cpp
     src/window/shortcuts.h src/window/shortcuts.cpp
     src/window/issues_popup.h src/window/issues_popup.cpp
-    src/window/main_files.cpp
+    src/window/main_files.cpp src/window/main_export.cpp
+    src/window/export_dialogs.h src/window/export_dialogs.cpp
     src/window/surface_panel.h src/window/surface_panel.cpp
     src/app/errors.h src/app/errors.cpp
     src/app/recovery.h src/app/recovery.cpp
@@ -162,4 +168,5 @@ flowy_test(test_edit)
 flowy_test(test_files)
 flowy_test(test_surface)
 flowy_test(test_anim)
+flowy_test(test_export)
 flowy_test(test_gpu NATIVE_ON_WINDOWS)
