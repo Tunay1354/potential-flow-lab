@@ -490,6 +490,18 @@ private:
     double animTop_ = 1.0;                     // the legend's top speed (1.x nice_top(2 × typical))
     Rect animView_;                            // the view the particles / pulses were last set up for
     std::vector<double> fieldKey_;             // what the kept per-pixel picture was made of (animating)
+    std::unique_ptr<StreamRenderer> maskStreams_;   // the Pulses' mask (V2-17a): the lines drawn now, wide
+    GLuint maskTex_ = 0;
+    float maskPartX_ = 1.0f, maskPartY_ = 1.0f;
+    // the streamlines' levels as drawn now (V2-17a: which traced pulse lines show, plot/anim_raster LevelRule)
+    struct LevelNow {
+        std::vector<double> key;
+        LevelRule rule;                        // (shift0 = −(kN + base) of the frame; + the lines' exponent)
+        bool valid = false;
+    } levelNow_;
+    std::vector<double> levelKey() const;
+    void setLevelNow(const StreamFrame &f);
+    LevelRule pulseRule();                     // (works the frame out when the picture was not drawn: the CPU path)
     AnimPalette animPalette_;
     std::vector<QColor> animColours_;          // (the legend's bands)
     QElapsedTimer animClock_;

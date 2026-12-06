@@ -22,6 +22,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <set>
 
 using namespace flowy;
 using namespace flowy::plot;
@@ -37,13 +38,6 @@ Scene preset(const char *relative) {
 const char *LIFTING = "1 Verification cases (assignment)/08_lifting_cylinder.pflow";
 const char *GROUND = "2 Bodies/03_cylinder_above_ground.pflow";
 const char *CORNER = "3 Sector flows/01_corner_90.pflow";
-
-Element make(ElementType t, std::initializer_list<std::pair<const char *, double>> values) {
-    Element e = Element::make(t);
-    for (const auto &[k, v] : values)
-        e.set(k, v);
-    return e;
-}
 
 double ink(const AnimPicture &p) {
     double s = 0;
@@ -77,7 +71,7 @@ private slots:
         AnimPicture p;
         p.resize(40, 20);
         // a horizontal piece of half-width 1 through pixel centres: full on its row, half a pixel beyond its ends
-        animSegments(p, {10.5f, 10.5f, 20.5f, 10.5f, 0.0f, 1.0f, 1.0f}, pal, 1.0f, PieceMap{}, false);
+        animSegments(p, {10.5f, 10.5f, 20.5f, 10.5f, 0.0f, 1.0f, -1.0f, 0.0f}, pal, 1.0f, PieceMap{}, false);
         const auto at = [&](int i, int j, int c) { return p.px[(size_t(j) * 40 + size_t(i)) * 4 + size_t(c)]; };
         QCOMPARE(at(15, 10, 3), 1.0f);
         QCOMPARE(at(15, 10, 0), 1.0f);                        // (premultiplied: r · a)
@@ -86,16 +80,16 @@ private slots:
         QCOMPARE(at(15, 13, 3), 0.0f);
         QCOMPARE(at(22, 10, 3), 0.0f);
         QCOMPARE(at(21, 10, 3), 0.5f);                        // (1 px past its end: round, half covered)
-        // band < 0: nothing; weight scales it; MAX keeps the brighter
+        // band < 0: nothing; alpha scales it; MAX keeps the brighter
         AnimPicture q;
         q.resize(40, 20);
-        animSegments(q, {5.5f, 5.5f, 9.5f, 5.5f, -1.0f, 1.0f, 1.0f}, pal, 1.0f, PieceMap{}, false);
+        animSegments(q, {5.5f, 5.5f, 9.5f, 5.5f, -1.0f, 1.0f, -1.0f, 0.0f}, pal, 1.0f, PieceMap{}, false);
         QCOMPARE(ink(q), 0.0);
-        animSegments(q, {5.5f, 5.5f, 9.5f, 5.5f, 0.0f, 1.0f, 0.25f}, pal, 1.0f, PieceMap{}, true);
+        animSegments(q, {5.5f, 5.5f, 9.5f, 5.5f, 0.0f, 0.25f, -1.0f, 0.0f}, pal, 1.0f, PieceMap{}, true);
         QCOMPARE(q.px[(size_t(5) * 40 + 7) * 4 + 3], 0.25f);
-        animSegments(q, {5.5f, 5.5f, 9.5f, 5.5f, 0.0f, 1.0f, 0.5f}, pal, 1.0f, PieceMap{}, true);
+        animSegments(q, {5.5f, 5.5f, 9.5f, 5.5f, 0.0f, 0.5f, -1.0f, 0.0f}, pal, 1.0f, PieceMap{}, true);
         QCOMPARE(q.px[(size_t(5) * 40 + 7) * 4 + 3], 0.5f);
-        animSegments(q, {5.5f, 5.5f, 9.5f, 5.5f, 0.0f, 1.0f, 0.25f}, pal, 1.0f, PieceMap{}, true);
+        animSegments(q, {5.5f, 5.5f, 9.5f, 5.5f, 0.0f, 0.25f, -1.0f, 0.0f}, pal, 1.0f, PieceMap{}, true);
         QCOMPARE(q.px[(size_t(5) * 40 + 7) * 4 + 3], 0.5f);
         // fading: × keep − eps, never below 0
         animFade(q, 0.5f, 0.1f);
@@ -168,7 +162,6 @@ private slots:
         QVERIFY(lines);
         QVERIFY2(lines->value.size() >= 15, qPrintable(QString::number(lines->value.size())));
         QVERIFY(lines->pieces() > 1000);
-        QCOMPARE(lines->weight.size(), lines->pieces());
         QVERIFY(lines->sep > 0);
         // every piece the pulses show lies on its drawn line: |ψ(middle) − ψ_line| / (|V| upp) in pixels
         const physics::ImageSystem sys = physics::buildImageSystem(physics::activeElements(els));
@@ -177,7 +170,7 @@ private slots:
         for (size_t k = 0; k < lines->pieces(); ++k) {
             const cplx m = lines->ref + cplx(0.5 * (lines->a[2 * k] + lines->b[2 * k]),
                                              0.5 * (lines->a[2 * k + 1] + lines->b[2 * k + 1]));
-            if (lines->weight[k] < 0.5f || m.real() < view.x0 || m.real() > view.x1 || m.imag() < view.y0 ||
+            if (m.real() < view.x0 || m.real() > view.x1 || m.imag() < view.y0 ||
                 m.imag() > view.y1)
                 continue;
             const double psi = physics::complexPotential(sys, m).imag();
@@ -255,22 +248,103 @@ private slots:
         QVERIFY2(same >= compared * 95 / 100, qPrintable(QStringLiteral("%1 of %2").arg(same).arg(compared)));
     }
 
-    void lineWeightFollowsTheLevels() {
-        // a uniform flow: the lines' level follows the speed; a line of the level is shown fully, an odd one fades,
-        // a value between the lines is never a line
-        const Scene els{make(ElementType::Uniform, {{"V", 1.0}})};
+    void theLevelRuleShowsTheLinesDrawnNow() {
+        // V2-17a: of the traced lines (the view's and one level finer), the pieces the rule shows lie on lines the view
+        // draws, the ones it hides do not (finer lines between them, faded odd lines)
+        const Scene els = preset(LIFTING);
+        for (const double zoom : {1.0, 1.3, 0.8}) {
+            View v;
+            v.setPixelSize(800, 520);
+            v.setTarget(fitRange(els));
+            const Rect fit = v.shown();
+            const double cx = fit.cx(), cy = fit.cy(), w = 0.5 * fit.width() / zoom, h = 0.5 * fit.height() / zoom;
+            const auto lines = pulseLines(els, fit, 800, {});
+            v.setTarget({cx - w, cx + w, cy - h, cy + h});      // (the view now: zoomed after the lines were made)
+            const Rect r = v.shown();
+            const StreamFrame f = prepareStream(els, v, {});
+            LevelRule rule;
+            rule.on = true;
+            rule.smin = f.sminPx;
+            rule.upp = f.upp;
+            rule.q = f.q;
+            rule.base = f.base;
+            rule.invN = float(1.0 / f.norm);
+            rule.floor = f.slowFloor;
+            rule.shift0 = lines->levelExp - (f.kN + int(f.base));
+            // "drawn there": the plot's own twin draws a line through the piece's middle (its coverage)
+            auto onDrawn = [&](cplx z) {
+                const StreamProbe p = streamProbe(f, float(z.real() - f.cx), float(z.imag() - f.cy), 1.0f);
+                return p.coverage >= 0.35f;
+            };
+            int shown = 0, shownOn = 0, hidden = 0, hiddenOn = 0;
+            for (size_t k = 0; k < lines->pieces(); ++k) {
+                const cplx m = lines->ref + cplx(0.5 * (lines->a[2 * k] + lines->b[2 * k]),
+                                                 0.5 * (lines->a[2 * k + 1] + lines->b[2 * k + 1]));
+                if (m.real() < r.x0 + 4 * f.upp || m.real() > r.x1 - 4 * f.upp || m.imag() < r.y0 + 4 * f.upp ||
+                    m.imag() > r.y1 - 4 * f.upp)
+                    continue;
+                const float wgt = levelWeight(rule, lines->xLine[size_t(lines->line[k])], lines->speed[k]);
+                if (wgt > 0.5f) {
+                    ++shown;
+                    shownOn += onDrawn(m) ? 1 : 0;
+                } else if (wgt == 0.0f) {
+                    ++hidden;
+                    hiddenOn += onDrawn(m) ? 1 : 0;
+                }
+            }
+            std::fprintf(stderr, "test_anim: zoom %.1f: shown %d (%d on drawn lines), hidden %d (%d on drawn lines)\n",
+                         zoom, shown, shownOn, hidden, hiddenOn);
+            QVERIFY(shown > 1000 && hidden > 1000);
+            QVERIFY2(shownOn >= shown * 97 / 100, qPrintable(QStringLiteral("%1 of %2").arg(shownOn).arg(shown)));
+            QVERIFY2(hiddenOn <= hidden * 5 / 100, qPrintable(QStringLiteral("%1 of %2").arg(hiddenOn).arg(hidden)));
+        }
+    }
+
+    void panAndZoomFindTheirLinesTraced_data() {
+        QTest::addColumn<QString>("scene");
+        QTest::newRow("lifting cylinder") << QString::fromLatin1(LIFTING);
+        QTest::newRow("cylinder above the ground") << QString::fromLatin1(GROUND);
+    }
+    void panAndZoomFindTheirLinesTraced() {
+        // V2-17a: a pan by a fifth of the view or a zoom by 1.35× (in or out) — before the lines are worked out again
+        // — finds a piece on (almost) every line it draws: no empty places until the next lines come
+        QFETCH(QString, scene);
+        const Scene els = preset(scene.toUtf8().constData());
         View v;
-        v.setPixelSize(600, 400);
-        v.setTarget({-3, 3, -2, 2});
-        const StreamFrame f = prepareStream(els, v, {});
-        QVERIFY(f.draw);
-        const DrawnLines dl = drawnLines(els, v.shown(), {}, 600, 3, 4.0);
-        QVERIFY(!dl.lines.empty());
-        for (const auto &[value, pts] : dl.lines)
-            QVERIFY2(lineWeight(f, value, 1.0) > 0.0f, qPrintable(QString::number(value)));
-        const double spacing = dl.points.front().spacing;
-        QCOMPARE(lineWeight(f, dl.lines.begin()->first + 0.37 * spacing, 1.0), 0.0f);
-        QCOMPARE(lineWeight(f, dl.lines.begin()->first, 0.0), 0.0f);      // (no speed: a stagnation point)
+        v.setPixelSize(800, 520);
+        v.setTarget(fitRange(els));
+        const Rect a = v.shown();
+        const auto lines = pulseLines(els, a, 800, {});
+        const double W = a.width(), H = a.height();
+        const double cx = a.cx(), cy = a.cy();
+        const std::pair<const char *, Rect> moved[] = {
+            {"pan right", {a.x0 + 0.2 * W, a.x1 + 0.2 * W, a.y0, a.y1}},
+            {"pan up", {a.x0, a.x1, a.y0 + 0.2 * H, a.y1 + 0.2 * H}},
+            {"zoom out", {cx - 0.675 * W, cx + 0.675 * W, cy - 0.675 * H, cy + 0.675 * H}},
+            {"zoom in", {cx - 0.37 * W, cx + 0.37 * W, cy - 0.37 * H, cy + 0.37 * H}}};
+        // a grid of the pieces' starts (cells of 2.5 px of the old view)
+        const double cell = 2.5 * lines->upp;
+        std::set<std::pair<long, long>> have;
+        for (size_t k = 0; k < lines->pieces(); ++k) {
+            const cplx z = lines->ref + cplx(lines->a[2 * k], lines->a[2 * k + 1]);
+            have.insert({long(std::floor(z.real() / cell)), long(std::floor(z.imag() / cell))});
+        }
+        for (const auto &[what, r] : moved) {
+            const DrawnLines dl = drawnLines(els, r, {}, 800, 4, 4.0);
+            int near = 0, all = 0;
+            for (const DrawnPoint &d : dl.points) {
+                const long i = long(std::floor(d.z.real() / cell)), j = long(std::floor(d.z.imag() / cell));
+                bool found = false;
+                for (long dj = -1; dj <= 1 && !found; ++dj)
+                    for (long di = -1; di <= 1 && !found; ++di)
+                        found = have.count({i + di, j + dj}) > 0;
+                ++all;
+                near += found ? 1 : 0;
+            }
+            std::fprintf(stderr, "test_anim: %s, %s: %d of %d drawn points have a piece\n", qPrintable(scene), what,
+                         near, all);
+            QVERIFY2(near >= all * 97 / 100, qPrintable(QStringLiteral("%1: %2 of %3").arg(what).arg(near).arg(all)));
+        }
     }
 
     // ------------------------------------------------------------------------------------------------ the plot

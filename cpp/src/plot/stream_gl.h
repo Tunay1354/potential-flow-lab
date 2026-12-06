@@ -49,6 +49,10 @@ public:
     void drawScaled(const FieldFrame &f, const FieldStyle &style, int vx, int vy, int vw, int vh, float areaW,
                     float areaH, float dpr, float scale, GLuint target, bool keep = false);
     bool drawKept(int vx, int vy, int vw, int vh, GLuint target);   // false: nothing kept for this size
+    // the frame into this renderer's own picture (vw × vh, its lower-left `part` drawn at `scale`) and nothing else:
+    // the Pulses' mask of the lines drawn now (V2-17a). Leaves that picture's framebuffer bound.
+    GLuint drawPicture(const FieldFrame &f, const FieldStyle &style, int vw, int vh, float areaW, float areaH,
+                       float dpr, float scale, float &partX, float &partY);
     float keptScale() const { return kept_ ? keptScale_ : 0.0f; }
     void dropKept() { kept_ = false; }
 

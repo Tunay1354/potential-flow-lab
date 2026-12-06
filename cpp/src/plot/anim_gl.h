@@ -32,11 +32,14 @@ public:
     // Pulses: the pieces (ANIM_SEG_FLOATS each, attr = phase) stay on the card until the next setPieces
     void setPieces(const std::vector<float> &pieces);
     int pieces() const { return pieceCount_; }
-    void pulses(int w, int h, const PieceMap &map, const AnimPalette &pal, float radius, float t, float len);
+    void pulses(int w, int h, const PieceMap &map, const AnimPalette &pal, float radius, float t, float len,
+                const LevelRule &rule = {});
 
     enum class Kind { Trails, Pulses };
     // the picture over the framebuffer `fbo` at the viewport vx, vy, vw, vh (the data area, device px)
-    void present(Kind kind, int vx, int vy, int vw, int vh, GLuint fbo);
+    // mask (Pulses): a texture whose alpha in its lower-left maskPart says where they may show (0: none)
+    void present(Kind kind, int vx, int vy, int vw, int vh, GLuint fbo, GLuint mask = 0, float maskPartX = 1.0f,
+                 float maskPartY = 1.0f);
     bool read(Kind kind, AnimPicture &out);      // (tests) the picture back, row 0 = bottom
 
 private:
@@ -48,7 +51,7 @@ private:
     void free(Picture &p);
     void bind(const Picture &p);
     void drawPieces(GLuint buffer, int count, const Picture &target, const PieceMap &map, const AnimPalette &pal,
-                    float radius, bool maxBlend, bool pulse, float t, float len);
+                    float radius, bool maxBlend, bool pulse, float t, float len, const LevelRule &rule = {});
 
     QOpenGLExtraFunctions *gl_ = nullptr;
     std::unique_ptr<QOpenGLShaderProgram> seg_, fade_, present_;

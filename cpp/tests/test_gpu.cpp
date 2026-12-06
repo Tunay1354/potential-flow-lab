@@ -429,7 +429,8 @@ private slots:
                 const float ax = U(rng) * W, ay = U(rng) * H;
                 const float ang = U(rng) * 6.2832f, len = 1.0f + 12.0f * U(rng);
                 v.insert(v.end(), {ax, ay, ax + len * std::cos(ang), ay + len * std::sin(ang),
-                                   float(int(U(rng) * 9.0f) - 1), phase ? U(rng) : 1.0f, phase ? U(rng) : 1.0f});
+                                   float(int(U(rng) * 9.0f) - 1), phase ? U(rng) : 1.0f,
+                                   phase ? float(int(U(rng) * 64.0f)) : -1.0f, phase ? 0.2f + 3.0f * U(rng) : 0.0f});
             }
             return v;
         };
@@ -495,11 +496,20 @@ private slots:
         const std::vector<float> segs = pieces(3000, true);
         gl.setPieces(segs);
         PieceMap map{1.5f, -2.0f, 0.97f, 1.03f};
+        LevelRule rule;                                       // (levels: some lines shown, some faded, some not)
+        rule.on = true;
+        rule.smin = 20.0f;
+        rule.upp = 0.01f;
+        rule.q = 1.0f;
+        rule.base = -7.0f;
+        rule.invN = 1.0f;
+        rule.floor = 0.01f;
+        rule.shift0 = 2;
         for (const float t : {0.31f, 0.87f}) {
             AnimPicture p;
             p.resize(W, H);
-            animSegments(p, segs, pal, 1.5f, map, true, t, 0.316f);
-            gl.pulses(W, H, map, pal, 1.5f, t, 0.316f);
+            animSegments(p, segs, pal, 1.5f, map, true, t, 0.316f, rule);
+            gl.pulses(W, H, map, pal, 1.5f, t, 0.316f, rule);
             compare(p, AnimRenderer::Kind::Pulses, "pulses");
         }
         gl.release();

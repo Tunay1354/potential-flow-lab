@@ -21,6 +21,29 @@ float pulseAlpha(float t, float phase, float len) {
     return s < len ? 1.0f - s / len : 0.0f;
 }
 
+float levelWeight(const LevelRule &r, float xLine, float speed) {
+    // (anim_seg.vert's lineWeight, step by step in float)
+    if (!r.on || xLine < 0.0f)
+        return 1.0f;
+    const float v = speed * r.invN;
+    if (!(v > 0.0f))
+        return 0.0f;
+    const float sp = std::max(v, r.floor);
+    const float lev = std::log2(r.smin * r.upp * sp / r.q) - r.base;
+    const float l0 = std::floor(lev), frac = lev - l0;
+    const int m1 = std::clamp(int(l0) + 1, 0, 255);
+    const float x = xLine * std::exp2(float(r.shift0 - m1));
+    const float k = std::floor(x + 0.5f);
+    if (std::abs(x - k) > 0.02f)
+        return 0.0f;
+    float w = 1.0f;
+    if (k - 2.0f * std::floor(k * 0.5f) != 0.0f) {          // an odd line: faded as the plot fades it
+        const float g = std::clamp((frac - 0.35f) / 0.65f, 0.0f, 1.0f);
+        w = 1.0f - g * g * (3.0f - 2.0f * g);
+    }
+    return w * std::clamp(2.0f * v / r.floor - 1.0f, 0.0f, 1.0f);
+}
+
 float trailKeep(double dt, double tau) { return tau > 0 ? float(std::exp(-dt / tau)) : 0.0f; }
 
 float trailEps(double dt) { return float(0.5 / 255.0 * std::min(dt * 60.0, 6.0)); }
@@ -90,7 +113,7 @@ bool carryMap(const Rect &o, int ow, int oh, const Rect &n, int w, int h, float 
 }
 
 void animSegments(AnimPicture &pic, const std::vector<float> &segs, const AnimPalette &pal, float radius,
-                  const PieceMap &map, bool maxBlend, float pulseT, float pulseLen) {
+                  const PieceMap &map, bool maxBlend, float pulseT, float pulseLen, const LevelRule &rule) {
     if (!pic.valid())
         return;
     const size_t n = segs.size() / ANIM_SEG_FLOATS;
@@ -102,7 +125,7 @@ void animSegments(AnimPicture &pic, const std::vector<float> &segs, const AnimPa
             float alpha = s[5];
             if (pulseT >= 0.0f)
                 alpha = pulseAlpha(pulseT, s[5], pulseLen);
-            alpha *= s[6];
+            alpha *= levelWeight(rule, s[6], s[7]);
             if (band < 0)
                 continue;
             const auto &c = pal.rgba[size_t(std::clamp(band, 0, ANIM_BINS - 1))];

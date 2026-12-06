@@ -24,7 +24,8 @@ namespace {
 constexpr double LINE_PX = 1.7;                  // a particle's trail line (logical px; 1.x)
 constexpr double MAX_STEP_PX = 24.0;             // a longer step in one frame (next to a singular point) is not drawn
 constexpr double MAX_DT = 0.1;                   // the longest step of the time (a slow frame, the window was hidden)
-constexpr double PULSE_RECOMPUTE_ZOOM = 1.5;     // the lines again after a zoom by more than this (or a far pan)
+constexpr double PULSE_RECOMPUTE_ZOOM = 1.4;     // the lines again after a zoom by more than this …
+constexpr double PULSE_RECOMPUTE_PAN = 0.25;     // … or when the view comes this close (× its size) to their region's edge
 
 physics::Box box(const Rect &r) { return {r.x0, r.x1, r.y0, r.y1}; }
 }  // namespace
@@ -182,11 +183,14 @@ bool PlotWidget::pulsesWanted() const {
     const PulseLines *l = pulseLines_.get();
     if (!l)
         return true;
+    if (l->quick && drag_ != Drag::Element)
+        return true;                             // (the drag's quick lines: the full ones once it is let go)
     if (pulseLinesGeneration_ != sceneGeneration_ || pulseLinesDensity_ != streamSettings_.density ||
         pulseLinesWidth_ != int(data_.width()))
         return true;
     const Rect v = view_.shown();
-    if (!(v.x0 >= l->box.x0 && v.x1 <= l->box.x1 && v.y0 >= l->box.y0 && v.y1 <= l->box.y1))
+    const double mx = (PULSE_MARGIN - PULSE_RECOMPUTE_PAN) * v.width(), my = (PULSE_MARGIN - PULSE_RECOMPUTE_PAN) * v.height();
+    if (!(v.x0 - mx >= l->box.x0 && v.x1 + mx <= l->box.x1 && v.y0 - my >= l->box.y0 && v.y1 + my <= l->box.y1))
         return true;
     const double k = view_.unitsPerPixel() / std::max(l->upp, 1e-300);
     return k > PULSE_RECOMPUTE_ZOOM || k < 1.0 / PULSE_RECOMPUTE_ZOOM;
@@ -203,11 +207,12 @@ void PlotWidget::requestPulses() {
     const std::shared_ptr<const PulseLines> previous = pulseLines_;
     const double period = pulsePeriod_;
     const int generation = sceneGeneration_;
+    const bool quick = drag_ == Drag::Element;
     QPointer<PlotWidget> self(this);
     pulsePool_.start([=] {
         std::shared_ptr<const PulseLines> lines;
         try {
-            lines = plot::pulseLines(scene, view, width, settings, previous.get(), period);
+            lines = plot::pulseLines(scene, view, width, settings, previous.get(), period, quick);
         } catch (const std::exception &e) {
             errors::error(QStringLiteral("pulse lines: %1").arg(QString::fromUtf8(e.what())));
         }
@@ -276,8 +281,37 @@ void PlotWidget::preparePulses() {
         }
         o[4] = float(band);
         o[5] = float(l->phase(k, period));
-        o[6] = l->weight[k];
+        o[6] = l->xLine.empty() ? -1.0f : l->xLine[size_t(l->line[k])];   // (which show: the levels drawn now)
+        o[7] = l->speed[k];
     }
+}
+
+std::vector<double> PlotWidget::levelKey() const {
+    const Rect r = view_.shown();
+    return {r.x0, r.x1, r.y0, r.y1, data_.width(), data_.height(), double(sceneGeneration_), streamSettings_.density};
+}
+
+void PlotWidget::setLevelNow(const StreamFrame &f) {
+    levelNow_.key = levelKey();
+    levelNow_.valid = f.draw;
+    LevelRule &r = levelNow_.rule;
+    r.smin = f.sminPx;
+    r.upp = f.upp;
+    r.q = f.q;
+    r.base = f.base;
+    r.invN = float(1.0 / f.norm);
+    r.floor = f.slowFloor;
+    r.shift0 = -(f.kN + int(f.base));
+}
+
+LevelRule PlotWidget::pulseRule() {
+    if (!levelNow_.valid || levelNow_.key != levelKey())
+        setLevelNow(prepareStream(elements_, images_, view_, shownStreamSettings()));
+    LevelRule r = levelNow_.rule;
+    r.on = levelNow_.valid && pulseLines_ && !pulseLines_->xLine.empty();
+    if (pulseLines_)
+        r.shift0 += pulseLines_->levelExp;
+    return r;
 }
 
 // ------------------------------------------------------------------------------------------------ one frame
@@ -355,7 +389,7 @@ void PlotWidget::stepAnimation(double dt) {
         bool draw = !trails || !p.fresh[i];
         draw = draw && std::hypot(bx - ax, by - ay) <= MAX_STEP_PX * dpr;
         const int band = draw ? std::clamp(int(p.speedOf[i] / animTop_ * ANIM_BINS), 0, ANIM_BINS - 1) : -1;
-        animSegs_.insert(animSegs_.end(), {ax, ay, bx, by, float(band), 1.0f, 1.0f});
+        animSegs_.insert(animSegs_.end(), {ax, ay, bx, by, float(band), 1.0f, -1.0f, 0.0f});
     }
 }
 
@@ -400,8 +434,9 @@ void PlotWidget::drawAnimation() {
         map.scaleX = float(vw / v.width());
         map.scaleY = float(vh / v.height());
         animGl_->pulses(vw, vh, map, animPalette_, float(0.5 * PULSE_PX) * dpr, float(pulseClock_ - std::floor(pulseClock_)),
-                        float(pulseLength(anim_.pulseLength)));
-        animGl_->present(AnimRenderer::Kind::Pulses, vx, vy, vw, vh, defaultFramebufferObject());
+                        float(pulseLength(anim_.pulseLength)), pulseRule());
+        animGl_->present(AnimRenderer::Kind::Pulses, vx, vy, vw, vh, defaultFramebufferObject(), maskTex_, maskPartX_,
+                         maskPartY_);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
 }
@@ -445,7 +480,7 @@ void PlotWidget::renderAnimationOnCpu(int w, int h) {
         map.scaleX = float(w / v.width());
         map.scaleY = float(h / v.height());
         animSegments(cpuAnim_, pulsePieces_, animPalette_, float(0.5 * PULSE_PX) * dpr, map, true,
-                     float(pulseClock_ - std::floor(pulseClock_)), float(pulseLength(anim_.pulseLength)));
+                     float(pulseClock_ - std::floor(pulseClock_)), float(pulseLength(anim_.pulseLength)), pulseRule());
     }
 }
 

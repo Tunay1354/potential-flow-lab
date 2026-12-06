@@ -1,6 +1,7 @@
 #include "plot/plot_widget.h"
 
 #include "plot/anim_gl.h"
+#include "plot/pulse_lines.h"
 #include "plot/field_maps.h"
 #include "plot/field_render.h"
 #include "plot/frame_hud.h"
@@ -133,6 +134,8 @@ PlotWidget::~PlotWidget() {
         streams_->release();
     if (animGl_)
         animGl_->release();
+    if (maskStreams_)
+        maskStreams_->release();
     timer_.reset();
     vao_.reset();
     grid_.reset();
@@ -636,6 +639,8 @@ void PlotWidget::drawStreamlines() {
         keep = true;
     }
     const FieldFrame f = prepareField(elements_, images_, view_, shownStreamSettings(), fieldLayers(), bands_);
+    setLevelNow(f.psi);
+    maskTex_ = 0;
     if (!f.any()) {
         streams_->dropKept();
         return;
@@ -659,6 +664,27 @@ void PlotWidget::drawStreamlines() {
         timer_->end();
         timerBusy_ = true;
         timerScale_ = scale;
+    }
+    if (animMode_ == AnimMode::Pulses && showStreamlines_ && f.psi.draw) {
+        // V2-17a: the Pulses' mask — the lines drawn now, wider than a pulse (only where one is drawn may a pulse show)
+        if (!maskStreams_) {
+            maskStreams_ = std::make_unique<StreamRenderer>();
+            QString error;
+            if (!maskStreams_->init(error))
+                maskStreams_.reset();
+        }
+        if (maskStreams_) {
+            FieldFrame m = f;
+            m.streamlines = true;
+            m.phiLines = false;
+            m.arrows = false;
+            m.map = MapKind::None;
+            m.psi.lineWidthPx = float(PULSE_MASK_PX);
+            FieldStyle style;
+            maskTex_ = maskStreams_->drawPicture(m, style, vw, vh, float(data_.width()), float(data_.height()),
+                                                 float(devicePixelRatioF()), scale, maskPartX_, maskPartY_);
+            glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
+        }
     }
 }
 

@@ -19,8 +19,8 @@
 namespace flowy::plot {
 
 inline constexpr int ANIM_BINS = 8;              // speed colours (and the legend's bands; 1.x BINS)
-inline constexpr int ANIM_SEG_FLOATS = 7;        // a piece: ax, ay, bx, by, band (< 0: not drawn), alpha (Pulses: phase),
-                                                 // weight (× alpha: Pulses, how visible its line is drawn there)
+inline constexpr int ANIM_SEG_FLOATS = 8;        // a piece: ax, ay, bx, by, band (< 0: not drawn), alpha (Pulses: phase),
+                                                 // line (Pulses: its ψ in the lines' level units, < 0: none), |V|
 
 struct AnimPalette {
     std::array<std::array<float, 4>, ANIM_BINS> rgba{};   // r, g, b 0 … 1, alpha 0 … 1 (not premultiplied)
@@ -40,8 +40,19 @@ struct PieceMap {
     float offX = 0, offY = 0, scaleX = 1, scaleY = 1;
 };
 
-// Pulses: a piece with phase φ is lit at time t (in periods) while s = fract(t − φ) < len, brightest at the head
+// Pulses: a piece with phase φ is lit at time t (in periods) while s = fract(t − φ) < its length, brightest at the head
 float pulseAlpha(float t, float phase, float len);
+
+// Pulses (V2-17a): how visibly the plot draws a piece's line NOW — the streamlines' level rule (plot/stream_field.cpp
+// streamProbe) for the view as it is this frame: the level follows the local speed, a line of that level is drawn
+// fully, an odd one fades, a value between them is no line (0), and lines fade out at a stagnation point. The line's ψ
+// comes as xLine = ψ / (½ q 2^E) mod 2^20 (E: the exponent of the lines' frame), shift0 = E − (kN + base) of the frame now.
+struct LevelRule {
+    bool on = false;
+    float smin = 1, upp = 1, q = 1, base = 0, invN = 1, floor = 0;
+    int shift0 = 0;
+};
+float levelWeight(const LevelRule &r, float xLine, float speed);
 
 void animFade(AnimPicture &pic, float keep, float eps);
 // the old picture into a new one (a new view / size): new pixel (i, j) shows the old picture at
@@ -56,7 +67,8 @@ bool carryMap(const Rect &oldView, int ow, int oh, const Rect &newView, int w, i
 // pieces (ANIM_SEG_FLOATS each) of half-width radius (device px); maxBlend: Pulses (keep the brighter), pulseT >= 0:
 // their alpha from the phase (pulseAlpha with pulseLen)
 void animSegments(AnimPicture &pic, const std::vector<float> &segs, const AnimPalette &pal, float radius,
-                  const PieceMap &map, bool maxBlend, float pulseT = -1.0f, float pulseLen = 0.0f);
+                  const PieceMap &map, bool maxBlend, float pulseT = -1.0f, float pulseLen = 0.0f,
+                  const LevelRule &rule = {});
 
 // how much the trails keep per frame: keep = exp(−dt / τ), and eps = 0.5 / 255 per 1/60 s (1.x: a byte rounded down
 // every 60 fps frame) — the same fading at any frame rate

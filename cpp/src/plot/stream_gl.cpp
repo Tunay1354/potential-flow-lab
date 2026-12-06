@@ -248,6 +248,33 @@ void StreamRenderer::drawScaled(const FieldFrame &f, const FieldStyle &style, in
     blit(vx, vy, vw, vh, sw, sh, target);
 }
 
+GLuint StreamRenderer::drawPicture(const FieldFrame &f, const FieldStyle &style, int vw, int vh, float areaW,
+                                   float areaH, float dpr, float scale, float &partX, float &partY) {
+    scale = std::clamp(scale, 0.05f, 1.0f);
+    const int sw = std::max(1, int(std::ceil(vw * scale))), sh = std::max(1, int(std::ceil(vh * scale)));
+    if (!small_ || small_->width() != vw || small_->height() != vh) {
+        QOpenGLFramebufferObjectFormat ff;
+        ff.setInternalTextureFormat(GL_RGBA8);
+        small_ = std::make_unique<QOpenGLFramebufferObject>(vw, vh, ff);
+        gl_->glBindTexture(GL_TEXTURE_2D, small_->texture());
+        gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        gl_->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        gl_->glBindTexture(GL_TEXTURE_2D, 0);
+    }
+    small_->bind();
+    gl_->glViewport(0, 0, sw, sh);
+    gl_->glDisable(GL_SCISSOR_TEST);
+    gl_->glClearColor(0, 0, 0, 0);
+    gl_->glClear(GL_COLOR_BUFFER_BIT);
+    draw(f, style, 0, 0, areaW, areaH, dpr * float(sw) / float(vw), 0.0f);
+    kept_ = false;
+    partX = float(sw) / float(vw);
+    partY = float(sh) / float(vh);
+    return small_->texture();
+}
+
 bool StreamRenderer::drawKept(int vx, int vy, int vw, int vh, GLuint target) {
     if (!kept_ || !small_ || vw != keptW_ || vh != keptH_)
         return false;

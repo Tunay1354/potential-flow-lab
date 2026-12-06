@@ -189,16 +189,18 @@ void AnimRenderer::setPieces(const std::vector<float> &pieces) {
     gl_->glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
-void AnimRenderer::pulses(int w, int h, const PieceMap &map, const AnimPalette &pal, float radius, float t, float len) {
+void AnimRenderer::pulses(int w, int h, const PieceMap &map, const AnimPalette &pal, float radius, float t, float len,
+                          const LevelRule &rule) {
     ensure(pulse_, w, h);
     bind(pulse_);
     gl_->glClearColor(0, 0, 0, 0);
     gl_->glClear(GL_COLOR_BUFFER_BIT);
-    drawPieces(pieceBuf_, pieceCount_, pulse_, map, pal, radius, true, true, t, len);
+    drawPieces(pieceBuf_, pieceCount_, pulse_, map, pal, radius, true, true, t, len, rule);
 }
 
 void AnimRenderer::drawPieces(GLuint buffer, int count, const Picture &target, const PieceMap &map,
-                              const AnimPalette &pal, float radius, bool maxBlend, bool pulse, float t, float len) {
+                              const AnimPalette &pal, float radius, bool maxBlend, bool pulse, float t, float len,
+                              const LevelRule &rule) {
     if (count <= 0 || !buffer || !target.fbo)
         return;
     bind(target);
@@ -224,6 +226,14 @@ void AnimRenderer::drawPieces(GLuint buffer, int count, const Picture &target, c
     seg_->setUniformValue("u_pulse", pulse ? 1 : 0);
     seg_->setUniformValue("u_t", t);
     seg_->setUniformValue("u_len", len);
+    seg_->setUniformValue("u_rule", rule.on ? 1 : 0);
+    seg_->setUniformValue("u_smin", rule.smin);
+    seg_->setUniformValue("u_upp", rule.upp);
+    seg_->setUniformValue("u_q", rule.q);
+    seg_->setUniformValue("u_base", rule.base);
+    seg_->setUniformValue("u_invN", rule.invN);
+    seg_->setUniformValue("u_floor", rule.floor);
+    seg_->setUniformValue("u_shift0", rule.shift0);
     {
         QOpenGLVertexArrayObject::Binder b(vao_.get());
         gl_->glBindBuffer(GL_ARRAY_BUFFER, corners_);
@@ -236,12 +246,16 @@ void AnimRenderer::drawPieces(GLuint buffer, int count, const Picture &target, c
         gl_->glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, stride, nullptr);
         gl_->glVertexAttribDivisor(1, 1);
         gl_->glEnableVertexAttribArray(2);
-        gl_->glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<const void *>(4 * sizeof(float)));
+        gl_->glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<const void *>(4 * sizeof(float)));
         gl_->glVertexAttribDivisor(2, 1);
+        gl_->glEnableVertexAttribArray(3);
+        gl_->glVertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<const void *>(6 * sizeof(float)));
+        gl_->glVertexAttribDivisor(3, 1);
         gl_->glDrawArraysInstanced(GL_TRIANGLES, 0, 6, count);
         gl_->glVertexAttribDivisor(1, 0);
         gl_->glVertexAttribDivisor(2, 0);
-        for (GLuint loc : {0u, 1u, 2u})
+        gl_->glVertexAttribDivisor(3, 0);
+        for (GLuint loc : {0u, 1u, 2u, 3u})
             gl_->glDisableVertexAttribArray(loc);
         gl_->glBindBuffer(GL_ARRAY_BUFFER, 0);
     }
@@ -250,7 +264,8 @@ void AnimRenderer::drawPieces(GLuint buffer, int count, const Picture &target, c
     gl_->glDisable(GL_BLEND);
 }
 
-void AnimRenderer::present(Kind kind, int vx, int vy, int vw, int vh, GLuint fbo) {
+void AnimRenderer::present(Kind kind, int vx, int vy, int vw, int vh, GLuint fbo, GLuint mask, float maskPartX,
+                           float maskPartY) {
     const Picture &p = kind == Kind::Trails ? trail_[cur_] : pulse_;
     if (!p.tex || (kind == Kind::Trails && !trailValid_))
         return;
@@ -263,6 +278,11 @@ void AnimRenderer::present(Kind kind, int vx, int vy, int vw, int vh, GLuint fbo
     present_->setUniformValue("u_tex", 0);
     present_->setUniformValue("u_origin", QVector2D(float(vx), float(vy)));
     present_->setUniformValue("u_size", QVector2D(float(p.w), float(p.h)));
+    present_->setUniformValue("u_useMask", mask ? 1 : 0);
+    present_->setUniformValue("u_mask", 1);
+    present_->setUniformValue("u_maskPart", QVector2D(maskPartX, maskPartY));
+    gl_->glActiveTexture(GL_TEXTURE1);
+    gl_->glBindTexture(GL_TEXTURE_2D, mask);
     gl_->glActiveTexture(GL_TEXTURE0);
     gl_->glBindTexture(GL_TEXTURE_2D, p.tex);
     {
@@ -270,6 +290,9 @@ void AnimRenderer::present(Kind kind, int vx, int vy, int vw, int vh, GLuint fbo
         gl_->glDrawArrays(GL_TRIANGLES, 0, 3);
     }
     gl_->glBindTexture(GL_TEXTURE_2D, 0);
+    gl_->glActiveTexture(GL_TEXTURE1);
+    gl_->glBindTexture(GL_TEXTURE_2D, 0);
+    gl_->glActiveTexture(GL_TEXTURE0);
     present_->release();
     gl_->glDisable(GL_BLEND);
 }

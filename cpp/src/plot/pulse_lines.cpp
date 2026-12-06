@@ -19,33 +19,6 @@ double pulseSpacing(int slider) { return 1.0 + 0.75 * std::clamp(slider, 1, 14);
 
 double pulseLength(int slider) { return 0.06 + 0.064 * std::clamp(slider, 0, 14); }
 
-float lineWeight(const StreamFrame &f, double psi, double speed) {
-    const double N = f.norm;
-    const double v = speed / N;
-    if (!(v > 0) || !std::isfinite(v))
-        return 0.0f;
-    const double sp = std::max(v, double(f.slowFloor));
-    const double lev = std::log2(double(f.sminPx) * double(f.upp) * sp / double(f.q)) - double(f.base);
-    const double l0 = std::floor(lev), frac = lev - l0;
-    const int m1 = std::clamp(int(l0) + 1, 0, STREAM_LEVELS - 1);
-    const double h = 0.5 * double(f.q) * std::ldexp(1.0, m1 + int(f.base));
-    const double x = psi / N / h;
-    if (!std::isfinite(x))
-        return 0.0f;
-    double w = 1.0;
-    if (std::abs(x) < 1e13) {                   // (beyond that a double cannot tell the lines apart: shown)
-        const double k = std::round(x);
-        if (std::abs(x - k) > 0.02)
-            return 0.0f;
-        if (std::fmod(std::abs(k), 2.0) == 1.0) {
-            const double g = std::clamp((frac - 0.35) / 0.65, 0.0, 1.0);
-            w = 1.0 - g * g * (3.0 - 2.0 * g);
-        }
-    }
-    w *= std::clamp(2.0 * v / double(f.slowFloor) - 1.0, 0.0, 1.0);
-    return float(w);
-}
-
 double PulseLines::phase(size_t k, double period) const {
     const double x = tau[k] / period + offset[size_t(line[k])];
     return x - std::floor(x);
@@ -105,20 +78,43 @@ double pointSegment(cplx p, cplx a, cplx b) {
 
 std::shared_ptr<const PulseLines> pulseLines(const physics::Scene &elements, const Rect &view, int widthPx,
                                              const StreamSettings &settings, const PulseLines *previous,
-                                             double period) {
+                                             double period, bool quick) {
     auto out = std::make_shared<PulseLines>();
     out->view = view;
+    out->quick = quick;
     out->ref = cplx(view.cx(), view.cy());
     const double W = view.width(), H = view.height();
-    out->box = {view.x0 - W, view.x1 + W, view.y0 - H, view.y1 + H};
+    const double margin = quick ? 0.02 : PULSE_MARGIN;
+    const double mx = margin * W, my = margin * H;
+    double quantum = 1.0;
+    out->box = {view.x0 - mx, view.x1 + mx, view.y0 - my, view.y1 + my};
     if (widthPx < 2 || !(W > 0) || !(H > 0))
         return out;
-    const DrawnLines dl = drawnLines(elements, view, settings, widthPx, PULSE_EVERY_PX, 4.0);
-    const StreamFrame &f = dl.frame;
-    const double upp = dl.upp;
-    out->upp = upp;
-    out->sep = double(f.sminPx) / STREAM_SPACING_SCALE * upp;
-    if (!f.draw || dl.points.empty() || !(upp > 0))
+    // the view's own lines: its spacing (the period of the pulses)
+    {
+        View v;
+        v.setPixelSize(widthPx, std::max(2, int(std::lround(widthPx * H / W))));
+        v.setTarget(view);
+        const StreamFrame f = prepareStream(elements, v, settings);
+        out->upp = f.upp;
+        out->sep = double(f.sminPx) / STREAM_SPACING_SCALE * f.upp;
+        if (!f.draw)
+            return out;
+        // (the unit: a level 8 below the view's typical one — the finest a line here can be; its levels sit near
+        // STREAM_MID_LEVEL)
+        out->levelExp = f.kN + int(f.base) + STREAM_MID_LEVEL - 8;
+        quantum = f.quantum;
+    }
+    // the seeds: the region's drawn lines one level finer, at the view's pixel size
+    StreamSettings finer = settings;
+    finer.density = settings.density * PULSE_FINER;
+    const int boxPx = int(std::lround(widthPx * out->box.width() / W));
+    const DrawnLines dl = quick ? DrawnLines{} : drawnLines(elements, out->box, finer, boxPx, 2 * PULSE_EVERY_PX, 4.0);
+    // (and the view's own lines, first: the region's frame counts a faster flow, its slow floor is higher — next to a
+    // stagnation point it would miss lines the view draws)
+    const DrawnLines own = drawnLines(elements, view, settings, widthPx, PULSE_EVERY_PX, 4.0);
+    const double upp = out->upp;
+    if (!(upp > 0) || (dl.points.empty() && own.points.empty()))
         return out;
     const physics::Scene active = physics::activeElements(elements);
     const physics::ImageSystem system = physics::buildImageSystem(active);
@@ -134,10 +130,11 @@ std::shared_ptr<const PulseLines> pulseLines(const physics::Scene &elements, con
     std::vector<double> lineValue;
     std::vector<std::vector<cplx>> byValue;
     std::vector<double> values;
-    for (const auto &[value, pts] : dl.lines) {
-        byValue.push_back(pts);
-        values.push_back(value);
-    }
+    for (const DrawnLines *d : {&own, &dl})
+        for (const auto &[value, pts] : d->lines) {
+            byValue.push_back(pts);
+            values.push_back(value);
+        }
     std::vector<size_t> next(byValue.size(), 0);
     for (int round = 0; round < MAX_ROUNDS && int(lines.size()) < MAX_LINES; ++round) {
         std::vector<cplx> seeds;
@@ -228,12 +225,19 @@ std::shared_ptr<const PulseLines> pulseLines(const physics::Scene &elements, con
             out->b.push_back(float(c.b[k].imag() - out->ref.imag()));
             out->tau.push_back(c.tau[k]);
             out->speed.push_back(c.speed[k]);
-            out->weight.push_back(lineWeight(f, lineValue[li], double(c.speed[k])));
             out->line.push_back(int(li));
         }
     }
     out->offset.assign(cuts.size(), 0.0);
     out->value = lineValue;
+    // every line's ψ in the view's level units (exact: ψ is a multiple of a line spacing), modulo 2^20 for float32
+    const double unit = 0.5 * quantum * std::ldexp(1.0, out->levelExp);
+    for (double v : lineValue) {
+        double x = std::fmod(v / unit, 1048576.0);
+        if (x < 0)
+            x += 1048576.0;
+        out->xLine.push_back(float(std::round(x * 4.0) / 4.0));
+    }
 
     // 3) the lines that were there before keep their pulses: phase offset from an old piece they lie on
     if (previous && previous->pieces() > 0 && period > 0) {
@@ -247,7 +251,7 @@ std::shared_ptr<const PulseLines> pulseLines(const physics::Scene &elements, con
         auto oldB = [&](size_t k) { return pref + cplx(previous->b[2 * k], previous->b[2 * k + 1]); };
         for (size_t k = 0; k < previous->pieces(); ++k) {
             const cplx m = 0.5 * (oldA(k) + oldB(k));
-            if (m.real() >= view.x0 - W && m.real() <= view.x1 + W && m.imag() >= view.y0 - H && m.imag() <= view.y1 + H)
+            if (m.real() >= out->box.x0 && m.real() <= out->box.x1 && m.imag() >= out->box.y0 && m.imag() <= out->box.y1)
                 grid[key(m)].push_back(k);
         }
         physics::parallelFor(cuts.size(), 4, [&](size_t b0, size_t b1) {

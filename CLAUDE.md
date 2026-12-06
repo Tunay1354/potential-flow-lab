@@ -208,6 +208,14 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > (`FieldStyle::streamlineAlpha`, shader `u_lineAlpha`; 1.0 = the old picture bit for bit), no arrows (`shownStreamSettings`),
 > and KEPT (`StreamRenderer::drawScaled(..., keep)` / `drawKept`, `fieldKey_`): only recomputed when what it is made of
 > changes. Body exclusion: `BodyRaster` (the view's level's fill on a raster) for particles and pulse pieces. `--animate`.
+> **V2-17a notes** (pulses everywhere): `pulseLines` seeds = the view's drawn points + the region's (view ± PULSE_MARGIN
+> 0.5) drawn points at density × PULSE_FINER (4: one level finer; raster every 8th row / column); every piece carries its
+> line's ψ in level units (`xLine` = ψ / (½ q 2^levelExp) mod 2^20, levelExp = kN + base + MID − 8 of the view's frame)
+> and |V|; per frame the vertex shader applies the plot's level rule (`LevelRule`, twin `levelWeight`; `pulseRule()` from
+> `levelNow_` = the psi frame of this frame, set in drawStreamlines) → only pieces of lines drawn NOW show. Plus a mask:
+> the lines drawn now at 5 px (`maskStreams_`, `StreamRenderer::drawPicture`, present shader `u_mask`) — misplaced
+> pulses (old scene while dragging) never show off a line. Drag: `quick` jobs (view only). Recompute: view within 0.25
+> view of the region's edge, zoom 1.4×. 8 floats per piece (ax ay bx by band attr xLine speed; particles: xLine −1).
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.
