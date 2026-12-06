@@ -157,7 +157,7 @@ void CpGraph::paintEvent(QPaintEvent *) {
     p.setFont(tick);
     const QFontMetricsF fm(tick);
     QColor gridColour = t.color("plot_axis");
-    gridColour.setAlphaF(0.18);
+    gridColour.setAlphaF(0.18f);
     // ticks and grid (data ranges with padding: the same mapping as the curve)
     const double px = 0.04 * (data_.x1 - data_.x0), py = 0.04 * (data_.y1 - data_.y0);
     std::vector<Tick> xt;
