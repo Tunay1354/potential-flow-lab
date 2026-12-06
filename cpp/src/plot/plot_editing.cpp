@@ -45,8 +45,12 @@ void PlotWidget::setSelectedElement(int row) {
     update();
 }
 
-void PlotWidget::setLiveFeatures(bool on) {
-    liveFeatures_ = on;
+void PlotWidget::setDragMode(DragMode m) {
+    if (m == dragMode_)
+        return;
+    if (drag_ == Drag::Element)                   // (a new mode starts with the next drag)
+        cancelDrag();
+    dragMode_ = m;
     update();
 }
 
@@ -274,12 +278,17 @@ void PlotWidget::dragTo(QPointF pos, bool snap) {
     ++dragStats_.moves;
     if (dragPreview_ && *dragPreview_ == moved)
         return;
+    if (dragMode_ == DragMode::Freeze) {          // the picture stays; only the faint symbol + coordinates move
+        dragPreview_ = moved;
+        update();
+        return;
+    }
     applyPreview(moved);
 }
 
 void PlotWidget::applyPreview(const Element &moved) {
     // the scene with the element where it is dragged now: the streamlines, φ and the maps follow in the next frame;
-    // the features as fast as they are worked out (or hidden: liveFeatures off). Not in the model until let go.
+    // the features as fast as they are worked out (Live) or hidden (HideFeatures). Not in the model until let go.
     dragPreview_ = moved;
     elements_ = dragScene_;
     elements_[size_t(dragRow_)] = moved;
@@ -303,16 +312,22 @@ void PlotWidget::endDrag() {
     if (moved && !(*moved == dragOriginal_)) {
         emit elementMoved(row, *moved);            // (the window puts it in the model: setElements follows)
     } else {
-        setElements(dragScene_, true);
+        setElements(dragScene_, originalFeatures(moved.has_value()));
     }
 }
 
 bool PlotWidget::cancelDrag() {
     if (drag_ != Drag::Element)
         return false;
+    const bool keep = originalFeatures(dragPreview_.has_value());
     finishDrag();
-    setElements(dragScene_, true);                // the element goes back
+    setElements(dragScene_, keep);                // the element goes back
     return true;
+}
+
+bool PlotWidget::originalFeatures(bool moved) const {
+    // the features shown still belong to the scene before the drag: kept while the new ones are worked out (no flash)
+    return dragMode_ != DragMode::Live || !moved;
 }
 
 void PlotWidget::finishDrag() {

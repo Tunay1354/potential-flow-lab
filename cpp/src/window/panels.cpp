@@ -507,13 +507,20 @@ SettingsPanel::SettingsPanel(QWidget *parent) : QScrollArea(parent) {
     vref->setSuffix(QStringLiteral("  m/s"));
     vref->setEnabled(false);
     f->addRow(QStringLiteral("V_ref"), vref);
-    live_ = new QCheckBox(QStringLiteral("Live update while dragging"));
-    live_->setChecked(true);
-    live_->setToolTip(QStringLiteral("The stagnation points, dividing streamlines and solid bodies follow an element "
-                                     "while you drag it (Move mode; the streamlines always do).\nOff: they hide and "
-                                     "are computed when you release it."));
-    connect(live_, &QCheckBox::toggled, this, &SettingsPanel::liveDragChanged);
-    f->addRow(live_);
+    dragMode_ = new QComboBox;
+    dragMode_->setItemDelegate(new QStyledItemDelegate(dragMode_));
+    dragMode_->addItems({QStringLiteral("Everything live"), QStringLiteral("Hide stagnation & bodies"),
+                         QStringLiteral("Freeze until released")});
+    dragMode_->setToolTip(QStringLiteral(
+        "What follows an element while you drag it (Move mode):\n"
+        "•  Everything live — streamlines, φ lines and color bands every frame; stagnation points, dividing "
+        "streamlines and solid bodies as fast as they are computed.\n"
+        "•  Hide stagnation & bodies — streamlines, φ lines and color bands every frame; stagnation points, "
+        "dividing streamlines and solid bodies hidden, drawn when you release it (the smoothest).\n"
+        "•  Freeze until released — the plot stays as it is (a faint symbol shows where the element goes); "
+        "everything is drawn when you release it."));
+    connect(dragMode_, &QComboBox::currentIndexChanged, this, &SettingsPanel::dragModeChanged);
+    f->addRow(QStringLiteral("While dragging"), dragMode_);
     addSection(QStringLiteral("computation"), QStringLiteral("Computation"), g, lay);
     lay->addStretch(1);
 }

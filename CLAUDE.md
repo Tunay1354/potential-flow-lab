@@ -154,8 +154,12 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > `++sceneGeneration_` → the GPU layers follow every frame; `requestDragFeatures` = one job at a time for 3 × the view (no
 > scene context, bodies on 2 × upp), each result shown at once, then the newest scene (`shownDragGeneration_` starts at
 > the drag's generation: an older drag's job is never shown). On release `elementMoved` → model → `setElements(…,
-> keepFeatures = true)`: the old features stay until the new ones. "Live update while dragging" (QSettings
-> `plot/live_drag`, default on) off = hidden while dragging. Smooth wheel (`setSmoothZoom`, window only; tests and
+> keepFeatures = true)`: the old features stay until the new ones. V2-14a: `PlotWidget::DragMode` Live / HideFeatures /
+> Freeze (Plot settings → Computation → While dragging, QSettings `plot/drag_mode` live|hide|freeze; the old `plot/live_drag`
+> false reads as hide). Hide: scene follows, no feature jobs, features not painted; Freeze: `dragTo` only moves
+> `dragPreview_` (faint marker via `drawFaintMarker`), the scene / generation never change. Only Live keeps the shown
+> features on release (`originalFeatures`, window `moveElement`): in the other modes they belong to the old place.
+> V2-17: Hide keeps particles / pulses running while dragging, Freeze stops them too. Smooth wheel (`setSmoothZoom`, window only; tests and
 > 1.x-like code paths stay immediate). Tests use `FLOWY_SETTINGS_NAME` (set in ctest; `app_settings.h`) — never his
 > registry. `MainWindow::dialogHook` replaces exec() in tests. Esc = `cancelDrag()` or clear the selection; a click
 > elsewhere in the window clears it (app event filter, 1.x rules).

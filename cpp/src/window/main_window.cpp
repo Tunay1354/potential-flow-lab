@@ -31,6 +31,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -884,14 +885,24 @@ void MainWindow::connectPanels() {
         plot()->setSelectedElement(row);
         updateEditActions();
     });
-    // Live update while dragging: a program setting (kept in the settings, not in a scene)
-    const bool live = settings().value(QStringLiteral("plot/live_drag"), true).toBool();
-    settings_->liveDrag()->setChecked(live);
-    pw->setLiveFeatures(live);
-    connect(settings_, &SettingsPanel::liveDragChanged, this, [this](bool on) {
-        plot()->setLiveFeatures(on);
+    // While dragging (live / hide the features / freeze): a program setting (kept in the settings, not in a scene)
+    static const QStringList DRAG_MODES = {QStringLiteral("live"), QStringLiteral("hide"), QStringLiteral("freeze")};
+    {
         QSettings st = settings();
-        st.setValue(QStringLiteral("plot/live_drag"), on);
+        QString mode = st.value(QStringLiteral("plot/drag_mode")).toString();
+        if (!DRAG_MODES.contains(mode))           // (V2-14's check box "Live update while dragging": off = hide)
+            mode = st.value(QStringLiteral("plot/live_drag"), true).toBool() ? DRAG_MODES[0] : DRAG_MODES[1];
+        const int index = int(DRAG_MODES.indexOf(mode));
+        settings_->dragMode()->setCurrentIndex(index);
+        pw->setDragMode(plot::PlotWidget::DragMode(index));
+    }
+    connect(settings_, &SettingsPanel::dragModeChanged, this, [this](int index) {
+        if (index < 0 || index >= int(DRAG_MODES.size()))
+            return;
+        plot()->setDragMode(plot::PlotWidget::DragMode(index));
+        QSettings st = settings();
+        st.setValue(QStringLiteral("plot/drag_mode"), DRAG_MODES[index]);
+        st.remove(QStringLiteral("plot/live_drag"));
     });
     // Plot settings → the plot
     connect(settings_, &SettingsPanel::fitRequested, plot(), &plot::PlotWidget::fitView);
@@ -1222,9 +1233,10 @@ void MainWindow::moveElement(int row, const physics::Element &moved) {
     if (row < 0 || row >= int(model_->elements().size()))
         return;
     const QString title = QString::fromStdString(model::elementTitle(model_->elements()[size_t(row)])).toLower();
-    keepFeatures_ = true;
+    // live: the features shown stay until the new ones; hidden / frozen: those of the old place are not shown again
+    keepFeatures_ = plot()->dragMode() == plot::PlotWidget::DragMode::Live;
     if (!model_->replace(row, moved, "Move " + title.toStdString()))
-        plot()->setElements(model_->elements(), true);    // (nothing changed: the plot shows the model again)
+        plot()->setElements(model_->elements(), keepFeatures_);   // (nothing changed: the model again)
     keepFeatures_ = false;
     flashDone();
 }

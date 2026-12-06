@@ -430,7 +430,7 @@ void PlotWidget::paintOverlay(QPainter &p) {
         return;
     if (axes_[0].ticks.empty() && axes_[1].ticks.empty())
         prepareFrame();
-    const bool features = !(drag_ == Drag::Element && !liveFeatures_);   // (hidden while dragging: 1.x)
+    const bool features = !(drag_ == Drag::Element && dragMode_ == DragMode::HideFeatures);   // (1.x)
     if (features) {
         drawDividing(p);
         drawBodies(p);                 // (1.x: over the streamlines and dividing lines, under the symbols)
@@ -1159,7 +1159,7 @@ void PlotWidget::setBodiesShown(bool on) {
 
 void PlotWidget::requestFeatures() {
     if (drag_ == Drag::Element) {              // (while an element is dragged: the drag's own, quicker job)
-        if (liveFeatures_)
+        if (dragMode_ == DragMode::Live)
             requestDragFeatures();
         return;
     }
@@ -1283,7 +1283,7 @@ void PlotWidget::requestFeatures() {
 void PlotWidget::requestDragFeatures() {
     // while an element is dragged (V2-14, "live"): only the view's region (3 × the view, no scene context) and the
     // bodies on half as many cells — every result shown at once, then the next scene the drag has reached
-    if (computing_ || !liveFeatures_)
+    if (computing_ || dragMode_ != DragMode::Live)
         return;
     computing_ = true;
     const int generation = sceneGeneration_;
@@ -1307,7 +1307,7 @@ void PlotWidget::requestDragFeatures() {
             [this, level = std::move(level), generation]() mutable {
                 computing_ = false;
                 const double ms = double(dragJobClock_.nsecsElapsed()) / 1e6;
-                if (drag_ == Drag::Element && liveFeatures_ && generation > shownDragGeneration_) {
+                if (drag_ == Drag::Element && dragMode_ == DragMode::Live && generation > shownDragGeneration_) {
                     levels_.clear();                           // (the drag's newest: the only one shown)
                     current_ = -1;
                     addLevel(std::move(level));
@@ -1682,28 +1682,35 @@ void PlotWidget::drawGhost(QPainter &p) {
     p.setClipRect(data_);
     p.setRenderHint(QPainter::Antialiasing, true);
     if (ghost_) {
-        const QString key = ghost_->key;
-        const MarkerStyle &style = markerStyle(key.toLatin1().constData());
-        const QString colourKey = QStringLiteral("el_") + key;
-        QColor colour = theme_->has(colourKey) ? theme_->color(colourKey) : theme_->color("plot_axis");
-        colour.setAlpha(150);
-        QString symbol = key == QLatin1String("wall") ? QStringLiteral("+") : QString::fromLatin1(style.symbol);
-        if (symbol == QLatin1String("stagnation"))
-            symbol = QStringLiteral("o");
-        const double size = style.size + 4;
-        p.setPen(QPen(colour, 2.0));
-        p.setBrush(style.filled ? QBrush(colour) : QBrush(Qt::NoBrush));
-        const QPointF c = toWidget(ghost_->z);
-        QTransform t;
-        t.translate(c.x(), c.y());
-        t.scale(size, size);
-        p.drawPath(t.map(symbolPath(symbol)));
+        const QString colourKey = QStringLiteral("el_") + ghost_->key;
+        drawFaintMarker(p, ghost_->key,
+                        theme_->has(colourKey) ? theme_->color(colourKey) : theme_->color("plot_axis"), ghost_->z);
         coordinateBox(p, ghost_->z, QString());
     } else if (drag_ == Drag::Element && dragPreview_) {
         const physics::TypeInfo &info = dragPreview_->info();
-        coordinateBox(p, cplx(dragPreview_->v[size_t(info.posX)], dragPreview_->v[size_t(info.posY)]), QString());
+        const cplx z(dragPreview_->v[size_t(info.posX)], dragPreview_->v[size_t(info.posY)]);
+        if (dragMode_ == DragMode::Freeze)        // (the picture is frozen: where it will go)
+            drawFaintMarker(p, keyOf(dragPreview_->type), elementColour(*dragPreview_), z);
+        coordinateBox(p, z, QString());
     }
     p.restore();
+}
+
+void PlotWidget::drawFaintMarker(QPainter &p, const QString &key, QColor colour, cplx z) {
+    // 1.x's ghost: the type's symbol 4 px larger, alpha 150 (a wall: "+")
+    const MarkerStyle &style = markerStyle(key.toLatin1().constData());
+    colour.setAlpha(150);
+    QString symbol = key == QLatin1String("wall") ? QStringLiteral("+") : QString::fromLatin1(style.symbol);
+    if (symbol == QLatin1String("stagnation"))
+        symbol = QStringLiteral("o");
+    const double size = style.size + 4;
+    p.setPen(QPen(colour, 2.0));
+    p.setBrush(style.filled ? QBrush(colour) : QBrush(Qt::NoBrush));
+    const QPointF c = toWidget(z);
+    QTransform t;
+    t.translate(c.x(), c.y());
+    t.scale(size, size);
+    p.drawPath(t.map(symbolPath(symbol)));
 }
 
 void PlotWidget::coordinateBox(QPainter &p, cplx z, const QString &text) {

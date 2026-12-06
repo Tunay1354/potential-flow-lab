@@ -127,7 +127,8 @@ public:
     double sliderValue(const QString &key) const;
     void setSliderValue(const QString &key, double value);      // (emits settingChanged)
     QCheckBox *arrows() const { return arrows_; }
-    QCheckBox *liveDrag() const { return live_; }  // Computation → Live update while dragging (a program setting)
+    // Computation → While dragging (a program setting): 0 everything live, 1 hide the features, 2 freeze
+    QComboBox *dragMode() const { return dragMode_; }
     QCheckBox *layer(const QString &key) const { return layers_.value(key); }
     QStringList layerKeys() const { return layerOrder_; }
 
@@ -143,7 +144,7 @@ signals:
     void fitRequested();
     void settingChanged(const QString &key, double value);
     void arrowsChanged(bool on);
-    void liveDragChanged(bool on);
+    void dragModeChanged(int index);
     void layerChanged(const QString &key, bool on);
     void sectionsChanged();
     void message(const QString &text);
@@ -156,7 +157,8 @@ private:
     void addSection(const QString &key, const QString &title, QGroupBox *group, QVBoxLayout *lay);
     void viewTyped();
     ViewSpinBox *xmin_ = nullptr, *xmax_ = nullptr, *ymin_ = nullptr, *ymax_ = nullptr;
-    QCheckBox *arrows_ = nullptr, *live_ = nullptr;
+    QCheckBox *arrows_ = nullptr;
+    QComboBox *dragMode_ = nullptr;
     QMap<QString, QSlider *> sliders_;
     QMap<QString, QCheckBox *> layers_;
     QStringList layerOrder_;

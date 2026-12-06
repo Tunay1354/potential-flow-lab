@@ -18,6 +18,7 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QKeySequenceEdit>
 #include <QPainter>
@@ -346,13 +347,50 @@ private slots:
         QVERIFY(!w.cancelDrag());
         QCOMPARE(moved.count(), 1);
         QCOMPARE(w.elements()[1].get("x0"), sx);
-        // not live: the features are hidden while dragging and none are worked out
-        w.setLiveFeatures(false);
+        // Hide stagnation & bodies: the scene (streamlines) follows, the features are hidden and none are worked out
+        auto overlay = [&] {
+            QImage img(w.size(), QImage::Format_ARGB32_Premultiplied);
+            img.fill(Qt::white);
+            QPainter p(&img);
+            w.paintOverlay(p);
+            return img;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(!w.featuresPending() && !w.features().points.empty(), 30000);
+        const QImage withNose = overlay();
+        w.setDragMode(PlotWidget::DragMode::HideFeatures);
+        QCOMPARE(w.dragMode(), PlotWidget::DragMode::HideFeatures);
         QVERIFY(w.beginDragAt(pixelOf(w, {sx, sy})));
         w.dragTo(pixelOf(w, {sx, sy}) + QPointF(20, 0));
+        QVERIFY(std::abs(w.elements()[1].get("x0") - (sx + 20 * upp)) < 2e-3);
+        const QPoint nose = pixelOf(w, w.features().points[0].z).toPoint();
+        QVERIFY(withNose.pixel(nose) != overlay().pixel(nose));    // (the ⊗ is not drawn)
         QTest::qWait(300);
         QCOMPARE(w.dragStats().featureUpdates, 0);
+        w.cancelDrag();
+        QCOMPARE(w.elements()[1].get("x0"), sx);
+        QCOMPARE(overlay().pixel(nose), withNose.pixel(nose));      // back: the features of the old place again
+        // Freeze until released: nothing changes while dragging; a faint symbol + coordinates show where it goes
+        w.setDragMode(PlotWidget::DragMode::Freeze);
+        const Scene before = w.elements();
+        const int generation = w.sceneGeneration();
+        QVERIFY(w.beginDragAt(pixelOf(w, {sx, sy})));
+        const QImage still = overlay();
+        const QPointF target = pixelOf(w, {sx, sy}) + QPointF(-80, 40);
+        w.dragTo(target);
+        QTest::qWait(300);
+        QVERIFY(w.elements() == before);
+        QCOMPARE(w.sceneGeneration(), generation);
+        QCOMPARE(w.dragStats().featureUpdates, 0);
+        QVERIFY(w.dragPreview().has_value());
+        QVERIFY(std::abs(w.dragPreview()->get("x0") - (sx - 80 * upp)) < 2e-3);
+        QVERIFY(still.pixel(target.toPoint()) != overlay().pixel(target.toPoint()));   // the faint symbol
+        std::optional<Element> letGo;
+        const auto c = connect(&w, &PlotWidget::elementMoved, this, [&](int, const Element &e) { letGo = e; });
         w.endDrag();
+        disconnect(c);
+        QCOMPARE(moved.count(), 2);
+        QVERIFY(letGo && std::abs(letGo->get("x0") - (sx - 80 * upp)) < 2e-3);
+        w.setDragMode(PlotWidget::DragMode::Live);
     }
 
     void smoothWheel() {
@@ -470,10 +508,24 @@ private slots:
         QCOMPARE(win.shortcuts().keys(QStringLiteral("edit.undo")),
                  QStringList{QKeySequence(QKeySequence::Undo).toString(QKeySequence::PortableText)});
         QVERIFY(win.shortcuts().entry(QStringLiteral("add.wall")));
-        QVERIFY(win.settingsPanel()->liveDrag()->isEnabled());
-        win.settingsPanel()->liveDrag()->setChecked(false);
-        QVERIFY(!win.plot()->liveFeatures());
-        win.settingsPanel()->liveDrag()->setChecked(true);
+        QComboBox *dragMode = win.settingsPanel()->dragMode();
+        QVERIFY(dragMode->isEnabled());
+        QCOMPARE(dragMode->currentIndex(), 0);                      // Everything live (the default)
+        dragMode->setCurrentIndex(2);
+        QCOMPARE(win.plot()->dragMode(), PlotWidget::DragMode::Freeze);
+        dragMode->setCurrentIndex(1);
+        QCOMPARE(win.plot()->dragMode(), PlotWidget::DragMode::HideFeatures);
+        {
+            MainWindow again;                                       // kept in the settings
+            QCOMPARE(again.plot()->dragMode(), PlotWidget::DragMode::HideFeatures);
+            QCOMPARE(again.settingsPanel()->dragMode()->currentIndex(), 1);
+        }
+        // hidden: after a move the features of the old place are not shown again (the new ones come)
+        Element there = m.elements()[1];
+        there.set("x0", there.get("x0") + 1.0);
+        win.moveElement(1, there);
+        QVERIFY(win.plot()->features().points.empty() || win.plot()->featuresPending());
+        dragMode->setCurrentIndex(0);
         win.close();
     }
 

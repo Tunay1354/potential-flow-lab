@@ -172,11 +172,15 @@ public:
     void setSelectedElement(int row);          // its symbol / line glows (−1: none)
     int selectedElement() const { return selectedElement_; }
     std::vector<int> pickElements(QPointF widgetPos) const;   // the shown elements under a point, nearest first
-    // while an element is dragged the streamlines, φ and the maps follow it every frame (GPU); the stagnation points,
-    // dividing streamlines and bodies follow as fast as the processor works them out (live, the default), or are
-    // hidden until the element is let go (1.x)
-    void setLiveFeatures(bool on);
-    bool liveFeatures() const { return liveFeatures_; }
+    // what follows a dragged element (Plot settings → Computation → While dragging; V2-14a):
+    //   Live          the streamlines, φ and the maps every frame (GPU), the stagnation points, dividing streamlines
+    //                 and bodies as fast as the processor works them out (the default)
+    //   HideFeatures  the streamlines, φ and the maps every frame; the features hidden until it is let go (1.x)
+    //   Freeze        nothing changes until it is let go (a faint symbol + its coordinates show where it goes)
+    enum class DragMode { Live, HideFeatures, Freeze };
+    void setDragMode(DragMode m);
+    DragMode dragMode() const { return dragMode_; }
+    int sceneGeneration() const { return sceneGeneration_; }   // (tests) +1 for every scene the plot is given
     bool dragging() const { return drag_ == Drag::Element; }
     std::optional<physics::Element> dragPreview() const;     // the dragged element where it is now
     bool cancelDrag();                         // Esc while dragging: it goes back (false: nothing was dragged)
@@ -355,7 +359,7 @@ private:
     // ---- V2-14 editing
     MouseMode mode_ = MouseMode::Select;
     int selectedElement_ = -1;
-    bool liveFeatures_ = true;
+    DragMode dragMode_ = DragMode::Live;
     int dragRow_ = -1;
     physics::Element dragOriginal_;
     physics::Scene dragScene_;                 // the scene when the drag began
@@ -379,12 +383,14 @@ private:
     std::optional<Ghost> ghost_;
     void applyPreview(const physics::Element &moved);   // the dragged element at its new place (not in the model)
     void finishDrag();
+    bool originalFeatures(bool moved) const;
     void requestDragFeatures();
     void zoomTick();
     std::optional<physics::cplx> dropPosition(const QString &key, QPointF widgetPos, bool snap) const;
     void drawSelection(QPainter &p, const Rect &r);
     QColor elementColour(const physics::Element &e) const;
     void drawGhost(QPainter &p);
+    void drawFaintMarker(QPainter &p, const QString &key, QColor colour, physics::cplx z);
     void coordinateBox(QPainter &p, physics::cplx z, const QString &text);
     void setCursorForMode();
     QPointF last_, pressPos_;

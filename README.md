@@ -45,7 +45,9 @@ Clear all. **Her değişiklik geri alınabilir**: Edit → Undo / Redo (Ctrl+Z /
 alınacağı yazıyor), preset yüklemek de tek adım. Plot'ta fare modları (bar'daki düğmeler, **V / M / H**): **Select**
 (tıkla = eleman / stagnation point seç, seçilen parlar; üst üste semboller tıkladıkça sırayla), **Move** (elemanı
 sürükle: streamline / φ / renk bantları her karede onunla, stagnation point / dividing streamline / body işlemcinin
-yetiştiği hızda — Plot settings → Computation → **Live update while dragging** kapalıysa sürüklerken gizli; Shift =
+yetiştiği hızda; Plot settings → Computation → **While dragging** (V2-14a): *Everything live* / *Hide stagnation &
+bodies* (bunlar sürüklerken gizli, bırakınca çizilir) / *Freeze until released* (plot donar, soluk sembol gideceği yeri
+gösterir, bırakınca her şey çizilir); Shift =
 ızgara, **Esc** = geri koy, bırakınca tek undo adımı "Move …"), **Pan** (hiçbir şey seçmez). Tekerlek zoom'u yumuşak
 (her çentik ~0.1 s'de akar). **Edit → Keyboard shortcuts…**: bütün kısayollar değiştirilebilir (aynı tuş iki komuta
 verilemez; "Reset all to defaults"), program kapanınca saklanır. Boş yere tık / Esc = seçim kalkar.
