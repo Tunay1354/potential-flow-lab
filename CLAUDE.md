@@ -176,6 +176,11 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > `app_settings.h` `dataFolder()` = GenericDataLocation/IZTECH/<settingsName()> (tests: FLOWY_SETTINGS_NAME). main.cpp
 > calls `offerRecovery` after the window shows (not for check runs: --screenshot, --gpu-check, --gpu-report, --benchmark
 > --quit).
+> **V2-15a notes:** `chrome/window_chrome` (`WindowChrome::instance()`, installed on qApp by MainWindow::applyTheme): every
+> top-level Window / Dialog gets the plank title bar (`colourTitleBar`, Windows 11 DWM 34–36) when shown; a QMessageBox gets
+> `dialogIcon` (kind kept in property "flowy_icon"), its default (or only) button `makePrimary` (objectName + re-polish:
+> setting the name after the button exists does nothing without it), no button icons. New dialogs need nothing extra.
+> Overlay boxes on the plot (stagnation box, coordinate box) are clipped to `data_` (never over the axes' numbers).
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

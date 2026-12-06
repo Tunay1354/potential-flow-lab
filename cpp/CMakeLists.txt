@@ -58,6 +58,7 @@ add_library(flowy_core STATIC
     src/chrome/cards.h src/chrome/cards.cpp
     src/chrome/icons.h src/chrome/icons.cpp
     src/chrome/palette.h src/chrome/palette.cpp
+    src/chrome/window_chrome.h src/chrome/window_chrome.cpp
     src/plot/view.h src/plot/view.cpp
     src/plot/ticks.h src/plot/ticks.cpp
     src/plot/grid.h src/plot/grid.cpp

@@ -5,6 +5,7 @@
 #include "app_settings.h"
 #include "chrome/cards.h"
 #include "chrome/header.h"
+#include "chrome/window_chrome.h"
 #include "chrome/icons.h"
 #include "chrome/palette.h"
 #include "dev/benchmark.h"
@@ -223,7 +224,6 @@ MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(
                                                                 "folder).")
                                                : QString()));
         QPushButton *restore = box.addButton(QStringLiteral("Restore"), QMessageBox::AcceptRole);
-        restore->setObjectName(QStringLiteral("Primary"));
         QPushButton *discard = box.addButton(QStringLiteral("Discard"), QMessageBox::DestructiveRole);
         box.addButton(QStringLiteral("Not now"), QMessageBox::RejectRole);
         box.setDefaultButton(restore);
@@ -1520,6 +1520,7 @@ void MainWindow::runBenchmark(const QString &fileIn, double secondsPerRow, bool 
 void MainWindow::applyTheme(const Theme &theme) {
     theme_ = &theme;
     qApp->setStyleSheet(buildStyleSheet(theme));
+    WindowChrome::instance().setTheme(&theme);   // (dialogs and message boxes: title bar, icons, main button)
     // Qt draws the "panel will go here" band of a dragged dock in the palette's Highlight colour
     QPalette pal = qApp->palette();
     pal.setColor(QPalette::Highlight, theme.color("accent_strong"));
@@ -1636,16 +1637,7 @@ void MainWindow::refreshLive() {
 }
 
 void MainWindow::colourTitleBar() {
-#ifdef Q_OS_WIN
-    // Windows 11: the title bar in the plank's colours (caption 35, caption text 36, border 34)
-    auto ref = [](const QColor &c) { return COLORREF(c.red() | (c.green() << 8) | (c.blue() << 16)); };
-    const HWND hwnd = reinterpret_cast<HWND>(winId());
-    const std::pair<DWORD, const char *> attrs[] = {{35, "plank"}, {36, "plank_text"}, {34, "plank_edge"}};
-    for (const auto &[attr, key] : attrs) {
-        const COLORREF c = ref(theme_->color(key));
-        DwmSetWindowAttribute(hwnd, attr, &c, sizeof(c));
-    }
-#endif
+    flowy::colourTitleBar(this, *theme_);                // (chrome/window_chrome: every other window gets it when shown)
 }
 
 }  // namespace flowy

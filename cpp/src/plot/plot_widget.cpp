@@ -1592,6 +1592,7 @@ void PlotWidget::drawStagnation(QPainter &p) {
     const double off = layoutValue("stagnation_label_offset_px");
     QRectF box(left ? c.x() - off - w : c.x() + off, c.y() - off - h, w, h);
     p.save();
+    p.setClipRect(data_);                         // (a box near the edge goes under the axes, never over their numbers)
     p.setPen(QPen(theme_->color("border"), 1));
     p.setBrush(theme_->color("panel_bg"));
     p.drawRect(box.adjusted(0.5, 0.5, -0.5, -0.5));

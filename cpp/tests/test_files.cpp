@@ -5,6 +5,7 @@
 #include "app/recent_files.h"
 #include "app/recovery.h"
 #include "app_settings.h"
+#include "chrome/window_chrome.h"
 #include "dev/compare_1x.h"
 #include "model/scene_file.h"
 #include "model/scene_model.h"
@@ -15,6 +16,8 @@
 #include "window/panels.h"
 
 #include <QCheckBox>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QDir>
 #include <QFile>
 #include <QSettings>
@@ -360,6 +363,27 @@ private slots:
         QTRY_VERIFY(r.dialog() == nullptr);
         r.dialogs = false;
         errors::shutdownLogging();
+    }
+
+    void messageBoxesInTheProgramsLook() {
+        // (V2-15a) the program's icon instead of the system's, the main button in the plank colour, no button pictures
+        WindowChrome::instance().setTheme(&Theme::light());
+        QMessageBox box(QMessageBox::Warning, QStringLiteral("Unsaved changes"), QStringLiteral("Save?"),
+                        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel);
+        box.setDefaultButton(QMessageBox::Save);
+        box.show();
+        QTRY_COMPARE(box.button(QMessageBox::Save)->objectName(), QStringLiteral("Primary"));
+        QVERIFY(box.button(QMessageBox::Discard)->objectName() != QLatin1String("Primary"));
+        QVERIFY(!box.iconPixmap().isNull());
+        QCOMPARE(box.property("flowy_icon").toInt(), int(QMessageBox::Warning));
+        for (QAbstractButton *b : box.buttons())
+            QVERIFY(b->icon().isNull());
+        // a box with one button: that one is the main button
+        QMessageBox one(QMessageBox::Information, QStringLiteral("Saved"), QStringLiteral("Done."), QMessageBox::Ok);
+        one.show();
+        QTRY_COMPARE(one.button(QMessageBox::Ok)->objectName(), QStringLiteral("Primary"));
+        box.close();
+        one.close();
     }
 
     // ------------------------------------------------------------------------------------------------ scene check

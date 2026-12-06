@@ -2,6 +2,7 @@
 
 #include "app_info.h"
 #include "app_settings.h"
+#include "chrome/window_chrome.h"
 #include "system_info.h"
 #include "theme/theme.h"
 
@@ -326,7 +327,7 @@ ErrorDialog::ErrorDialog(const QString &message, const QString &details, QWidget
     lay->setSpacing(10);
     auto *top = new QHBoxLayout;
     auto *icon = new QLabel;
-    icon->setPixmap(style()->standardIcon(QStyle::SP_MessageBoxWarning).pixmap(36, 36));
+    icon->setPixmap(dialogIcon(QMessageBox::Warning, WindowChrome::instance().theme(), 36));
     icon->setAlignment(Qt::AlignTop);
     top->addWidget(icon);
     auto *text = new QLabel(QStringLiteral(
@@ -367,7 +368,7 @@ ErrorDialog::ErrorDialog(const QString &message, const QString &details, QWidget
     auto *folder = new QPushButton(QStringLiteral("Open log folder"));
     connect(folder, &QPushButton::clicked, this, [] { openLogFolder(); });
     auto *ok = new QPushButton(QStringLiteral("Continue"));
-    ok->setObjectName(QStringLiteral("Primary"));
+    makePrimary(ok);
     ok->setDefault(true);
     connect(ok, &QPushButton::clicked, this, &QDialog::accept);
     for (QPushButton *b : {toggle_, copy, folder})

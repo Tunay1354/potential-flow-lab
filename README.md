@@ -53,7 +53,8 @@ gösterir, bırakınca her şey çizilir); Shift =
 verilemez; "Reset all to defaults"), program kapanınca saklanır. Boş yere tık / Esc = seçim kalkar.
 **Dosyalar** (V2-15): File → New / Open… / Open recent / Save / Save as… (pencereye .pflow sürükle-bırak da açar);
 kaydedilmemiş değişiklik varsa sahne değişmeden / pencere kapanmadan sorar. Status bar'daki scene check (✓ / ⚠ / ✖)
-tıklanınca bütün sorunları listeler (satıra tıkla = eleman seçilir). Kaydedilmemiş sahnenin kopyası birkaç saniyede bir
+tıklanınca bütün sorunları listeler (satıra tıkla = eleman seçilir). Bütün diyaloglar programın stilinde (kahverengi başlık
+çubuğu, programın ikonları, ana düğme kahverengi; V2-15a). Kaydedilmemiş sahnenin kopyası birkaç saniyede bir
 veri klasörüne yazılır; program çökerse açılışta "Restore unsaved scene" sorar. Log: `%LOCALAPPDATA%\IZTECH\Flowy 2
 (development)\logs\flowy.log` (Help → Open log folder); beklenmeyen bir hata programı kapatmaz, bir pencere söyler.
 Henüz gelmeyen özelliklerin düğmeleri soluk, tooltip'inde paketi yazıyor. Plot: OpenGL (sol sürükle = pan,
