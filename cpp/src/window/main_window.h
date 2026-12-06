@@ -7,13 +7,16 @@
 // What the shell already does: open / save as / presets, every layer and streamline setting, the view range, Fit,
 // themes, the frame rate, the layout; since V2-14 the scene model with undo / redo (every change of the elements is a
 // command: the palette, the Elements panel and menu, the plot's Move mode, presets) and the keyboard shortcuts the user
-// can change. What comes later is shown disabled with its package in the tooltip: New / Save / recent files (V2-15), Surface pressure (V2-16),
+// can change; since V2-15 the scene as a file (main_files.cpp), the scene check's list, autosave + recovery. What comes
+// later is shown disabled with its package in the tooltip: Surface pressure (V2-16),
 // Particles / Pulses (V2-17), Export (V2-18), the help dialogs (V2-19), the GPU box (V2-20), the beaver (V2-21).
 #pragma once
 
 #include "physics/validation.h"
 #include "plot/plot_widget.h"
 #include "plot/view.h"
+#include "app/recent_files.h"
+#include "app/recovery.h"
 #include "window/shortcuts.h"
 
 #include <QMainWindow>
@@ -24,6 +27,9 @@
 #include <optional>
 
 class QAction;
+class QDragEnterEvent;
+class QDropEvent;
+class QMimeData;
 class QActionGroup;
 class QDockWidget;
 class QLabel;
@@ -81,7 +87,27 @@ public:
     SettingsPanel *settingsPanel() const { return settings_; }
     ElementsPanel *elementsPanel() const { return elements_; }
     QString infoText() const;                      // what the program runs on (the Graphics card panel, About, tests)
-    void openScene(const QString &path);           // File → Open, Presets, the command line
+    // ---- the scene as a file (V2-15; 1.x app/window/files.py). Each returns false when cancelled or failed.
+    bool newScene();                               // File → New: empty scene, default view, empty undo history
+    bool openScene(const QString &path = QString());   // File → Open (asks when empty), recent, a drop, the command
+                                                       // line; a preset's file → loadPreset
+    bool loadPreset(const QString &path);          // Presets: a new, unsaved scene in ONE undoable step
+    bool saveScene();                              // File → Save (asks for a name the first time)
+    bool saveSceneAs();
+    bool maybeSave();                              // unsaved changes: Save / Don't save / Cancel (false = cancelled)
+    model::SceneDocument currentDocument() const;  // the scene as it is saved: elements, title, view, plot settings
+    QString scenePath() const { return sceneDocPath_; }
+    bool offerRecovery();                          // at start: a scene left by a crash → "Restore it?" (true: restored)
+    // the questions the file commands ask (tests replace them)
+    struct Questions {
+        std::function<QString()> saveChanges;                           // "save" | "discard" | "cancel"
+        std::function<QString(const QString &start)> openPath;          // "" = cancelled
+        std::function<QString(const QString &suggested)> savePath;      // "" = cancelled
+        std::function<void(bool warning, const QString &title, const QString &text)> notify;
+        std::function<QString(const recovery::RecoveredScene &)> restore;   // "restore" | "discard" | "later"
+    } questions;
+    recovery::SessionRecovery *sessionRecovery() const { return recovery_; }
+    void showIssues();                             // the status bar's scene check clicked: every issue
     const model::SceneDocument *scene() const { return sceneDoc_.get(); }
     model::SceneModel &sceneModel() { return *model_; }
     Shortcuts &shortcuts() { return shortcuts_; }
@@ -128,6 +154,8 @@ protected:
     void resizeEvent(QResizeEvent *e) override;
     void showEvent(QShowEvent *e) override;
     void closeEvent(QCloseEvent *e) override;
+    void dragEnterEvent(QDragEnterEvent *e) override;   // a .pflow file dropped on the window opens it
+    void dropEvent(QDropEvent *e) override;
 
 private:
     QDockWidget *makeDock(const QString &title, QWidget *body);
@@ -196,6 +224,13 @@ private:
     QString compareLine_;
     std::shared_ptr<model::SceneDocument> sceneDoc_;
     QString sceneDocPath_;
+    RecentFiles recent_;
+    recovery::SessionRecovery *recovery_ = nullptr;
+    QMenu *recentMenu_ = nullptr;
+    bool writeScene(const QString &path);
+    void applyDocument(const model::SceneDocument &doc, bool settings);   // the view (+ the plot settings)
+    void rebuildRecentMenu();
+    static QString droppedScene(const QMimeData *mime);
     plot::Rect shownView_;                     // (the view range the panel and the title block show)
     dev::Benchmark *bench_ = nullptr;
 };

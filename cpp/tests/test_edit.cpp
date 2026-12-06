@@ -526,6 +526,7 @@ private slots:
         win.moveElement(1, there);
         QVERIFY(win.plot()->features().points.empty() || win.plot()->featuresPending());
         dragMode->setCurrentIndex(0);
+        win.questions.saveChanges = [] { return QStringLiteral("discard"); };   // (unsaved: no question here)
         win.close();
     }
 

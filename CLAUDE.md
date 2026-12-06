@@ -163,6 +163,19 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > 1.x-like code paths stay immediate). Tests use `FLOWY_SETTINGS_NAME` (set in ctest; `app_settings.h`) — never his
 > registry. `MainWindow::dialogHook` replaces exec() in tests. Esc = `cancelDrag()` or clear the selection; a click
 > elsewhere in the window clears it (app event filter, 1.x rules).
+> **V2-15 notes:** `window/main_files.cpp` = MainWindow's file commands (1.x files.py): newScene / openScene (a path in the
+> presets folder → loadPreset: one undo step, never asks) / saveScene / saveSceneAs / maybeSave / offerRecovery /
+> showIssues; every dialog is `MainWindow::questions` (saveChanges, openPath, savePath, notify, restore) — tests replace them;
+> a test that leaves a scene modified and calls close() or openScene MUST set `questions.saveChanges` (else a modal box hangs
+> ctest). `currentDocument()` = what is saved (elements, title, the view now, every 1.x setting in settingSpecs order from
+> the panel; field_quality / cp_reference kept from the opened file). `app/` = program services: `errors` (log in
+> dataFolder("logs"), crash-<pid>.txt + QLockFile, Windows SetUnhandledExceptionFilter + module+offset stack / Linux
+> signals + backtrace, std::set_terminate; `errors::Application::notify` catches exceptions from slots → `Reporter`
+> (log + one ErrorDialog per signature); main.cpp uses it), `recovery` (SessionRecovery: copy 3 s after a change while
+> modified, removed when clean / closed / destroyed; `abandon()` simulates a crash in tests), `recent_files`.
+> `app_settings.h` `dataFolder()` = GenericDataLocation/IZTECH/<settingsName()> (tests: FLOWY_SETTINGS_NAME). main.cpp
+> calls `offerRecovery` after the window shows (not for check runs: --screenshot, --gpu-check, --gpu-report, --benchmark
+> --quit).
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

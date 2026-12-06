@@ -157,7 +157,8 @@ private slots:
                         physics::Element::make(physics::ElementType::Sector)};   // (only one sector flow at a time)
         const QString path = QDir::temp().filePath(QStringLiteral("flowy-test-bad.pflow"));
         model::saveScene(std::filesystem::path(path.toStdU16String()), bad);
-        w.openScene(path);
+        w.questions.saveChanges = [] { return QStringLiteral("discard"); };   // (the preset above is unsaved)
+        QVERIFY(w.openScene(path));
         QVERIFY(w.issueText().contains(QStringLiteral("error")));
         QVERIFY(w.card()->banner().startsWith(QStringLiteral("✖ Not physically consistent")));
         QCOMPARE(w.card()->titleBlock()->value(QStringLiteral("file")), QStringLiteral("flowy-test-bad.pflow"));

@@ -1,5 +1,6 @@
 #include "window/main_window.h"
 
+#include "app/errors.h"
 #include "app_info.h"
 #include "app_settings.h"
 #include "chrome/cards.h"
@@ -174,6 +175,63 @@ MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(
     connectPanels();
     registerShortcuts();
     model_->subscribe([this](std::optional<int> focus) { onModelChanged(focus); });
+    // a copy of an unsaved scene, restored if the program does not close normally (app/recovery.h)
+    recovery_ = new recovery::SessionRecovery(
+        {[this] { return currentDocument(); }, [this] { return model_->isModified(); },
+         [this] { return sceneDocPath_; }, [this] { return QString::fromStdString(sceneDoc_->title); }},
+        QString(), this);
+    connect(plot(), &plot::PlotWidget::viewChanged, recovery_, &recovery::SessionRecovery::changed);
+    setAcceptDrops(true);                                  // (a .pflow file dropped on the window)
+    errors::Reporter::instance().windowParent = this;      // (an unexpected error's window: over this one)
+    questions.saveChanges = [this] {
+        const QString name = !sceneDocPath_.isEmpty() ? QFileInfo(sceneDocPath_).fileName()
+                                                      : QString::fromStdString(sceneDoc_->title);
+        QMessageBox box(QMessageBox::Warning, QStringLiteral("Unsaved changes"),
+                        QStringLiteral("Do you want to save the changes to “%1”?").arg(name),
+                        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, this);
+        box.setInformativeText(QStringLiteral("Your changes will be lost if you don't save them."));
+        box.setDefaultButton(QMessageBox::Save);
+        const int answer = box.exec();
+        return answer == QMessageBox::Save      ? QStringLiteral("save")
+               : answer == QMessageBox::Discard ? QStringLiteral("discard")
+                                                : QStringLiteral("cancel");
+    };
+    const QString filter = QStringLiteral("%1 scenes (*%2);;JSON files (*.json);;All files (*)")
+                               .arg(QLatin1String(app_info::APP_NAME), QLatin1String(model::EXTENSION));
+    questions.openPath = [this, filter](const QString &start) {
+        return QFileDialog::getOpenFileName(this, QStringLiteral("Open scene"), start, filter);
+    };
+    questions.savePath = [this, filter](const QString &suggested) {
+        return QFileDialog::getSaveFileName(this, QStringLiteral("Save scene as"), suggested, filter);
+    };
+    questions.notify = [this](bool warning, const QString &title, const QString &text) {
+        if (warning)
+            QMessageBox::warning(this, title, text);
+        else
+            QMessageBox::information(this, title, text);
+    };
+    questions.restore = [this](const recovery::RecoveredScene &found) {
+        const QString where = found.original.isEmpty() ? QStringLiteral("never saved") : QFileInfo(found.original).fileName();
+        QMessageBox box(QMessageBox::Question, QStringLiteral("Restore unsaved scene"),
+                        QStringLiteral("%1 did not close normally last time.").arg(QLatin1String(app_info::APP_NAME)),
+                        QMessageBox::NoButton, this);
+        box.setInformativeText(
+            QStringLiteral("A scene with unsaved changes was kept:\n\n    %1   (%2)\n    last change: %3\n\nRestore it? "
+                           "It opens as an unsaved scene — save it to keep it.%4")
+                .arg(found.title, where, found.when(),
+                     errors::endedAbnormally() ? QStringLiteral("\n\nWhat went wrong is in the log (Help → Open log "
+                                                                "folder).")
+                                               : QString()));
+        QPushButton *restore = box.addButton(QStringLiteral("Restore"), QMessageBox::AcceptRole);
+        restore->setObjectName(QStringLiteral("Primary"));
+        QPushButton *discard = box.addButton(QStringLiteral("Discard"), QMessageBox::DestructiveRole);
+        box.addButton(QStringLiteral("Not now"), QMessageBox::RejectRole);
+        box.setDefaultButton(restore);
+        box.exec();
+        return box.clickedButton() == restore   ? QStringLiteral("restore")
+               : box.clickedButton() == discard ? QStringLiteral("discard")
+                                                : QStringLiteral("later");
+    };
 
     connect(plot(), &plot::PlotWidget::gpuReady, this, &MainWindow::onGpuReady);
     connect(plot(), &plot::PlotWidget::zoomLimitReached, this, &MainWindow::zoomLimit);
@@ -193,7 +251,10 @@ MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(
     qApp->installEventFilter(this);                        // (a click elsewhere clears the selection)
 }
 
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow() {
+    if (errors::Reporter::instance().windowParent == this)
+        errors::Reporter::instance().windowParent = nullptr;
+}
 
 plot::PlotWidget *MainWindow::plot() const { return card_->plot(); }
 
@@ -361,51 +422,22 @@ void MainWindow::buildMenus() {
 
     // File
     QMenu *file = bar->addMenu(QStringLiteral("&File"));
-    newAct_ = disabledAction(file, QStringLiteral("New"), "V2-15");
+    newAct_ = file->addAction(QStringLiteral("New"));
     newAct_->setShortcut(QKeySequence::New);
+    connect(newAct_, &QAction::triggered, this, [this] { newScene(); });
     QAction *open = openAct_ = file->addAction(QStringLiteral("Open…"));
     open->setShortcut(QKeySequence::Open);
-    connect(open, &QAction::triggered, this, [this] {
-        const QString start = sceneDocPath_.isEmpty()
-                                  ? QString::fromUtf8(dev::repoDir().c_str()) + QStringLiteral("/presets")
-                                  : QFileInfo(sceneDocPath_).absolutePath();
-        const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Open a scene"), start,
-                                                          QStringLiteral("Flowy scenes (*.pflow)"));
-        if (!path.isEmpty())
-            openScene(path);
-    });
-    QMenu *recent = file->addMenu(QStringLiteral("Open recent"));
-    disabledAction(recent, QStringLiteral("(recent files: V2-15)"), "V2-15");
+    connect(open, &QAction::triggered, this, [this] { openScene(); });
+    recentMenu_ = file->addMenu(QStringLiteral("Open recent"));
+    connect(recentMenu_, &QMenu::aboutToShow, this, &MainWindow::rebuildRecentMenu);
+    rebuildRecentMenu();
     file->addSeparator();
-    saveAct_ = disabledAction(file, QStringLiteral("Save"), "V2-15");
+    saveAct_ = file->addAction(QStringLiteral("Save"));
     saveAct_->setShortcut(QKeySequence::Save);
+    connect(saveAct_, &QAction::triggered, this, [this] { saveScene(); });
     QAction *saveAs = saveAsAct_ = file->addAction(QStringLiteral("Save as…"));
     saveAs->setShortcuts({QKeySequence::SaveAs, QKeySequence(QStringLiteral("Ctrl+Shift+S"))});
-    connect(saveAs, &QAction::triggered, this, [this] {
-        const QString title = QString::fromStdString(sceneDoc_->title);
-        const QString start = !sceneDocPath_.isEmpty() ? sceneDocPath_
-                              : title == QLatin1String("untitled") || title.isEmpty()
-                                  ? QStringLiteral("scene.pflow")
-                                  : title + QStringLiteral(".pflow");
-        const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Save the scene as"), start,
-                                                          QStringLiteral("Flowy scenes (*.pflow)"));
-        if (path.isEmpty())
-            return;
-        try {
-            const plot::Rect v = plot()->view();                    // (the view as it is now, as 1.x saves it)
-            sceneDoc_->view = model::View{v.x0, v.x1, v.y0, v.y1};
-            sceneDoc_->elements = model_->elements();
-            if (sceneDoc_->title.empty() || sceneDoc_->title == "untitled")
-                sceneDoc_->title = QFileInfo(path).completeBaseName().toStdString();
-            model::saveScene(std::filesystem::path(path.toStdU16String()), *sceneDoc_);
-            sceneDocPath_ = path;
-            model_->markClean();
-            updateTitles();
-            flash(QStringLiteral("Saved: %1").arg(QFileInfo(path).fileName()), 6000);
-        } catch (const model::SceneFileError &e) {
-            QMessageBox::warning(this, QStringLiteral("Save as"), QString::fromUtf8(e.what()));
-        }
-    });
+    connect(saveAs, &QAction::triggered, this, [this] { saveSceneAs(); });
     file->addSeparator();
     exportFig_ = disabledAction(file, QStringLiteral("Export figure (PNG / SVG / PDF)…"), "V2-18");
     exportFig_->setShortcut(QKeySequence(QStringLiteral("Ctrl+E")));
@@ -583,7 +615,7 @@ void MainWindow::buildMenus() {
         presets->addAction(QString(folder).remove(QRegularExpression(QStringLiteral("^\\d+\\s*"))))->setEnabled(false);
         for (const auto &[title, path] : items) {
             QAction *a = presets->addAction(QStringLiteral("    ") + title);
-            connect(a, &QAction::triggered, this, [this, path] { openScene(path); });
+            connect(a, &QAction::triggered, this, [this, path] { loadPreset(path); });
         }
     }
     presets->addSeparator();
@@ -634,7 +666,8 @@ void MainWindow::buildMenus() {
     disabledAction(beaverMenu, QStringLiteral("Show me around (tour)"), "V2-22");
     disabledAction(beaverMenu, QStringLiteral("Questions && answers"), "V2-22");
     help->addSeparator();
-    disabledAction(help, QStringLiteral("Open log folder"), "V2-15");
+    connect(help->addAction(QStringLiteral("Open log folder")), &QAction::triggered, this,
+            [] { errors::openLogFolder(); });
     disabledAction(help, QStringLiteral("Your computer…"), "V2-20");
 
     // (while 2.0 is built: the developer's tools)
@@ -736,7 +769,7 @@ void MainWindow::buildMenus() {
                                     QString::fromUtf8(app_info::APP_SUBTITLE), QString::fromUtf8(app_info::STAGE),
                                     infoText().toHtmlEscaped().replace('\n', QStringLiteral("<br>"))));
     });
-    addActions({open, saveAs, quit, fit, hudAction_, undo_, redo_, dupAct_});   // (their keys work anywhere, as in 1.x)
+    addActions({newAct_, open, saveAct_, saveAs, quit, fit, hudAction_, undo_, redo_, dupAct_});   // (their keys work anywhere, as in 1.x)
 }
 
 void MainWindow::rebuildElementsMenu() {
@@ -781,9 +814,11 @@ void MainWindow::buildStatusBar() {
     QStatusBar *sb = statusBar();
     probe_ = new QLabel(QStringLiteral("Move the mouse over the plot"));
     probe_->setObjectName(QStringLiteral("ProbeLabel"));
-    issue_ = new QToolButton;                       // (a click lists every issue: the popup comes with V2-15)
+    issue_ = new QToolButton;                       // (a click lists every issue)
     issue_->setAutoRaise(true);
     issue_->setFocusPolicy(Qt::NoFocus);
+    issue_->setCursor(Qt::PointingHandCursor);
+    connect(issue_, &QToolButton::clicked, this, &MainWindow::showIssues);
     count_ = new QLabel;
     sb->addPermanentWidget(probe_);
     // a message gets the room of the probe text while it is shown
@@ -996,42 +1031,6 @@ void MainWindow::setFieldLayers(bool streamlines, bool equipotentials, plot::Map
 }
 
 // ------------------------------------------------------------------------------------------------ scenes
-void MainWindow::openScene(const QString &path) {
-    // a file of the presets folder becomes a new, unsaved scene in ONE undoable step (1.x Presets: Save would not
-    // overwrite a preset); any other file starts a new history, saved
-    const QString presets = QFileInfo(QString::fromUtf8(dev::repoDir().c_str()) + QStringLiteral("/presets"))
-                                .canonicalFilePath();
-    const QString canonical = QFileInfo(path).canonicalFilePath();
-    const bool preset = !presets.isEmpty() && canonical.startsWith(presets + QLatin1Char('/'));
-    std::shared_ptr<model::SceneDocument> doc;
-    try {
-        doc = std::make_shared<model::SceneDocument>(model::loadScene(std::filesystem::path(path.toStdU16String())));
-    } catch (const model::SceneFileError &e) {
-        QMessageBox::warning(this, QStringLiteral("Open"), QString::fromUtf8(e.what()));
-        return;
-    }
-    if (doc->title.empty())
-        doc->title = QFileInfo(path).completeBaseName().toStdString();
-    plot()->cancelDrag();
-    sceneDoc_ = doc;
-    sceneDocPath_ = preset ? QString() : path;
-    if (preset)
-        model_->load(doc->elements, "Load “" + doc->title + "”");
-    else
-        model_->reset(doc->elements);
-    if (!preset)
-        applySceneSettings(*sceneDoc_);           // (a preset keeps the plot settings, as in 1.x)
-    if (doc->view)
-        plot()->setView({doc->view->x0, doc->view->x1, doc->view->y0, doc->view->y1});
-    else
-        plot()->fitView();
-    sceneChanged();
-    if (preset)
-        flashDone();
-    else
-        flash(QStringLiteral("Opened: %1").arg(QFileInfo(path).fileName()));
-}
-
 void MainWindow::applySceneSettings(const model::SceneDocument &doc) {
     // the plot settings saved with a scene (1.x writes them all): those that 2.0 draws so far
     for (const auto &[key, v] : doc.settings) {
@@ -1141,6 +1140,8 @@ void MainWindow::zoomLimit(bool closer) {
 void MainWindow::onModelChanged(std::optional<int> focus) {
     // the model changed (any command, undo, redo, load): the list with the row to select, the plot, the rest
     sceneDoc_->elements = model_->elements();
+    if (recovery_)
+        recovery_->changed();                     // (a copy a few seconds later, or none when nothing is unsaved)
     plot()->setElements(model_->elements(), keepFeatures_);
     keepFeatures_ = false;
     sceneChanged(focus);
@@ -1407,6 +1408,7 @@ void MainWindow::restoreState(const WindowState &s) {
     model_->reset(sceneDoc_->elements);           // (the undo history stays with the old window)
     if (s.modified)
         model_->markModified();
+    recovery_->changed();
     plot()->setView(s.view);
     plot()->setHudVisible(s.hud);
     hudAction_->setChecked(s.hud);
@@ -1570,7 +1572,12 @@ void MainWindow::showEvent(QShowEvent *e) {
 }
 
 void MainWindow::closeEvent(QCloseEvent *e) {
+    if (!maybeSave()) {                           // (Cancel: the window stays)
+        e->ignore();
+        return;
+    }
     saveLayout();
+    recovery_->close();                           // closed normally: no copy to restore next time
     QMainWindow::closeEvent(e);
 }
 
@@ -1595,6 +1602,11 @@ void MainWindow::onGpuReady(const GpuInfo &info) {
                        : QStringLiteral("NO OpenGL 3.3: %1 (%2)").arg(info.renderer, info.error.left(120));
     gpuPanel_->setCard(info);
     gpuPanel_->setBuildFacts(infoText());
+    static bool logged = false;                   // (once per run: a rebuilt window has the same card)
+    if (!logged) {
+        logged = true;
+        errors::log(info.ok ? errors::Level::Info : errors::Level::Warning, QStringLiteral("graphics: ") + gpuLine_);
+    }
 }
 
 void MainWindow::refreshLive() {

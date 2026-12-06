@@ -81,6 +81,11 @@ add_library(flowy_core STATIC
     src/window/element_specs.h src/window/element_specs.cpp
     src/window/element_dialog.h src/window/element_dialog.cpp
     src/window/shortcuts.h src/window/shortcuts.cpp
+    src/window/issues_popup.h src/window/issues_popup.cpp
+    src/window/main_files.cpp
+    src/app/errors.h src/app/errors.cpp
+    src/app/recovery.h src/app/recovery.cpp
+    src/app/recent_files.h src/app/recent_files.cpp
     src/window/window_host.h src/window/window_host.cpp
     src/dev/compare_1x.h src/dev/compare_1x.cpp
     src/dev/benchmark.h src/dev/benchmark.cpp
@@ -147,4 +152,5 @@ flowy_test(test_scene_file)
 flowy_test(test_plot)
 flowy_test(test_stream)
 flowy_test(test_edit)
+flowy_test(test_files)
 flowy_test(test_gpu NATIVE_ON_WINDOWS)

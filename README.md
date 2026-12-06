@@ -51,6 +51,11 @@ gösterir, bırakınca her şey çizilir); Shift =
 ızgara, **Esc** = geri koy, bırakınca tek undo adımı "Move …"), **Pan** (hiçbir şey seçmez). Tekerlek zoom'u yumuşak
 (her çentik ~0.1 s'de akar). **Edit → Keyboard shortcuts…**: bütün kısayollar değiştirilebilir (aynı tuş iki komuta
 verilemez; "Reset all to defaults"), program kapanınca saklanır. Boş yere tık / Esc = seçim kalkar.
+**Dosyalar** (V2-15): File → New / Open… / Open recent / Save / Save as… (pencereye .pflow sürükle-bırak da açar);
+kaydedilmemiş değişiklik varsa sahne değişmeden / pencere kapanmadan sorar. Status bar'daki scene check (✓ / ⚠ / ✖)
+tıklanınca bütün sorunları listeler (satıra tıkla = eleman seçilir). Kaydedilmemiş sahnenin kopyası birkaç saniyede bir
+veri klasörüne yazılır; program çökerse açılışta "Restore unsaved scene" sorar. Log: `%LOCALAPPDATA%\IZTECH\Flowy 2
+(development)\logs\flowy.log` (Help → Open log folder); beklenmeyen bir hata programı kapatmaz, bir pencere söyler.
 Henüz gelmeyen özelliklerin düğmeleri soluk, tooltip'inde paketi yazıyor. Plot: OpenGL (sol sürükle = pan,
 tekerlek / sağ sürükle = zoom, **F** = Fit, zoom 10 000× limitli; grid, eksenler, elemanların sembolleri ve duvarlar,
 **streamline'lar** her pikselde çok seviyeli ψ çizgileri olarak, duvarlı sahnelerde method of images ile; kart
@@ -71,6 +76,7 @@ nasıl hesaplandığı), `.md`, `.csv`, `figures\\`; "Open the report" tarayıc�
 | `cpp/src/plot/` | plot motoru: `view` (görünüm double'da, Fit, zoom limitleri), `ticks` (pyqtgraph eksenleri), `grid` (shader'daki data grid), `wall_geometry` (1.x `app/geometry.py`), `frame_meter` + `frame_hud` (F3), `stream_field` (streamline'ların CPU tarafı + shader'ın C++ ikizi; φ çizgileri = i·F'nin ψ'si, `quarterTurn`), `field_maps` (\|V\| / Cp bantları, 1.x `contours.py`), `field_render` (bir karenin bütün piksel katmanları + CPU renderer), `stream_gl` (hepsini GPU'da çizen geçiş), `body_shapes` (Solid bodies'in dolgusu ve kenarı), `gpu_report` (Help → Developer (2.0) → Save a GPU report), `plot_widget` (OpenGL: her kare baştan), `plot_editing` (V2-14: fare modları, eleman seçme / sürükleme, Shift-ızgara, yumuşak tekerlek, paletten bırakma) |
 | `cpp/shaders/` | GPU programları (GLSL): `fullscreen.vert`, `grid.frag`, `streamlines.frag`, `upscale.frag` (dynamic resolution) — programın içine gömülür |
 | `cpp/src/physics/` | elemanlar, method of images (`images`: köşeler, kanallar kapalı formda), superposition, sahne kontrolü (Qt'siz; 1.x `physics/`'in C++ hali); `ddouble` (double-double: ~32 basamak, streamline'ların referans değerleri) |
+| `cpp/src/app/` (V2-15) | programın servisleri: `errors` (log, crash dosyası, hata penceresi, `Application::notify`), `recovery` (autosave + çökme sonrası kurtarma), `recent_files` (Open recent) |
 | `cpp/src/model/` | `.pflow` okuma / yazma (1.x ile byte byte aynı), JSON; `scene_model` (V2-14: sahne modeli, her değişiklik undo / redo'lu bir komut; 1.x `scene_model.py` + `preview.py`) |
 | `cpp/src/physics/verification`, `cpp/src/verify/` (V2-12) | doğrulama raporu: analitik formüller (`physics/verification`), programın sonuçları (`program_checks`: çizilen çizgiler `plot/drawn_lines` ile ölçülür, tam ψ `plot/stream_truth`), rapor (`report`: HTML / MD / CSV + figürler) |
 | `cpp/src/dev/` | 2.0 bitene kadar: 1.x ile karşılaştırma (Help → Developer (2.0) → Compare with 1.x), smoothness benchmark (Help → Developer (2.0) → Smoothness benchmark) |

@@ -10,6 +10,7 @@
 //         [--selftest]                                every result against 1.x's golden data, printed; exit code
 //         [--verify DIR [--no-figures]]               the verification report into DIR (HTML / MD / CSV + figures);
 //                                                     exit code 0 = every check OK (Help → Write the verification report)
+#include "app/errors.h"
 #include "app_info.h"
 #include "dev/compare_1x.h"
 #include "system_info.h"
@@ -39,7 +40,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 
 int main(int argc, char **argv) {
     flowy::WindowHost::setFrameRate(false);   // (before QApplication: the default for every surface)
-    QApplication app(argc, argv);
+    flowy::errors::Application app(argc, argv);   // (an exception in a slot: logged + a window, the program goes on)
     QApplication::setApplicationName(QString::fromUtf8(flowy::app_info::APP_NAME));
     QApplication::setApplicationVersion(QString::fromUtf8(flowy::app_info::APP_VERSION));
     QApplication::setOrganizationName(QString::fromUtf8(flowy::app_info::ORGANIZATION));
@@ -115,10 +116,19 @@ int main(int argc, char **argv) {
 
     flowy::loadBundledFonts();
     QApplication::setFont(flowy::makeFont("families", flowy::fontSize("size_pt")));
+    // the log (and this program's crash file); what a crashed or killed previous session left goes into it
+    flowy::errors::setupLogging();
+    struct LogEnd {
+        ~LogEnd() { flowy::errors::shutdownLogging(); }   // (a normal end: no crash to report next time)
+    } logEnd;
 
     flowy::WindowHost host(args.value(themeOpt));    // (View → Frame rate makes a new window: host.window())
+    const bool checkRun = args.isSet(shotOpt) || args.isSet(gpuCheckOpt) || args.isSet(gpuReportOpt) ||
+                          (args.isSet(benchOpt) && args.isSet(quitOpt));
     if (!args.positionalArguments().isEmpty())
         host.window()->openScene(args.positionalArguments().first());
+    if (!checkRun)                                   // a scene left unsaved by a crash: "Restore it?" (once shown)
+        QTimer::singleShot(0, &app, [&host] { host.window()->offerRecovery(); });
     if (args.isSet(viewOpt)) {
         const QStringList v = args.value(viewOpt).split(QLatin1Char(','));
         if (v.size() == 4)
