@@ -108,6 +108,25 @@ public:
     // plot's own state comes back exactly. warmedUp(ms) when done (main.cpp keeps the loading screen up till then).
     void warmUp();
     bool warmingUp() const { return warm_ != nullptr; }
+    // the frame log (V2-20a, the startup check): every frame's times and what arrived just before it — to find WHY a
+    // frame was late on his computer (the GPU's work, the drawing on the processor, a background result handled in
+    // the window's thread, a resize …)
+    enum FrameEvent : quint32 {
+        EvFeatures = 1, EvBodies = 2, EvDragFeatures = 4, EvPulses = 8, EvSurfaces = 16, EvBands = 32, EvScene = 64,
+        EvResize = 128
+    };
+    struct FrameRecord {
+        double t = 0;                 // when it started (s, now())
+        double intervalMs = 0;        // since the previous frame started
+        double paintMs = 0;           // paintGL on the processor
+        double gpuMs = 0;             // the streamline pass on the card (the newest measured)
+        double scale = 1;             // dynamic resolution
+        double handlerMs = 0;         // background results handled in the window's thread since the previous frame
+        quint32 events = 0;
+    };
+    void setFrameLog(bool on);
+    const std::vector<FrameRecord> &frameLog() const { return frameLog_; }
+    static QString eventNames(quint32 events);
     FrameMeter &meter() { return meter_; }
     double now() const;                        // seconds on the frame meter's clock
     void setHudVisible(bool on);
@@ -408,6 +427,22 @@ private:
     CpuFieldKey cpuFieldKey_;
     QImage cpuField_;
     quint64 bandsGeneration_ = 0;
+    bool logFrames_ = false;
+    std::vector<FrameRecord> frameLog_;
+    double lastFrameStart_ = 0;
+    quint32 pendingEvents_ = 0;
+    double pendingHandlerMs_ = 0;
+    void noteEvent(quint32 ev, double ms = 0) {
+        pendingEvents_ |= ev;
+        pendingHandlerMs_ += ms;
+    }
+    struct EventTimer {                          // (a background result's handler: its time and kind)
+        PlotWidget *w;
+        quint32 ev;
+        double t0;
+        EventTimer(PlotWidget *pw, quint32 e) : w(pw), ev(e), t0(pw->now()) {}
+        ~EventTimer() { w->noteEvent(ev, 1000.0 * (w->now() - t0)); }
+    };
     struct WarmUp {                             // (plot_warmup.cpp)
         QElapsedTimer clock;
         int step = 0, frames = 0;

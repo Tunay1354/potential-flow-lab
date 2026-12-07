@@ -619,7 +619,13 @@ private slots:
             QSKIP("no OpenGL 3.3 here (offscreen test platform)");
         const physics::Scene scene =
             model::loadScene(dev::repoDir() + "/presets/1 Verification cases (assignment)/08_lifting_cylinder.pflow").elements;
+        const QByteArray scaleBefore = qgetenv("FLOWY_RES_SCALE");
+        qputenv("FLOWY_RES_SCALE", "1");          // (the card at full resolution: dynamic resolution would blur it)
         PlotWidget w;
+        if (scaleBefore.isEmpty())
+            qunsetenv("FLOWY_RES_SCALE");
+        else
+            qputenv("FLOWY_RES_SCALE", scaleBefore);
         w.applyTheme(Theme::light());
         w.resize(720, 520);
         w.setElements(scene);

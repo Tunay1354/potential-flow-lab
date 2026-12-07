@@ -130,6 +130,37 @@ private slots:
         delete s;
     }
 
+    void curtainInTheWindow() {
+        // V2-20a: the loading screen over the whole window while the plot warms up underneath; keys do nothing
+        QWidget win;
+        win.resize(800, 600);
+        bool fired = false;
+        QAction act(&win);
+        act.setShortcut(QKeySequence(Qt::Key_F5));
+        connect(&act, &QAction::triggered, this, [&fired] { fired = true; });
+        win.addAction(&act);
+        win.show();
+        win.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&win));
+        LoadingScreen splash(Theme::light(), true);
+        splash.setStep(QStringLiteral("Opening the window…"), 0.3);
+        splash.addLine(QStringLiteral("Processor: test"));
+        auto *c = new LoadingCurtain(&win, Theme::light(), &splash);
+        QCOMPARE(c->geometry(), win.rect());
+        QCOMPARE(c->card()->step(), splash.step());
+        QVERIFY(c->card()->firstStart());
+        QCOMPARE(c->card()->pos(), QPoint((800 - 580) / 2, (600 - 400) / 2));
+        QVERIFY(!c->testAttribute(Qt::WA_OpaquePaintEvent) && !c->autoFillBackground());   // (what is under it paints)
+        QTest::keyClick(&win, Qt::Key_F5);
+        QVERIFY(!fired);                          // (no shortcut while loading)
+        win.resize(1000, 700);
+        QTest::qWait(50);
+        QCOMPARE(c->geometry(), win.rect());      // (it follows the window)
+        delete c;
+        QTest::keyClick(&win, Qt::Key_F5);
+        QVERIFY(fired);                           // (and the keys are the window's again)
+    }
+
     // ------------------------------------------------------------------------------------------------ who draws
     void gpuBoxAndViewMenu() {
         gpu::setOnCardWanted(true);

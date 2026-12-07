@@ -9,6 +9,7 @@
 #include <QGuiApplication>
 #include <QPainter>
 #include <QScreen>
+#include <QMouseEvent>
 #include <QTimer>
 
 #include <algorithm>
@@ -24,12 +25,12 @@ const char *FIRST_NOTE[] = {"Preparing the graphics card for this program (a few
 }  // namespace
 
 LoadingScreen::LoadingScreen(const Theme &theme, bool firstStart, QWidget *parent)
-    : QWidget(parent, Qt::SplashScreen | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint), t_(theme),
-      first_(firstStart) {
+    : QWidget(parent, parent ? Qt::Widget : Qt::SplashScreen | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint),
+      t_(theme), first_(firstStart) {
     setAttribute(Qt::WA_DeleteOnClose, true);
     setFixedSize(W, H);
     clock_.start();
-    if (QScreen *s = QGuiApplication::primaryScreen()) {
+    if (QScreen *s = QGuiApplication::primaryScreen(); s && !parent) {
         const QRect g = s->availableGeometry();
         move(g.center().x() - W / 2, g.center().y() - H / 2);
     }
@@ -40,6 +41,17 @@ LoadingScreen::LoadingScreen(const Theme &theme, bool firstStart, QWidget *paren
         update();
     });
     timer_->start();
+}
+
+void LoadingScreen::copyFrom(const LoadingScreen &o) {
+    step_ = o.step_;
+    fraction_ = o.fraction_;
+    target_ = o.target_;
+    lines_ = o.lines_;
+    first_ = o.first_;
+    clockOffsetMs_ = o.clockOffsetMs_ + o.clock_.elapsed();
+    clock_.restart();
+    update();
 }
 
 QString LoadingScreen::signature(const QString &renderer, const QString &glVersion) {
@@ -98,7 +110,8 @@ void LoadingScreen::paintEvent(QPaintEvent *) {
     p.drawText(QRectF(0, 26, W - 22, 20), Qt::AlignRight | Qt::AlignVCenter,
                QStringLiteral("REV ") + QString::fromUtf8(app_info::APP_VERSION));
     // what is being done
-    const int dots = 1 + int(clock_.elapsed() / 400) % 3;
+    const qint64 elapsed = clock_.elapsed() + clockOffsetMs_;
+    const int dots = 1 + int(elapsed / 400) % 3;
     QString step = step_;
     if (step.endsWith(QChar(0x2026)))
         step = step.left(step.size() - 1) + QString(dots, QLatin1Char('.'));
@@ -129,7 +142,7 @@ void LoadingScreen::paintEvent(QPaintEvent *) {
                    QString::fromUtf8(FIRST_TITLE));
         p.setFont(makeFont("mono", 8.5));
         p.drawText(QRectF(box.left(), box.top() + 6, box.width() - 12, 20), Qt::AlignRight | Qt::AlignVCenter,
-                   QStringLiteral("%1 s").arg(clock_.elapsed() / 1000));
+                   QStringLiteral("%1 s").arg(elapsed / 1000));
         p.setPen(t_.color("text_muted"));
         for (int k = 0; k < 2; ++k)
             p.drawText(QRectF(box.left() + 16, box.top() + 27 + 18 * k, box.width() - 28, 18),
@@ -146,6 +159,59 @@ void LoadingScreen::paintEvent(QPaintEvent *) {
     p.setPen(QPen(ink, 2));
     p.drawRect(bar);
     p.drawRect(QRectF(1, 1, W - 2, H - 2));        // the card's frame
+}
+
+// ------------------------------------------------------------------------------------------------ the curtain
+LoadingCurtain::LoadingCurtain(QWidget *window, const Theme &theme, const LoadingScreen *from)
+    : QWidget(window), t_(theme) {
+    // (no autoFillBackground, no WA_OpaquePaintEvent: Qt still paints — and the plot still draws — what is under it)
+    card_ = new LoadingScreen(theme, from && from->firstStart(), this);
+    if (from)
+        card_->copyFrom(*from);
+    window->installEventFilter(this);
+    qApp->installEventFilter(this);              // (keys: no shortcut while the program is not ready)
+    place();
+    raise();
+    show();
+}
+
+LoadingCurtain::~LoadingCurtain() {
+    qApp->removeEventFilter(this);
+}
+
+void LoadingCurtain::place() {
+    if (QWidget *w = parentWidget()) {
+        setGeometry(w->rect());
+        card_->move((width() - card_->width()) / 2, (height() - card_->height()) / 2);
+        raise();
+    }
+}
+
+bool LoadingCurtain::eventFilter(QObject *o, QEvent *e) {
+    if (o == parentWidget() && (e->type() == QEvent::Resize || e->type() == QEvent::ChildAdded))
+        QTimer::singleShot(0, this, [this] { place(); });
+    switch (e->type()) {
+    case QEvent::KeyPress:
+    case QEvent::KeyRelease:
+    case QEvent::ShortcutOverride:
+    case QEvent::Shortcut:
+    case QEvent::Wheel:
+        return isVisible();
+    default:
+        return false;
+    }
+}
+
+void LoadingCurtain::mousePressEvent(QMouseEvent *e) { e->accept(); }
+
+void LoadingCurtain::paintEvent(QPaintEvent *) {
+    QPainter p(this);
+    p.fillRect(rect(), t_.color("window_bg"));
+    p.setPen(QPen(t_.color("paper_grid"), 1));
+    for (int x = 0; x < width(); x += GRID)
+        p.drawLine(x, 0, x, height());
+    for (int y = 0; y < height(); y += GRID)
+        p.drawLine(0, y, width(), y);
 }
 
 }  // namespace flowy

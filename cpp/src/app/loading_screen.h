@@ -20,7 +20,9 @@ class Theme;
 class LoadingScreen : public QWidget {
     Q_OBJECT
 public:
+    // parent = nullptr: its own window (the splash); else a card inside a widget (the window's curtain)
     explicit LoadingScreen(const Theme &theme, bool firstStart, QWidget *parent = nullptr);
+    void copyFrom(const LoadingScreen &other);   // the same step, bar, lines, first-start box and seconds
     void setStep(const QString &text, double fraction);
     void creepTo(double fraction);               // a running step: the bar eases towards (never up to) this
     void addLine(const QString &text);
@@ -47,7 +49,29 @@ private:
     QStringList lines_;
     bool first_;
     QElapsedTimer clock_;
+    qint64 clockOffsetMs_ = 0;
     QTimer *timer_;
+};
+
+// the loading screen inside the main window (V2-20a): drafting paper over the whole window with the loading card in
+// the middle. The window is open and its plot warms up underneath (the curtain is not opaque to Qt's painting, so
+// the plot keeps drawing); the user sees only the loading screen. Mouse and keys do nothing meanwhile.
+class LoadingCurtain : public QWidget {
+    Q_OBJECT
+public:
+    LoadingCurtain(QWidget *window, const Theme &theme, const LoadingScreen *from = nullptr);
+    ~LoadingCurtain() override;
+    LoadingScreen *card() const { return card_; }
+
+protected:
+    void paintEvent(QPaintEvent *e) override;
+    bool eventFilter(QObject *o, QEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
+
+private:
+    void place();
+    const Theme &t_;
+    LoadingScreen *card_;
 };
 
 }  // namespace flowy

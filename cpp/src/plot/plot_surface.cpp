@@ -131,6 +131,7 @@ void PlotWidget::startSurfaces() {
             failed = QString::fromUtf8(e.what());
         }
         QMetaObject::invokeMethod(this, [this, generation, result = std::move(result), failed]() mutable {
+            const EventTimer et(this, EvSurfaces);
             if (generation != surfaceGeneration_)
                 return;                            // (the scene changed meanwhile)
             surfacesComputing_ = false;

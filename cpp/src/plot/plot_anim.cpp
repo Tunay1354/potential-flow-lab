@@ -219,6 +219,7 @@ void PlotWidget::requestPulses() {
         QMetaObject::invokeMethod(self, [self, lines, generation, settings, width] {
             if (!self)
                 return;
+            const EventTimer et(self, EvPulses);
             self->pulseJob_ = false;
             if (lines) {
                 self->pulseLines_ = lines;

@@ -23,6 +23,7 @@
 #include "app/hardware.h"
 #include "app/loading_screen.h"
 #include "app/settings_from_1x.h"
+#include "app_settings.h"
 #include "dev/startup_check.h"
 #include "app_info.h"
 #include "dev/compare_1x.h"
@@ -38,6 +39,7 @@
 #include "window/panels.h"
 
 #include <QCheckBox>
+#include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QPointer>
@@ -106,6 +108,10 @@ int main(int argc, char **argv) {
     QCommandLineOption noWarmupOpt(QStringLiteral("no-warmup"),
                                    QStringLiteral("start as before V2-20: no warm-up, the 1.x comparison at once "
                                                   "(comparisons)"));
+    QCommandLineOption chainOpt(QStringLiteral("startup-chain"),
+                                QStringLiteral("Help → Developer → Startup check: run N of 3 (1: as now, 2: as before "
+                                               "V2-20, 3: the results)"),
+                                QStringLiteral("N"));
     QCommandLineOption animateOpt(QStringLiteral("animate"),
                                   QStringLiteral("the animation from the start: particles or pulses (checks)"),
                                   QStringLiteral("mode"));
@@ -154,7 +160,7 @@ int main(int argc, char **argv) {
     args.addOptions({themeOpt, fpsOpt, shotOpt, afterOpt, benchOpt, secondsOpt, quitOpt, viewOpt, meterOpt, gpuCheckOpt,
                      gpuReportOpt, densityOpt, layersOpt, selftestOpt, verifyOpt, noFiguresOpt, gpuPanelOpt,
                      animateOpt, figureOpt, dataOpt, tablesOpt, widthOpt, heightOpt, scaleOpt, backgroundOpt, darkOpt,
-                     vrefOpt, gridOpt, separatorOpt, startupCheckOpt, noWarmupOpt});
+                     vrefOpt, gridOpt, separatorOpt, startupCheckOpt, noWarmupOpt, chainOpt});
     args.addPositionalArgument(QStringLiteral("scene"), QStringLiteral("a .pflow scene to open"),
                                QStringLiteral("[scene.pflow]"));
     args.process(app);
@@ -226,6 +232,8 @@ int main(int argc, char **argv) {
 
     const bool checkRun = args.isSet(shotOpt) || args.isSet(gpuCheckOpt) || args.isSet(gpuReportOpt) ||
                           (args.isSet(benchOpt) && args.isSet(quitOpt));
+    const int chainStep = args.isSet(chainOpt) ? args.value(chainOpt).toInt() : 0;
+    const QString chainFolder = chainStep ? flowy::dataFolder(QStringLiteral("startup-check")) : QString();
     const bool noWarmup = args.isSet(noWarmupOpt);
     if (noWarmup)
         qputenv("FLOWY_COMPARE_AT_START", "1");   // (as before V2-20: the 1.x comparison at once)
@@ -391,10 +399,17 @@ int main(int argc, char **argv) {
         return app.exec();
     }
 
-    // ---- V2-20: the window behind the loading screen; the plot warms up in it; then the loading screen goes
+    // ---- V2-20 / V2-20a: the window opens with the loading screen over it (a curtain: the user sees only the loading
+    // screen); the plot warms up underneath on the graphics card; then the curtain goes and the program is ready
     host.window()->showMaximized();
-    if (splash)
-        splash->raise();
+    QPointer<flowy::LoadingCurtain> curtain;
+    if (splash) {
+        curtain = new flowy::LoadingCurtain(host.window(), flowy::Theme::light(), splash);
+        app.processEvents();
+        splash->close();                         // (the same card goes on inside the window)
+        splash = curtain->card();
+    }
+    const int chain = chainStep;                 // the startup check started from the menu (1, 2: measured runs)
     bool ready = false;
     auto whenReady = [&] {
         if (ready)
@@ -405,29 +420,45 @@ int main(int argc, char **argv) {
         flowy::LoadingScreen::markPrepared(prepared);
         // the next frames on the screen first, then the window is the user's
         QTimer::singleShot(120, &app, [&] {
-            if (splash)
-                splash->close();
+            if (curtain)
+                delete curtain.data();           // (now: a dialog's own event loop would never run a deleteLater)
             flowy::MainWindow *w = host.window();
             w->raise();
             w->activateWindow();
-            if (start.crashedBefore)
-                w->noteGpuCrash();
-            w->offerRecovery();                  // a scene left unsaved by a crash: "Restore it?"
+            if (chain == 0 || chain == 3) {      // (the measured runs ask nothing: nobody is there to answer)
+                if (start.crashedBefore)
+                    w->noteGpuCrash();
+                w->offerRecovery();              // a scene left unsaved by a crash: "Restore it?"
+            }
+            if (chain == 3)
+                w->showStartupCheck(chainFolder);
             if (args.isSet(benchOpt)) {
                 const QString file = args.value(benchOpt);
                 const double seconds = args.value(secondsOpt).toDouble();
                 w->runBenchmark(file, seconds > 0 ? seconds : 3.0, false);
             }
-            if (args.isSet(startupCheckOpt)) {
-                const QString file = args.value(startupCheckOpt);
+            if (args.isSet(startupCheckOpt) || chain == 1 || chain == 2) {
+                const QString file = chain ? QDir(chainFolder).filePath(chain == 1 ? QStringLiteral("a.json")
+                                                                                     : QStringLiteral("b.json"))
+                                           : args.value(startupCheckOpt);
                 auto *check = new flowy::dev::StartupCheck(w->plot(), [w](const QString &m) { w->setViewMode(m); }, w);
-                QObject::connect(check, &flowy::dev::StartupCheck::finished, &app, [check, file] {
+                QObject::connect(check, &flowy::dev::StartupCheck::finished, &app, [check, file, chain] {
                     QFile f(file);
                     const bool saved = f.open(QIODevice::WriteOnly) &&
                                        f.write(QJsonDocument(check->result()).toJson(QJsonDocument::Indented)) > 0;
+                    f.close();
+                    QFile t(file.left(file.size() - 5) + QStringLiteral(".txt"));
+                    if (t.open(QIODevice::WriteOnly))
+                        t.write(check->resultText().toUtf8());
                     std::printf("%s\n%s\n", qPrintable(check->resultText()),
                                 saved ? qPrintable(QStringLiteral("saved: ") + file) : "could not write the file");
                     std::fflush(stdout);
+                    if (chain == 1 || chain == 2) {   // the next run of the chain, then this one ends
+                        QStringList next{QStringLiteral("--startup-chain"), QString::number(chain + 1)};
+                        if (chain == 1)
+                            next << QStringLiteral("--no-warmup");
+                        QProcess::startDetached(QCoreApplication::applicationFilePath(), next);
+                    }
                     QCoreApplication::exit(saved ? 0 : 1);
                 });
                 check->start();

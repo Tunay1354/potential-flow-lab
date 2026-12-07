@@ -56,6 +56,7 @@ void StartupCheck::start(double waitS) {
 }
 
 void StartupCheck::beginRow() {
+    plot_->setFrameLog(true);
     setMode_(QLatin1String(MODES[row_]));
     settling_ = true;
     phaseEnd_ = plot_->now() + SETTLE_S;
@@ -102,6 +103,40 @@ void StartupCheck::endRow(double t1) {
         low = 1000.0 / (sum / double(k));
     }
     const auto over = [&](double ms) { return int(std::count_if(g.begin(), g.end(), [ms](double v) { return v > ms; })); };
+    // the late frames (> 25 ms) and why: what the frame log saw in each of them
+    using PW = plot::PlotWidget;
+    std::vector<PW::FrameRecord> rec;
+    for (const PW::FrameRecord &r : plot_->frameLog())
+        if (r.t > t0_ && r.t <= t1 + 1e-9)
+            rec.push_back(r);
+    QJsonObject causes{{"background result in the window's thread", 0}, {"drawing on the processor", 0},
+                       {"graphics card", 0}, {"waiting (window / driver)", 0}};
+    QJsonArray slowest;
+    std::vector<PW::FrameRecord> slow;
+    for (const PW::FrameRecord &r : rec)
+        if (r.intervalMs > 25.0)
+            slow.push_back(r);
+    auto cause = [](const PW::FrameRecord &r) {
+        if (r.handlerMs > 8.0)
+            return QStringLiteral("background result in the window's thread");
+        if (r.paintMs > 0.5 * r.intervalMs)
+            return QStringLiteral("drawing on the processor");
+        if (r.gpuMs > 0.5 * r.intervalMs)
+            return QStringLiteral("graphics card");
+        return QStringLiteral("waiting (window / driver)");
+    };
+    for (const PW::FrameRecord &r : slow) {
+        const QString c = cause(r);
+        causes[c] = causes[c].toInt() + 1;
+    }
+    std::sort(slow.begin(), slow.end(), [](const auto &a, const auto &b) { return a.intervalMs > b.intervalMs; });
+    for (size_t i = 0; i < std::min<size_t>(5, slow.size()); ++i) {
+        const PW::FrameRecord &r = slow[i];
+        slowest.append(QJsonObject{{"at_s", r.t - t0_}, {"frame_ms", r.intervalMs}, {"paint_ms", r.paintMs},
+                                   {"gpu_ms", r.gpuMs}, {"resolution", r.scale}, {"handled_ms", r.handlerMs},
+                                   {"events", PW::eventNames(r.events)}, {"cause", cause(r)}});
+    }
+    plot_->setFrameLog(false);
     collected_.push_back(QJsonObject{{"when", pass_ == 0 ? QStringLiteral("right after the start")
                                                          : QStringLiteral("%1 s later").arg(waitS_, 0, 'f', 0)},
                                      {"mode", QLatin1String(MODES[row_])},
@@ -110,7 +145,9 @@ void StartupCheck::endRow(double t1) {
                                      {"low_1", low},
                                      {"worst_ms", worst},
                                      {"over_25ms", over(25.0)},
-                                     {"over_50ms", over(50.0)}});
+                                     {"over_50ms", over(50.0)},
+                                     {"late_causes", causes},
+                                     {"slowest", slowest}});
     if (++row_ < int(std::size(MODES))) {
         beginRow();
         return;
@@ -161,6 +198,31 @@ QString StartupCheck::resultText() const {
                    .arg(QStringLiteral("%1 ms").arg(r.value("worst_ms").toDouble(), 0, 'f', 1), 9)
                    .arg(r.value("over_25ms").toInt(), 6)
                    .arg(r.value("over_50ms").toInt(), 6);
+    }
+    // why the late frames were late (the frame log)
+    out += QStringLiteral("\nLate frames (> 25 ms) and why:\n");
+    for (const QJsonValue &v : result_.value("rows").toArray()) {
+        const QJsonObject r = v.toObject();
+        QStringList parts;
+        const QJsonObject c = r.value("late_causes").toObject();
+        for (auto it = c.begin(); it != c.end(); ++it)
+            if (it.value().toInt() > 0)
+                parts << QStringLiteral("%1 × %2").arg(it.value().toInt()).arg(it.key());
+        out += QStringLiteral("%1 · %2: %3\n")
+                   .arg(r.value("when").toString(), r.value("mode").toString(),
+                        parts.isEmpty() ? QStringLiteral("none") : parts.join(QStringLiteral("; ")));
+        for (const QJsonValue &sv : r.value("slowest").toArray()) {
+            const QJsonObject f = sv.toObject();
+            out += QStringLiteral("    at %1 s: %2 ms (draw %3, card %4, handled %5 ms%6, resolution %7 %)\n")
+                       .arg(f.value("at_s").toDouble(), 0, 'f', 2)
+                       .arg(f.value("frame_ms").toDouble(), 0, 'f', 1)
+                       .arg(f.value("paint_ms").toDouble(), 0, 'f', 1)
+                       .arg(f.value("gpu_ms").toDouble(), 0, 'f', 1)
+                       .arg(f.value("handled_ms").toDouble(), 0, 'f', 1)
+                       .arg(f.value("events").toString().isEmpty() ? QString()
+                                                                   : QStringLiteral(": ") + f.value("events").toString())
+                       .arg(qRound(100 * f.value("resolution").toDouble()));
+        }
     }
     return out;
 }

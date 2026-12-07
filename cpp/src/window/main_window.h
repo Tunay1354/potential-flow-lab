@@ -139,6 +139,9 @@ public:
     QString drawingText() const;                  // "The graphics card draws the plot." / "The processor … (why)"
     void showComputer();
     void noteGpuCrash();                          // (main.cpp: the last run ended while the card drew)
+    // Help → Developer → Startup check (V2-20a): 3 starts by itself, then the results (main.cpp --startup-chain)
+    void startStartupCheck();
+    void showStartupCheck(const QString &dir);
     help::UserGuideDialog *userGuide() const { return guide_; }
     help::VerificationDialog *verificationDialog() const { return verification_; }
     // ---- File → Export (V2-18; 1.x app/window/exporting.py, main_export.cpp): options dialog, where to save, write

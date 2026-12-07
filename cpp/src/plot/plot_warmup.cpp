@@ -37,7 +37,8 @@ physics::Scene warmScene(const Rect &v) {
 
 constexpr int FRAMES_PER_STEP = 4;
 constexpr double PULSE_WAIT_MS = 2500;      // the pulses' lines are worked out in the background (at most this)
-constexpr double MAX_MS = 6000;             // never longer than this (a very slow computer: it goes on anyway)
+constexpr double MAX_MS = 6000;
+constexpr double MIN_MS = 1500;             // frames for at least this long (a laptop card speeds up under load)             // never longer than this (a very slow computer: it goes on anyway)
 
 }  // namespace
 
@@ -111,8 +112,8 @@ void PlotWidget::warmStep() {
             setAnimMode(AnimMode::Pulses);
         if (pulsesPending() && t - w.stepStart < PULSE_WAIT_MS)
             break;                               // (waiting: frames go on)
-        if (++w.frames > 2 * FRAMES_PER_STEP)
-            next();
+        if (++w.frames > 2 * FRAMES_PER_STEP && t >= MIN_MS)
+            next();                              // (at least MIN_MS of frames: the card leaves its idle clocks)
         break;
     case 4:                                      // an export picture (its own pictures, read back) — outside
         if (!w.exportQueued) {                   // paintGL: it makes the context current itself

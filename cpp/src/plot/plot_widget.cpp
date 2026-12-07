@@ -177,7 +177,27 @@ void PlotWidget::applyTheme(const Theme &theme) {
 }
 
 // ------------------------------------------------------------------------------------------------ scene and view
+void PlotWidget::setFrameLog(bool on) {
+    logFrames_ = on;
+    frameLog_.clear();
+    pendingEvents_ = 0;
+    pendingHandlerMs_ = 0;
+}
+
+QString PlotWidget::eventNames(quint32 e) {
+    QStringList out;
+    const std::pair<quint32, const char *> names[] = {{EvFeatures, "features"}, {EvBodies, "bodies"},
+                                                      {EvDragFeatures, "drag features"}, {EvPulses, "pulse lines"},
+                                                      {EvSurfaces, "surfaces"}, {EvBands, "bands"},
+                                                      {EvScene, "scene"}, {EvResize, "resize"}};
+    for (const auto &[bit, name] : names)
+        if (e & bit)
+            out << QLatin1String(name);
+    return out.join(QStringLiteral(", "));
+}
+
 void PlotWidget::setElements(const physics::Scene &elements, bool keepFeatures) {
+    noteEvent(EvScene);
     if (drag_ == Drag::Element) {              // (the scene changed under a drag, e.g. an undo: the drag ends)
         drag_ = Drag::None;
         dragPreview_.reset();
@@ -283,6 +303,7 @@ void PlotWidget::layoutAreas() {
 }
 
 void PlotWidget::resizeEvent(QResizeEvent *e) {
+    const EventTimer et(this, EvResize);   // (the frame log: the plot's pictures are made again for the new size)
     layoutAreas();
     QOpenGLWidget::resizeEvent(e);
     if (hud_->isVisible())
@@ -433,7 +454,23 @@ void PlotWidget::paintGL() {
         if (warm_)
             coverWarmUp(p);                    // (V2-20: the warm-up's scene is never shown)
     }
-    meter_.add(t0, now());
+    const double t1 = now();
+    meter_.add(t0, t1);
+    if (logFrames_) {
+        FrameRecord r;
+        r.t = t0;
+        r.intervalMs = lastFrameStart_ > 0 ? 1000.0 * (t0 - lastFrameStart_) : 0.0;
+        r.paintMs = 1000.0 * (t1 - t0);
+        r.gpuMs = lastPassMs_;
+        r.scale = lastScale_;
+        r.handlerMs = pendingHandlerMs_;
+        r.events = pendingEvents_;
+        if (frameLog_.size() < 200000)
+            frameLog_.push_back(r);
+    }
+    lastFrameStart_ = t0;
+    pendingEvents_ = 0;
+    pendingHandlerMs_ = 0;
 }
 
 void PlotWidget::prepareFrame() {
@@ -604,6 +641,7 @@ std::vector<Rgb> themeStops(const Theme &theme, const char *key) {   // "map_spe
 }  // namespace
 
 void PlotWidget::refreshBands() {
+    const EventTimer et(this, EvBands);
     bands_ = {};
     ++bandsGeneration_;
     if (map_ == MapKind::None || !theme_)
@@ -1366,6 +1404,7 @@ void PlotWidget::requestFeatures() {
             QMetaObject::invokeMethod(
                 this,
                 [this, shapes, serial, generation, hint]() {
+                    const EventTimer et(this, EvBodies);
                     computing_ = false;
                     if (generation == sceneGeneration_) {
                         if (!hint_)
@@ -1428,6 +1467,7 @@ void PlotWidget::requestFeatures() {
         QMetaObject::invokeMethod(
             this,
             [this, level = std::move(level), generation, makeContext, hint]() mutable {
+                const EventTimer et(this, EvFeatures);
                 computing_ = false;
                 if (generation != sceneGeneration_) {          // (the scene changed meanwhile: not this one's)
                     requestFeatures();
@@ -1475,6 +1515,7 @@ void PlotWidget::requestDragFeatures() {
         QMetaObject::invokeMethod(
             this,
             [this, level = std::move(level), generation]() mutable {
+                const EventTimer et(this, EvDragFeatures);
                 computing_ = false;
                 const double ms = double(dragJobClock_.nsecsElapsed()) / 1e6;
                 if (drag_ == Drag::Element && dragMode_ == DragMode::Live && generation > shownDragGeneration_) {

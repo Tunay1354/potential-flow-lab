@@ -106,7 +106,9 @@ resim, shader'ın C++ ikizi; değişiklik anında, hatırlanıyor). OpenGL 3.3 y
 program çöktüyse (kilit dosyası, `app/gpu_mode`) sonraki açılış işlemciyle ve söylüyor. Laptop: güçlü kart exe'den
 isteniyor (NvOptimusEnablement / AmdPowerXpress); **Help → Your computer…** bulunanları gösteriyor (işlemci, bellek,
 kartlar, OpenGL, ekranlar; Check again) ve Windows zayıf kartı verirse "Ask Windows for the strong card" (Ayarlar →
-Ekran → Grafik'teki ayarın aynısı). Ölçüm: `Flowy --startup-check DOSYA [--no-warmup]` = açılıştan hemen sonra ve 25 s
+Ekran → Grafik'teki ayarın aynısı). V2-20a: yükleme ekranı ısınma bitene kadar **pencerenin içinde perde** (program
+hazır olunca görünür). Ölçüm: **Help → Developer (2.0) → Startup check…** (program kendini 3 kez açar, sonunda sonuçlar
++ Copy all) ya da `Flowy --startup-check DOSYA [--no-warmup]` = açılıştan hemen sonra ve 25 s
 sonra aynı pan (Static / Pulses / Particles): fps, 1 % low, en kötü kare, 25 / 50 ms'den uzun kareler; `--no-warmup` =
 V2-20'den önceki gibi açılış (karşılaştırmak için).
 

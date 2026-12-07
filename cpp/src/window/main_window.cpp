@@ -55,6 +55,11 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QGuiApplication>
+#include <QVBoxLayout>
+#include <QProcess>
+#include <QClipboard>
+#include <QPlainTextEdit>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
@@ -762,6 +767,10 @@ void MainWindow::buildMenus() {
         if (box.clickedButton() == openFolder)
             QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
     });
+    QAction *startupCheck = devMenu->addAction(QStringLiteral("Startup check (starts the program 3 times)…"));
+    startupCheck->setToolTip(QStringLiteral("Is the program smooth right after it opens? Measured twice — as it starts "
+                                            "now and as it started before V2-20 — then the results"));
+    connect(startupCheck, &QAction::triggered, this, &MainWindow::startStartupCheck);
     QAction *bench = devMenu->addAction(QStringLiteral("Smoothness benchmark…"));
     connect(bench, &QAction::triggered, this, [this] {
         dev::Benchmark probe(plot(), 3.0);
@@ -1799,6 +1808,76 @@ void MainWindow::showComputer() {
     help::ComputerDialog dlg(start.facts, drawingText(), this);
     connect(&dlg, &help::ComputerDialog::factsChanged, this,
             [](const hardware::Facts &f) { gpu::startup().facts = f; });
+    questions.modal(dlg);
+}
+
+void MainWindow::startStartupCheck() {
+    // Help → Developer → Startup check: the program closes and starts 3 times by itself (main.cpp --startup-chain)
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("Startup check"));
+    box.setText(QStringLiteral("The program closes and starts again three times by itself (about 2 minutes):"));
+    box.setInformativeText(QStringLiteral(
+        "1. as it starts now: right after the loading screen the plot is panned by itself (Static, Pulses, "
+        "Particles), and again 25 s later;\n2. the same as the program started before V2-20;\n3. a normal start "
+        "with the results — press Copy all and send them.\n\nDo not touch the mouse or the keyboard until the "
+        "results appear. Start?"));
+    box.setStandardButtons(QMessageBox::Yes | QMessageBox::Cancel);
+    box.setDefaultButton(QMessageBox::Yes);
+    if (box.exec() != QMessageBox::Yes || !maybeSave())
+        return;
+    const QString dir = dataFolder(QStringLiteral("startup-check"));
+    for (const QString &f : QDir(dir).entryList(QDir::Files))
+        QFile::remove(QDir(dir).filePath(f));
+    if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), {QStringLiteral("--startup-chain"),
+                                                                          QStringLiteral("1")})) {
+        questions.notify(true, QStringLiteral("Startup check"), QStringLiteral("The program could not be started again."));
+        return;
+    }
+    model_->markClean();                          // (asked already: closing asks nothing more)
+    QCoreApplication::exit(0);
+}
+
+void MainWindow::showStartupCheck(const QString &dir) {
+    // the end of the startup check: both measurements, to copy
+    auto read = [&dir](const char *name) {
+        QFile f(QDir(dir).filePath(QLatin1String(name)));
+        return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QStringLiteral("(not measured)\n");
+    };
+    const QString text = QStringLiteral("STARTUP CHECK — %1 %2 (%3)\n\n1) AS IT STARTS NOW (loading screen + warm-up)\n%4\n"
+                                        "2) AS BEFORE V2-20 (no warm-up, the 1.x comparison at the start)\n%5")
+                             .arg(QString::fromUtf8(app_info::APP_NAME), QString::fromUtf8(app_info::APP_VERSION),
+                                  QString::fromUtf8(app_info::STAGE), read("a.txt"), read("b.txt"));
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("Startup check"));
+    auto *lay = new QVBoxLayout(&dlg);
+    auto *title = new QLabel(QStringLiteral("Startup check: the results"));
+    title->setObjectName(QStringLiteral("DialogTitle"));
+    lay->addWidget(title);
+    auto *note = new QLabel(QStringLiteral("Press Copy all and paste it into the chat."));
+    note->setObjectName(QStringLiteral("Muted"));
+    lay->addWidget(note);
+    auto *edit = new QPlainTextEdit(text);
+    edit->setReadOnly(true);
+    edit->setFont(makeFont("mono", 8.5));
+    edit->setLineWrapMode(QPlainTextEdit::NoWrap);
+    lay->addWidget(edit, 1);
+    auto *row = new QHBoxLayout();
+    auto *folder = new QPushButton(QStringLiteral("Open folder"));
+    connect(folder, &QPushButton::clicked, &dlg, [dir] { QDesktopServices::openUrl(QUrl::fromLocalFile(dir)); });
+    auto *copy = new QPushButton(QStringLiteral("Copy all"));
+    connect(copy, &QPushButton::clicked, &dlg, [text, copy] {
+        QGuiApplication::clipboard()->setText(text);
+        copy->setText(QStringLiteral("Copied ✓"));
+    });
+    auto *close = new QPushButton(QStringLiteral("Close"));
+    connect(close, &QPushButton::clicked, &dlg, &QDialog::accept);
+    row->addWidget(folder);
+    row->addStretch(1);
+    row->addWidget(copy);
+    row->addWidget(close);
+    makePrimary(copy);
+    lay->addLayout(row);
+    dlg.resize(980, 640);
     questions.modal(dlg);
 }
 

@@ -257,6 +257,14 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > `showComputer`. The "Same as 1.x" comparison starts only when asked (`compareWanted_`; it made the first seconds
 > stutter); `FLOWY_COMPARE_AT_START` / `--no-warmup` = as before V2-20. A test that kills Flowy leaves a stale GPU lock:
 > the next run (same settings name) starts on the processor with a modal note.
+> **V2-20a notes:** the loading screen continues INSIDE the window as `LoadingCurtain` (child of MainWindow over everything;
+> not opaque to Qt's painting — no autoFill / WA_OpaquePaintEvent — so the plot under it still paints and warms up;
+> it swallows keys / wheel app-wide while shown; delete it directly, a modal dialog's loop never runs a deleteLater).
+> Warm-up ≥ 1.5 s of frames. Frame log: `PlotWidget::setFrameLog` / `frameLog()` (per frame: interval, paint, GPU pass,
+> scale, handled background results via `EventTimer` in every invokeMethod handler + bands / scene / resize) →
+> `dev/startup_check` explains late frames. Help → Developer → Startup check = `--startup-chain 1|2|3` (data folder
+> `startup-check/a|b.json|txt`; runs 1–2 ask nothing, 3 shows `MainWindow::showStartupCheck`). Tests comparing card and
+> processor pictures must force FLOWY_RES_SCALE=1 (dynamic resolution blurs the card's picture now and then).
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.
