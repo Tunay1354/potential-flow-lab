@@ -305,6 +305,13 @@ void PlotWidget::setLevelNow(const StreamFrame &f) {
     r.shift0 = -(f.kN + int(f.base));
 }
 
+double PlotWidget::pulseSecondsPerPeriod() const {
+    if (!(pulsePeriod_ > 0))
+        return 0.0;
+    const double ts = physics::timeScale(box(view_.shown()), pulseVTyp_, speedFactor(anim_.pulseSpeed));
+    return ts > 0 ? pulsePeriod_ / ts : 0.0;
+}
+
 LevelRule PlotWidget::pulseRule() {
     if (!levelNow_.valid || levelNow_.key != levelKey())
         setLevelNow(prepareStream(elements_, images_, view_, shownStreamSettings()));

@@ -62,7 +62,7 @@ private slots:
 
     // ------------------------------------------------------------------------------------------------ user guide
     void guideChapters() {
-        QCOMPARE(help::chapters().size(), size_t(13));
+        QCOMPARE(help::chapters().size(), size_t(14));
         Shortcuts sc;
         QAction save, fit;
         save.setShortcut(QKeySequence(QStringLiteral("Ctrl+S")));
@@ -72,7 +72,8 @@ private slots:
         for (const help::Chapter &c : help::chapters()) {
             const QString html = help::chapterHtml(QLatin1String(c.key), &sc);
             QVERIFY2(html.contains(QStringLiteral("<h2>")), c.key);
-            QVERIFY(!html.contains(QLatin1String("{app}")) && !html.contains(QLatin1String("{keys}")));
+            QVERIFY(!html.contains(QLatin1String("{app}")) && !html.contains(QLatin1String("{keys}")) &&
+                    !html.contains(QLatin1String("{beaver}")));
             QVERIFY(!html.contains(QLatin1String("python")));   // (2.0: no Python commands in the guide)
         }
         const QString keys = help::chapterHtml(QStringLiteral("keys"), &sc);

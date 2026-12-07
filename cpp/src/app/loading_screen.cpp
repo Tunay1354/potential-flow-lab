@@ -164,6 +164,7 @@ void LoadingScreen::paintEvent(QPaintEvent *) {
 // ------------------------------------------------------------------------------------------------ the curtain
 LoadingCurtain::LoadingCurtain(QWidget *window, const Theme &theme, const LoadingScreen *from)
     : QWidget(window), t_(theme) {
+    setObjectName(QStringLiteral("LoadingCurtain"));   // (the beaver waits behind it: beaver.cpp)
     // (no autoFillBackground, no WA_OpaquePaintEvent: Qt still paints — and the plot still draws — what is under it)
     card_ = new LoadingScreen(theme, from && from->firstStart(), this);
     if (from)

@@ -1,5 +1,7 @@
 #include "dev/compare_1x.h"
 
+#include "beaver/art.h"
+
 #include "model/json.h"
 #include "model/scene_file.h"
 #include "physics/bodies.h"
@@ -740,6 +742,50 @@ void compareVerification(const Value &data, Report &r) {
     r.parts.push_back(c);
 }
 
+// V2-21: the beaver's pixel art (1.x app/beaver/art.py) — every pixel of poses × rotations × sizes × mirrored
+void compareBeaverArt(const Value &data, Report &r) {
+    Comparison c;
+    c.what = "The beaver's pixel art (poses, rotations, sizes, mirrored)";
+    using namespace flowy::beaver;
+    auto mood = [](const std::string &m) {
+        return m == "closed" ? Mood::Closed : m == "happy" ? Mood::Happy : m == "worried" ? Mood::Worried
+               : m == "dizzy" ? Mood::Dizzy : Mood::Open;
+    };
+    int pixels = 0;
+    for (const Value &f : arr(data, "frames")) {
+        const std::string k = f.find("kind")->text;
+        const Kind kind = k == "front" ? Kind::Front : k == "side" ? Kind::Side : k == "swim" ? Kind::Swim : Kind::Perch;
+        const Value &pv = *f.find("pose");
+        Pose pose;
+        if (const Value *v = pv.find("mood"))
+            pose.mood = mood(v->text);
+        if (const Value *v = pv.find("f"))
+            pose.f = int(v->number);
+        if (const Value *v = pv.find("arm"))
+            pose.armUp = v->text == "up";
+        if (const Value *v = pv.find("tap"))
+            pose.tap = v->b;
+        if (const Value *v = pv.find("step"))
+            pose.step = int(v->number);
+        if (const Value *v = pv.find("phase"))
+            pose.phase = int(v->number);
+        const std::string got = rasterize(kind, pose, roundRotation(f.find("rot")->number),
+                                          roundShrink(f.find("shrink")->number), f.find("flip")->b);
+        std::string want;
+        for (const Value &row : arr(f, "pixels"))
+            want += row.text;
+        ++c.checked;
+        int differ = 0;
+        for (size_t i = 0; i < std::min(got.size(), want.size()); ++i)
+            differ += got[i] != want[i] ? 1 : 0;
+        pixels += int(want.size());
+        if (got.size() != want.size() || differ)
+            fail(c, k + " frame " + std::to_string(c.checked) + ": " + std::to_string(differ) + " pixels differ");
+    }
+    c.note = std::to_string(pixels) + " pixels";
+    r.parts.push_back(c);
+}
+
 // V2-07: the colour maps' bands (1.x contours.py) — nice_step, speed_bands, cp_bands with both themes' colours
 void compareMaps(const Value &data, Report &r) {
     Comparison c;
@@ -1049,6 +1095,10 @@ Report compareWith1x() {
     if (!readJson("v212_verification.json", verification, r.error))
         return r;
     compareVerification(verification, r);
+    Value art;
+    if (!readJson("v221_beaver_art.json", art, r.error))
+        return r;
+    compareBeaverArt(art, r);
     return r;
 }
 

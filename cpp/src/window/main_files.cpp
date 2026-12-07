@@ -11,6 +11,8 @@
 #include "theme/theme.h"
 #include "window/issues_popup.h"
 #include "window/main_window.h"
+
+#include "beaver/beaver.h"
 #include "window/panels.h"
 
 #include <QCheckBox>
@@ -185,6 +187,7 @@ bool MainWindow::loadPreset(const QString &path) {
     applyDocument(*doc, false);
     updateTitles();
     flashDone();
+    tellBeaver(QStringLiteral("preset"));
     return true;
 }
 
@@ -224,6 +227,8 @@ bool MainWindow::writeScene(const QString &path) {
     updateTitles();
     flash(QStringLiteral("Saved %1").arg(QFileInfo(path).fileName()));
     errors::info(QStringLiteral("saved %1").arg(path));
+    if (beaver_)
+        beaver_->onSaved();
     return true;
 }
 

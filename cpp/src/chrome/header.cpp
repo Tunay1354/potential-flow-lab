@@ -207,7 +207,10 @@ Ruler::Ruler(QWidget *parent) : QWidget(parent) {
     menuBar_->setFont(makeFont("heading", fontSize("menu_size_pt"), QFont::DemiBold, true, 110));
     menuBar_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
     lay->addWidget(menuBar_, 0, Qt::AlignTop);
-    lay->addSpacing(int(layoutValue("beaver_perch_px")));      // the beaver's perch (V2-21)
+    perch_ = new QWidget(this);                                  // the beaver's perch (app/beaver)
+    perch_->setObjectName(QStringLiteral("BeaverPerch"));
+    perch_->setFixedWidth(int(layoutValue("beaver_perch_px")));
+    lay->addWidget(perch_);
     lay->addStretch(1);
     scale_ = new QLabel(QStringLiteral("0   1   2   3   4   5 cm"), this);
     scale_->setFont(makeFont("mono", 8.5));

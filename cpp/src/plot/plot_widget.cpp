@@ -287,6 +287,10 @@ std::optional<QPointF> PlotWidget::cursorData() const {
     return QPointF(view_.fromPx(mouse_->x() - data_.left()), view_.fromPy(mouse_->y() - data_.top()));
 }
 
+cplx PlotWidget::dataAt(QPointF widgetPos) const {
+    return {view_.fromPx(widgetPos.x() - data_.left()), view_.fromPy(widgetPos.y() - data_.top())};
+}
+
 QPointF PlotWidget::toWidget(cplx z) const {
     return {data_.left() + view_.toPx(z.real()), data_.top() + view_.toPy(z.imag())};
 }

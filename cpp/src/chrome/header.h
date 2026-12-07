@@ -69,6 +69,7 @@ public:
     explicit Ruler(QWidget *parent = nullptr);
     void applyTheme(const Theme &theme);
     QMenuBar *menuBar() const { return menuBar_; }
+    QWidget *perch() const { return perch_; }      // the free space right of Help where the beaver sits (V2-21)
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -76,6 +77,7 @@ protected:
 private:
     const Theme *theme_ = nullptr;
     QMenuBar *menuBar_ = nullptr;
+    QWidget *perch_ = nullptr;
     QLabel *scale_ = nullptr;
 };
 

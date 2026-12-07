@@ -429,6 +429,7 @@ int main(int argc, char **argv) {
                 if (start.crashedBefore)
                     w->noteGpuCrash();
                 w->offerRecovery();              // a scene left unsaved by a crash: "Restore it?"
+                w->startBeaverSession();         // the beaver: a hello the first time, now and then a greeting
             }
             if (chain == 3)
                 w->showStartupCheck(chainFolder);

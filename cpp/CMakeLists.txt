@@ -112,6 +112,10 @@ add_library(flowy_core STATIC
     src/dev/compare_1x.h src/dev/compare_1x.cpp
     src/dev/benchmark.h src/dev/benchmark.cpp
     src/dev/startup_check.h src/dev/startup_check.cpp
+    src/beaver/art.h src/beaver/art.cpp
+    src/beaver/lines.h src/beaver/lines.cpp
+    src/beaver/bubble.h src/beaver/bubble.cpp
+    src/beaver/beaver.h src/beaver/beaver.cpp
 )
 target_include_directories(flowy_core PUBLIC src)
 target_link_libraries(flowy_core PUBLIC flowy_model Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Svg)
@@ -137,6 +141,10 @@ qt_add_resources(flowy_core "fonts" PREFIX "/" BASE "${FLOWY_ROOT}/assets" FILES
 # the GPU programs (GLSL): ":/shaders/…"
 file(GLOB FLOWY_SHADERS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.vert" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.frag")
 qt_add_resources(flowy_core "shaders" PREFIX "/shaders" BASE "${CMAKE_CURRENT_SOURCE_DIR}/shaders" FILES ${FLOWY_SHADERS})
+
+# the beaver's words (cpp/data/beaver_lines.json, from 1.x app/beaver/lines.py + faq.py): ":/beaver/…"
+qt_add_resources(flowy_core "beaver" PREFIX "/beaver" BASE "${CMAKE_CURRENT_SOURCE_DIR}/data"
+                 FILES "${CMAKE_CURRENT_SOURCE_DIR}/data/beaver_lines.json")
 
 # ---------------------------------------------------------------------------------------------- the program
 qt_add_executable(Flowy WIN32 src/main.cpp)
@@ -181,4 +189,5 @@ flowy_test(test_anim)
 flowy_test(test_export)
 flowy_test(test_help)
 flowy_test(test_startup)
+flowy_test(test_beaver)
 flowy_test(test_gpu NATIVE_ON_WINDOWS)

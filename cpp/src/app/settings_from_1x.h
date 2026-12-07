@@ -1,8 +1,9 @@
 // settings_from_1x.h — 2.0 keeps settings of its own (his choice, V2-19: the two versions never change each other's),
 // but on its first start it copies once what 1.x remembers that means the same in 2.0: the keyboard shortcuts (the
 // same command ids), the export choices and folder (the same JSON), Open recent and the last folder, ρ of the Surface
-// pressure panel and the old "live update while dragging" switch. Not copied: the panel layout (another format),
-// the GPU limits (1.x's measurements), the beaver's keys (V2-21 / V2-22 decide).
+// pressure panel, the old "live update while dragging" switch and whether the beaver was switched off (V2-21). Not
+// copied: the panel layout (another format), the GPU limits (1.x's measurements), the beaver's start count and "tour
+// offered" (2.0 greets as a new program).
 #pragma once
 
 #include <QSettings>

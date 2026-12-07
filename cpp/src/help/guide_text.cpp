@@ -14,7 +14,8 @@ equipotential lines, speed or pressure colours, solid bodies and the pressure on
 <table>
 <tr><td><b>Header</b></td><td>the program's name, the scene's file name (SHEET) and the <b>GPU</b> box with
 its ▾ Graphics card panel.</td></tr>
-<tr><td><b>Menus</b></td><td>File, Edit, Elements, View, Presets, Help — on the ruler under the header.</td></tr>
+<tr><td><b>Menus</b></td><td>File, Edit, Elements, View, Presets, Help — on the ruler under the header. The beaver
+sits on the right of the ruler.</td></tr>
 <tr><td><b>Add palette</b></td><td>left of the plot: one button per element type.</td></tr>
 <tr><td><b>Plot</b></td><td>in the middle, with the buttons Static / Particles / Pulses, Select / Move / Pan,
 Fit and Export above it.</td></tr>
@@ -250,6 +251,16 @@ second now, and for the last 5 seconds of movement the average, the <b>1 % low</
 frames, as games measure smoothness), the worst frame and how much of the time the plot ran below 45 fps.
 A still plot shows "still": the plot is drawn only when something changes. The card never appears in
 exports.</p>
+)"},
+
+        {"beaver", "The beaver", R"(
+<h2>The beaver</h2>
+<p>{beaver}, the pixel beaver on the ruler, keeps you company. <b>Click</b> him (or press <b>P</b>) for his menu:
+questions &amp; answers, a fun fact. <b>Drag</b> him onto the plot: in Static mode he taps on the glass in front of
+the plot; in Particles he rides the flow (he gets dizzy in a vortex, a sink swallows him, a stagnation point stops
+him); in Pulses the pulses knock him along his streamline. He comes back to the ruler by himself.</p>
+<p>Now and then he remarks on what you do — never more than one remark every 20 seconds, and only while he
+sits on his ruler. View → Beaver switches him off. He never appears in exports.</p>
 )"},
 
         {"keys", "Keyboard shortcuts", R"(

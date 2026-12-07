@@ -1,5 +1,7 @@
 #include "window/main_window.h"
 
+#include "beaver/beaver.h"
+
 #include "app/errors.h"
 #include "app_info.h"
 #include "app_settings.h"
@@ -97,6 +99,13 @@ constexpr int DEFAULT_ELEMENTS_HEIGHT = 260;    // px: the Elements panel of the
 
 QSettings settings() {
     return appSettings();
+}
+
+// an element's kind as the beaver says it: its type, a source of negative m a "sink"
+QString elementKind(const physics::Element &e) {
+    if (e.type == physics::ElementType::Source && e.v[physics::P::S_M] < 0)
+        return QStringLiteral("sink");
+    return QString::fromLatin1(e.info().key);
 }
 
 QString later(const char *package) {
@@ -274,6 +283,13 @@ MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(
     updateViewTexts();
     restoreLayout();                                       // the panels as the user left them last time
     qApp->installEventFilter(this);                        // (a click elsewhere clears the selection)
+    // the beaver mascot (beaver/): on the ruler next to Help; View → Beaver switches him off (remembered)
+    beaver_ = new beaver::Beaver(this);
+    const bool beaverOn = settings().value(QStringLiteral("beaver/enabled"), true).toBool();
+    beaverShown_->setChecked(beaverOn);
+    beaver_->setEnabled(beaverOn);
+    for (const physics::Element &e : model_->elements())
+        typesBefore_.push_back(elementKind(e));
 }
 
 MainWindow::~MainWindow() {
@@ -282,6 +298,8 @@ MainWindow::~MainWindow() {
     // ~QWidget closes the window AFTER this body: the focus leaves a field (V_ref's editingFinished …) and events still
     // come — nothing of that may reach this half-destroyed window (its model and panels' data are gone by then)
     qApp->removeEventFilter(this);
+    if (beaver_)
+        beaver_->shutdown();
     for (QObject *child : findChildren<QObject *>())
         QObject::disconnect(child, nullptr, this, nullptr);
 }
@@ -606,12 +624,18 @@ void MainWindow::buildMenus() {
         a->setCheckable(true);
         a->setData(QString::fromLatin1(name));
         themeGroup_->addAction(a);
-        connect(a, &QAction::triggered, this, [this, a] { applyTheme(Theme::byName(a->data().toString())); });
+        connect(a, &QAction::triggered, this, [this, a] {
+            applyTheme(Theme::byName(a->data().toString()));
+            tellBeaver(QStringLiteral("theme"), a->data().toString());
+        });
     }
     gpuAct_ = view->addAction(QStringLiteral("Draw with the graphics card (GPU)"));
     gpuAct_->setCheckable(true);
     gpuAct_->setToolTip(QStringLiteral("The graphics card draws the plot; off: the processor draws it (slower)"));
-    connect(gpuAct_, &QAction::triggered, this, [this](bool on) { setDrawOnCard(on); });
+    connect(gpuAct_, &QAction::triggered, this, [this](bool on) {
+        setDrawOnCard(on);
+        tellBeaver(QStringLiteral("gpu"), plot()->drawOnCard());
+    });
     hudAction_ = view->addAction(QStringLiteral("Frame rate meter"));
     hudAction_->setShortcut(QKeySequence(QStringLiteral("F3")));
     hudAction_->setCheckable(true);
@@ -635,8 +659,11 @@ void MainWindow::buildMenus() {
         if (u != unlimited)
             emit reopenRequested(u);
     });
-    QAction *beaver = disabledAction(view, QStringLiteral("Beaver"), "V2-21");
-    beaver->setCheckable(true);
+    beaverShown_ = view->addAction(QStringLiteral("Beaver"));
+    beaverShown_->setCheckable(true);
+    beaverShown_->setChecked(true);
+    beaverShown_->setToolTip(QStringLiteral("The pixel beaver on the ruler: drag him onto the plot"));
+    connect(beaverShown_, &QAction::toggled, this, &MainWindow::setBeaverShown);
 
     // Presets: one section per group folder
     QMenu *presets = bar->addMenu(QStringLiteral("&Presets"));
@@ -684,10 +711,19 @@ void MainWindow::buildMenus() {
     connect(help->addAction(QStringLiteral("Keyboard shortcuts…")), &QAction::triggered, this,
             &MainWindow::editShortcuts);
     QMenu *beaverMenu = help->addMenu(QStringLiteral("Beaver"));
-    beaverAct_ = disabledAction(beaverMenu, QStringLiteral("Call the beaver (his menu)"), "V2-21");
+    // (one action per command: the same shortcut on two actions would be ambiguous and do nothing)
+    beaverAct_ = beaverMenu->addAction(QStringLiteral("Call the beaver (his menu)"));
     beaverAct_->setShortcut(QKeySequence(QStringLiteral("P")));
+    connect(beaverAct_, &QAction::triggered, this, [this] {
+        beaverOn();
+        beaver_->toggleMenu();
+    });
     disabledAction(beaverMenu, QStringLiteral("Show me around (tour)"), "V2-22");
-    disabledAction(beaverMenu, QStringLiteral("Questions && answers"), "V2-22");
+    faqAct_ = beaverMenu->addAction(QStringLiteral("Questions && answers"));
+    connect(faqAct_, &QAction::triggered, this, [this] {
+        beaverOn();
+        beaver_->openFaq();
+    });
     help->addSeparator();
     connect(help->addAction(QStringLiteral("Open log folder")), &QAction::triggered, this,
             [] { errors::openLogFolder(); });
@@ -1020,7 +1056,10 @@ void MainWindow::connectPanels() {
     // immediate and remembered
     QCheckBox *gpu = header_->plank()->gpu();
     gpu->setToolTip(QStringLiteral("Draw with the graphics card (unticked: the processor draws, slower)"));
-    connect(gpu, &QCheckBox::clicked, this, [this](bool on) { setDrawOnCard(on); });
+    connect(gpu, &QCheckBox::clicked, this, [this](bool on) {
+        setDrawOnCard(on);
+        tellBeaver(QStringLiteral("gpu"), plot()->drawOnCard());
+    });
     const gpu::Startup &start = gpu::startup();
     plot()->setDrawOnCard(start.known ? start.onCard : gpu::onCardWanted());
     updateGpuControls();
@@ -1071,6 +1110,8 @@ void MainWindow::setViewMode(const QString &mode) {
         b->setChecked(true);
     pauseAct_->setEnabled(m != M::Static);
     pauseAct_->setChecked(plot()->paused());
+    if (beaver_)
+        beaver_->modeChanged(key);
 }
 
 QString MainWindow::viewMode() const {
@@ -1207,6 +1248,9 @@ void MainWindow::sceneChanged(std::optional<int> select) {
             break;
         }
     card_->setBanner(banner);
+    if (errors && !hadErrors_ && beaver_)
+        beaver_->onError();
+    hadErrors_ = errors > 0;
     count_->setText(QStringLiteral("%1 elements (%2 shown)").arg(els.size()).arg(shown));
     updateTitles();
     rebuildElementsMenu();
@@ -1243,6 +1287,7 @@ void MainWindow::updateViewTexts() {
 void MainWindow::zoomLimit(bool closer) {
     flash(closer ? QStringLiteral("Zoom limit: 10 000× closer than Fit. Closer in, the flow only looks straighter.")
                  : QStringLiteral("Zoom limit: 10 000× wider than Fit. Further out, the scene is only a dot."));
+    tellBeaver(QStringLiteral("zoom_limit"), closer ? QStringLiteral("in") : QStringLiteral("out"));
 }
 
 // ------------------------------------------------------------------------------------------------ editing (V2-14)
@@ -1259,6 +1304,7 @@ void MainWindow::onModelChanged(std::optional<int> focus) {
     sceneChanged(focus);
     plot()->setSelectedElement(elements_->currentRow());
     updateEditActions();
+    beaverScene();
 }
 
 void MainWindow::updateEditActions() {
@@ -1365,30 +1411,37 @@ void MainWindow::deleteElement(int row) {
     if (row >= 0 && row < int(model_->elements().size())) {
         model_->remove(row);
         flashDone();
+        tellBeaver(QStringLiteral("deleted"));
     }
 }
 
 void MainWindow::clearAll() {
     if (!model_->clear())
         flash(QStringLiteral("Nothing to clear."));
-    else
+    else {
         flashDone();
+        tellBeaver(QStringLiteral("cleared"));
+    }
 }
 
 void MainWindow::undo() {
     plot()->cancelDrag();
     const std::string text = model_->undoText();
     model_->undo();
-    if (!text.empty())
+    if (!text.empty()) {
         flash(QStringLiteral("Undone: ") + QString::fromStdString(text));
+        tellBeaver(QStringLiteral("undo"));
+    }
 }
 
 void MainWindow::redo() {
     plot()->cancelDrag();
     const std::string text = model_->redoText();
     model_->redo();
-    if (!text.empty())
+    if (!text.empty()) {
         flash(QStringLiteral("Redone: ") + QString::fromStdString(text));
+        tellBeaver(QStringLiteral("redo"));
+    }
 }
 
 void MainWindow::selectElement(int row) {
@@ -1474,6 +1527,8 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *e) {
     if (w == tree->viewport()) {
         if (!tree->itemAt(static_cast<QMouseEvent *>(e)->position().toPoint()))
             QTimer::singleShot(0, this, [this] { selectElement(-1); });
+    } else if (w->objectName() == QLatin1String("BeaverSprite") || w->objectName() == QLatin1String("BeaverBubble")) {
+        // (grabbing the beaver, his menu)
     } else if (w == plot() || plot()->isAncestorOf(w) || w == menus || menus->isAncestorOf(w)
                || w == elements_->editButton() || w == elements_->duplicateButton() || w == elements_->deleteButton()) {
         // (they decide themselves)
@@ -1663,6 +1718,8 @@ void MainWindow::applyTheme(const Theme &theme) {
     card_->applyTheme(theme);
     elements_->applyTheme(theme);
     gpuPanel_->applyTheme(theme);
+    if (beaver_)
+        beaver_->applyTheme(theme);
     for (QAction *a : themeGroup_->actions())
         a->setChecked(a->data().toString() == theme.name());
     if (model_ && elementsMenu_)
@@ -1718,8 +1775,17 @@ void MainWindow::showUserGuide(const QString &chapter) {
 
 void MainWindow::runVerification() {
     // one dialog, kept: a finished report stays (Run again makes a new one)
-    if (!verification_)
+    if (!verification_) {
         verification_ = new help::VerificationDialog(*theme_, this);
+        connect(verification_, &help::VerificationDialog::finished, this, [this](bool) {
+            if (!beaver_ || !verification_->report())
+                return;
+            int ok = 0;
+            for (const physics::Check &c : verification_->report()->checks)
+                ok += c.ok() ? 1 : 0;
+            beaver_->onVerified(ok, int(verification_->report()->checks.size()));
+        });
+    }
     verification_->show();
     verification_->raise();
     verification_->activateWindow();
@@ -2006,6 +2072,53 @@ void MainWindow::fitSurfaceDock() {
     if (surfaceAlone())
         resizeDock(dockSurface_, surfaceWidth(), Qt::Horizontal);
     surfaceFitted_ = true;
+}
+
+// ------------------------------------------------------------------------------------------------ the beaver (V2-21)
+void MainWindow::setBeaverShown(bool on) {
+    settings().setValue(QStringLiteral("beaver/enabled"), on);
+    if (beaverShown_ && beaverShown_->isChecked() != on)
+        beaverShown_->setChecked(on);
+    if (beaver_)
+        beaver_->setEnabled(on);
+}
+
+void MainWindow::startBeaverSession() {
+    QSettings st = settings();
+    const int starts = st.value(QStringLiteral("beaver/starts"), 0).toInt() + 1;
+    st.setValue(QStringLiteral("beaver/starts"), starts);
+    QTimer::singleShot(1200, this, [this, first = starts == 1] {
+        if (beaver_)
+            beaver_->startSession(first);
+    });
+}
+
+void MainWindow::beaverOn() {
+    if (beaver_ && !beaver_->enabled())
+        beaverShown_->setChecked(true);           // (toggled → setBeaverShown)
+}
+
+void MainWindow::tellBeaver(const QString &event, const QVariant &value) {
+    if (beaver_)
+        beaver_->notify(event, value);
+}
+
+// which element was added (one by the user: maybe a remark) and the scene (a cylinder appeared …)
+void MainWindow::beaverScene() {
+    std::vector<QString> types;
+    for (const physics::Element &e : model_->elements())
+        types.push_back(elementKind(e));
+    const std::vector<QString> before = std::exchange(typesBefore_, types);
+    if (!beaver_)
+        return;
+    if (types.size() == before.size() + 1) {
+        for (auto it = types.rbegin(); it != types.rend(); ++it)
+            if (std::count(types.begin(), types.end(), *it) > std::count(before.begin(), before.end(), *it)) {
+                tellBeaver(QStringLiteral("element_added"), *it);
+                break;
+            }
+    }
+    beaver_->notifyScene(model_->elements());
 }
 
 }  // namespace flowy

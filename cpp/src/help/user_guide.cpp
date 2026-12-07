@@ -71,7 +71,8 @@ QString chapterHtml(const QString &key, const Shortcuts *shortcuts) {
             QString text = QString::fromUtf8(c.html);
             if (text.contains(QLatin1String("{keys}")))
                 text.replace(QLatin1String("{keys}"), shortcutTable(shortcuts));
-            return text.replace(QLatin1String("{app}"), QString::fromUtf8(app_info::APP_NAME));
+            return text.replace(QLatin1String("{app}"), QString::fromUtf8(app_info::APP_NAME))
+                .replace(QLatin1String("{beaver}"), QString::fromUtf8(app_info::MASCOT_NAME));
         }
     return {};
 }

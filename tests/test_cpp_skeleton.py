@@ -17,6 +17,13 @@ def test_theme_data_is_current():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def test_beaver_data_is_current():
+    """The beaver's words and the art golden (cpp/tools/gen_beaver_lines.py) are what app/beaver says and draws."""
+    r = subprocess.run([sys.executable, os.path.join(ROOT, "cpp", "tools", "gen_beaver_lines.py"), "--check"],
+                       capture_output=True, text=True, cwd=ROOT)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 def test_app_info_matches():
     with open(os.path.join(ROOT, "cpp", "src", "app_info.h"), encoding="utf-8") as f:
         text = f.read()

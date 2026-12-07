@@ -265,6 +265,20 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > `dev/startup_check` explains late frames. Help → Developer → Startup check = `--startup-chain 1|2|3` (data folder
 > `startup-check/a|b.json|txt`; runs 1–2 ask nothing, 3 shows `MainWindow::showStartupCheck`). Tests comparing card and
 > processor pictures must force FLOWY_RES_SCALE=1 (dynamic resolution blurs the card's picture now and then).
+> **V2-20a result:** his 10–15 s stutter after a start was **F5 = the VS Code debugger** (cppvsdbg: every new thread / DLL
+> stops the program for a moment); started with `run-flowy2.bat` it is gone ("ordan açınca olmadı"). For anything about
+> smoothness ask him to start with `run-flowy2.bat`, not F5. The startup check's runs are never under the debugger.
+> **V2-21 notes** (the beaver = 1.x app/beaver): `cpp/src/beaver/` — `art` (= art.py pixel for pixel; golden
+> `v221_beaver_art.json` + a compareWith1x part; Python's round = halves to even → `std::nearbyint`; numpy.roll wraps),
+> `lines` (words from `cpp/data/beaver_lines.json`, resource ":/beaver/…", made by `python cpp/tools/gen_beaver_lines.py`
+> from lines.py + faq.py — change a line in Python, run it, commit both; tests/test_cpp_skeleton.py checks), `bubble`,
+> `beaver` (Beaver: states as 1.x `_s_*`, `advance(dt)` one step; QTimer 33 / 120 ms; qApp event filter: press → drag
+> after 6 px, dialog keys; `drop(center)` for tests). Pulses: his line = `plot::drawnStreamlines` (the lines drawn now),
+> the phase = the plot's pulse pieces (`PulseLines::phase`, `pulseClock`, `pulseSecondsPerPeriod`). PlotWidget got
+> `dataAt`; MainWindow `header()`, `beaver()`, `setBeaverShown`, `startBeaverSession` (main.cpp, not in check runs),
+> `tellBeaver` / `beaverScene` (remarks). He waits behind the `LoadingCurtain` (objectName; never raised over it). The
+> menu hides the tour item until V2-22 (`TOUR_READY`). A scratch demo on Xvfb that steps him by hand must stop his
+> QTimer first (else his clock runs twice).
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

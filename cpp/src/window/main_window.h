@@ -64,6 +64,9 @@ class SceneModel;
 namespace dev {
 class Benchmark;
 }
+namespace beaver {
+class Beaver;
+}
 
 // what a reopened window takes over (View → Frame rate needs a new window: see window_host)
 struct WindowState {
@@ -93,6 +96,10 @@ public:
     const Theme &theme() const { return *theme_; }
     plot::PlotWidget *plot() const;
     PlotCard *card() const { return card_; }
+    HeaderBar *header() const { return header_; }
+    beaver::Beaver *beaver() const { return beaver_; }   // the mascot (V2-21)
+    void setBeaverShown(bool on);                  // View → Beaver (remembered)
+    void startBeaverSession();                     // (main.cpp, the window ready) counts the start; he says hello
     SettingsPanel *settingsPanel() const { return settings_; }
     ElementsPanel *elementsPanel() const { return elements_; }
     SurfacePanel *surfacePanel() const { return surfacePanel_; }
@@ -289,6 +296,13 @@ private:
     static QString droppedScene(const QMimeData *mime);
     plot::Rect shownView_;                     // (the view range the panel and the title block show)
     dev::Benchmark *bench_ = nullptr;
+    beaver::Beaver *beaver_ = nullptr;
+    QAction *beaverShown_ = nullptr, *faqAct_ = nullptr;
+    std::vector<QString> typesBefore_;             // the element types before the last change (the beaver's remarks)
+    bool hadErrors_ = false;
+    void tellBeaver(const QString &event, const QVariant &value = {});
+    void beaverScene();
+    void beaverOn();                               // (his menu / questions asked for: switch him on if he was off)
 };
 
 }  // namespace flowy

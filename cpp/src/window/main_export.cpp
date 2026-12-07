@@ -83,6 +83,7 @@ bool MainWindow::exportFigure() {
     }
     saveOptions("figure", dlg.json(), path);
     flash(QStringLiteral("Figure saved: %1").arg(QFileInfo(path).fileName()));
+    tellBeaver(QStringLiteral("exported"), QStringLiteral("figure"));
     return true;
 }
 
@@ -124,6 +125,7 @@ bool MainWindow::exportAnimation() {
     }
     saveOptions("animation", dlg.json(), path);
     flash(QStringLiteral("Animation saved: %1").arg(QFileInfo(path).fileName()));
+    tellBeaver(QStringLiteral("exported"), QStringLiteral("animation"));
     return true;
 }
 
@@ -160,6 +162,7 @@ bool MainWindow::exportData() {
     QApplication::restoreOverrideCursor();
     saveOptions("data", dlg.json(), path);
     flash(QStringLiteral("Saved ") + fileNames(written));
+    tellBeaver(QStringLiteral("exported"), QStringLiteral("data"));
     return true;
 }
 

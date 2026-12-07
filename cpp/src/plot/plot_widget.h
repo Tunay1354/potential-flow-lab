@@ -94,6 +94,7 @@ public:
     void paintPlotContent(QPainter &p);        // the QPainter layers of the plot area (no axes)
     void paintLegends(QPainter &p) { drawLegend(p); }   // the legends' cards (top left / right; tests, pictures)
     QPointF widgetPoint(physics::cplx z) const { return toWidget(z); }
+    physics::cplx dataAt(QPointF widgetPos) const;   // the data point at a widget position (its inverse)
     std::optional<QPointF> cursorData() const; // the mouse's position in data coordinates (over the data area)
 
     const GpuInfo &gpuInfo() const { return gpu_; }
@@ -228,6 +229,7 @@ public:
     bool pulsesPending() const { return pulseJob_ || pulsesWanted(); }   // (tests) lines being worked out
     double pulsePeriod() const { return pulsePeriod_; }
     double pulseClock() const { return pulseClock_; }            // the pulses' time, in periods
+    double pulseSecondsPerPeriod() const;      // real seconds between two pulses at the speed slider (0: none)
     double animTop() const { return animTop_; }                  // the speed of the legend's top band
     static double speedFactor(int slider);     // 1 … 10 → × 0.25 … × 5.7 (5: × 1)
     static double trailSeconds(int slider);    // 0 … 10 → how long a trail takes to fade (0: dots only)

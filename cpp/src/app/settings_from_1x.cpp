@@ -8,7 +8,8 @@ namespace flowy::settings {
 
 namespace {
 const char *const GROUPS[] = {"shortcuts", "export"};
-const char *const KEYS[] = {"recent_files", "last_folder", "surface/rho", "plot/live_drag"};
+// (the beaver: only whether he was switched off — 2.0 greets and offers its tour as a new program)
+const char *const KEYS[] = {"recent_files", "last_folder", "surface/rho", "plot/live_drag", "beaver/enabled"};
 const char *const ONE_X_NAME = "Flowy";          // 1.x: QSettings(ORGANIZATION, app_info.APP_NAME)
 }  // namespace
 
