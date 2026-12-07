@@ -405,6 +405,8 @@ void PlotWidget::paintGL() {
         beforeFrame_();
     if (!theme_)
         return;
+    if (warm_)
+        warmStep();                            // (V2-20: what the warm-up draws in this frame)
     prepareFrame();
     stepAnimation(animated() ? animDt() : 0.0);   // (V2-17: the particles move, the pulses' time goes on)
     {
@@ -424,10 +426,12 @@ void PlotWidget::paintGL() {
             captureStreams();                  // (Help → Save a GPU report: gpu_report.cpp)
         drawAnimation();                       // (over the streamlines, under the symbols)
         p.endNativePainting();
+        if (!cardDraws())
+            drawOnCpu(p);                      // (the processor: the same layers, under the symbols)
         paintOverlay(p);
-        if (!gpu_.ok)
-            drawOnCpu(p);
         drawLegend(p);
+        if (warm_)
+            coverWarmUp(p);                    // (V2-20: the warm-up's scene is never shown)
     }
     meter_.add(t0, now());
 }
@@ -476,7 +480,7 @@ void PlotWidget::paintPlotContent(QPainter &p) {
 }
 
 void PlotWidget::drawGrid() {
-    if (!gpu_.ok)
+    if (!cardDraws())
         return;
     const qreal dpr = devicePixelRatioF();
     int vx, vy, vw, vh;
@@ -601,12 +605,14 @@ std::vector<Rgb> themeStops(const Theme &theme, const char *key) {   // "map_spe
 
 void PlotWidget::refreshBands() {
     bands_ = {};
+    ++bandsGeneration_;
     if (map_ == MapKind::None || !theme_)
         return;
     const std::vector<Rgb> speed = themeStops(*theme_, "map_speed"), cp = themeStops(*theme_, "map_cp");
     if (speed.size() < 2 || cp.size() != 3)
         return;
     bands_ = plot::mapBands(map_, elements_, images_, view_, speed, {cp[0], cp[1], cp[2]}, cpRef_);
+    ++bandsGeneration_;
 }
 
 void PlotWidget::setEquipotentialsShown(bool on) {
@@ -621,7 +627,7 @@ void PlotWidget::setMap(MapKind kind) {
 }
 
 void PlotWidget::drawStreamlines() {
-    if (!gpu_.ok)
+    if (!cardDraws())
         return;
     int vx, vy, vw, vh;
     if (!dataViewport(vx, vy, vw, vh))
@@ -927,30 +933,74 @@ void PlotWidget::leaveEvent(QEvent *e) {
 }
 
 void PlotWidget::drawOnCpu(QPainter &p) {
-    // (V2-07: the shader's C++ twin, in threads. The grid needs OpenGL; the full fallback comes with V2-20.)
+    // the processor draws (V2-20): the grid, the per-pixel layers (the shader's C++ twin, in threads; kept while
+    // nothing they are made of changes) and the animation — what the graphics card draws, slower
+    if (showGrid_)
+        drawGridOnCpu(p);
     drawFieldOnCpu(p, devicePixelRatioF());
     drawAnimationOnCpu(p, devicePixelRatioF());
-    p.setPen(theme_->color("danger"));
-    p.drawText(data_.adjusted(8, 8, -8, -8), Qt::AlignBottom | Qt::AlignLeft | Qt::TextWordWrap,
-               QStringLiteral("No OpenGL 3.3 here: the lines are drawn by the processor (slower), no grid. ")
-                   + gpu_.error);
+}
+
+bool PlotWidget::CpuFieldKey::operator==(const CpuFieldKey &o) const {
+    return x0 == o.x0 && x1 == o.x1 && y0 == o.y0 && y1 == o.y1 && w == o.w && h == o.h && dpr == o.dpr &&
+           scene == o.scene && bands == o.bands && st.density == o.st.density && st.lineWidth == o.st.lineWidth &&
+           st.arrows == o.st.arrows && st.arrowDensity == o.st.arrowDensity && layers.streamlines == o.layers.streamlines &&
+           layers.equipotentials == o.layers.equipotentials && layers.map == o.layers.map && theme == o.theme &&
+           alpha == o.alpha;
 }
 
 void PlotWidget::drawFieldOnCpu(QPainter &p, double dpr) {
     const int W = int(std::lround(data_.width() * dpr)), H = int(std::lround(data_.height() * dpr));
-    const FieldFrame f = prepareField(elements_, images_, view_, shownStreamSettings(), fieldLayers(), bands_);
-    if (!f.any() || W <= 0 || H <= 0)
+    if (W <= 0 || H <= 0)
         return;
-    const std::vector<float> rgba = renderField(f, fieldStyle(), W, H, float(data_.width()), float(data_.height()),
-                                                float(dpr));
-    QImage img(W, H, QImage::Format_RGBA8888_Premultiplied);
-    for (int row = 0; row < H; ++row) {
-        uchar *line = img.scanLine(H - 1 - row);
-        for (int x = 0; x < W * 4; ++x)
-            line[x] = uchar(std::clamp(int(std::lround(rgba[size_t(row) * W * 4 + size_t(x)] * 255.0f)), 0, 255));
+    const FieldStyle style = fieldStyle();
+    CpuFieldKey key;
+    const Rect shown = view_.shown();
+    key.x0 = shown.x0;
+    key.x1 = shown.x1;
+    key.y0 = shown.y0;
+    key.y1 = shown.y1;
+    key.w = data_.width();
+    key.h = data_.height();
+    key.dpr = dpr;
+    key.scene = quint64(sceneGeneration_);
+    key.bands = bandsGeneration_;
+    key.st = shownStreamSettings();
+    key.layers = fieldLayers();
+    key.theme = theme_;
+    key.alpha = style.streamlineAlpha;
+    if (cpuField_.isNull() || !(key == cpuFieldKey_)) {
+        cpuFieldKey_ = key;
+        cpuField_ = QImage();
+        const FieldFrame f = prepareField(elements_, images_, view_, key.st, key.layers, bands_);
+        if (f.any()) {
+            const std::vector<float> rgba = renderField(f, style, W, H, float(data_.width()), float(data_.height()),
+                                                        float(dpr));
+            QImage img(W, H, QImage::Format_RGBA8888_Premultiplied);
+            for (int row = 0; row < H; ++row) {
+                uchar *line = img.scanLine(H - 1 - row);
+                const float *src = &rgba[size_t(row) * size_t(W) * 4];
+                for (int x = 0; x < W * 4; ++x)
+                    line[x] = uchar(std::clamp(int(std::lround(src[x] * 255.0f)), 0, 255));
+            }
+            img.setDevicePixelRatio(dpr);
+            cpuField_ = img;
+        } else {
+            cpuField_ = QImage(1, 1, QImage::Format_RGBA8888_Premultiplied);   // (nothing to draw: remembered too)
+            cpuField_.fill(Qt::transparent);
+        }
     }
-    img.setDevicePixelRatio(dpr);
-    p.drawImage(data_.topLeft(), img);
+    if (cpuField_.width() > 1)
+        p.drawImage(data_.topLeft(), cpuField_);
+}
+
+void PlotWidget::setDrawOnCard(bool on) {
+    if (on == onCard_)
+        return;
+    onCard_ = on;
+    cpuField_ = QImage();
+    animClear_ = true;                           // (the trails start again in the other picture)
+    update();
 }
 
 void PlotWidget::drawGridOnCpu(QPainter &p) {
@@ -959,7 +1009,7 @@ void PlotWidget::drawGridOnCpu(QPainter &p) {
     const QColor c = theme_->color("plot_axis");
     p.save();
     p.setClipRect(data_);
-    p.setRenderHint(QPainter::Antialiasing, false);
+    p.setRenderHint(QPainter::Antialiasing, true);    // (as the shader: a line between two pixels shares them)
     for (int level = 0; level < 2; ++level)
         for (int axis = 0; axis < 2; ++axis) {
             const GridAxis &a = g[size_t(level)][size_t(axis)];

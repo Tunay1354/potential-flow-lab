@@ -8,6 +8,8 @@
 //         [--view x0,x1,y0,y1] [--density D]          (checks)
 //         [--layers streamlines,arrows,phi,speed|cp,stagnation,dividing,bodies,surface]   the plot's layers for this run (checks)
 //         [--animate particles|pulses]                the animation runs from the start (checks)
+//         [--startup-check FILE [--no-warmup]]        V2-20: right after the start vs 25 s later (frame times, JSON),
+//                                                     then quit; --no-warmup: start as before V2-20 (for comparing)
 //         [--selftest]                                every result against 1.x's golden data, printed; exit code
 //         [--verify DIR [--no-figures]]               the verification report into DIR (HTML / MD / CSV + figures);
 //                                                     exit code 0 = every check OK (Help → Write the verification report)
@@ -17,7 +19,11 @@
 //         [--width PX] [--height PX] [--scale 1…4] [--background white|paper|transparent] [--dark] [--vref V]
 //         [--grid N] [--separator ,|;|tab]          exit code 0 done, 2 wrong arguments / a file not read or written
 #include "app/errors.h"
+#include "app/gpu_mode.h"
+#include "app/hardware.h"
+#include "app/loading_screen.h"
 #include "app/settings_from_1x.h"
+#include "dev/startup_check.h"
 #include "app_info.h"
 #include "dev/compare_1x.h"
 #include "export/cli_export.h"
@@ -32,6 +38,11 @@
 #include "window/panels.h"
 
 #include <QCheckBox>
+#include <QFile>
+#include <QJsonDocument>
+#include <QPointer>
+#include <QProcess>
+#include <QSurfaceFormat>
 #include <QCommandLineParser>
 #include <QPixmap>
 #include <QRegularExpression>
@@ -88,6 +99,13 @@ int main(int argc, char **argv) {
                                     QStringLiteral("save a GPU report of the view into DIR, quit (exit code 0: the card "
                                                    "draws as the CPU, 1: it differs, 2: no report)"),
                                     QStringLiteral("dir"));
+    QCommandLineOption startupCheckOpt(QStringLiteral("startup-check"),
+                                       QStringLiteral("right after the start vs 25 s later: frame times to FILE (JSON), "
+                                                      "then quit"),
+                                       QStringLiteral("file"));
+    QCommandLineOption noWarmupOpt(QStringLiteral("no-warmup"),
+                                   QStringLiteral("start as before V2-20: no warm-up, the 1.x comparison at once "
+                                                  "(comparisons)"));
     QCommandLineOption animateOpt(QStringLiteral("animate"),
                                   QStringLiteral("the animation from the start: particles or pulses (checks)"),
                                   QStringLiteral("mode"));
@@ -136,7 +154,7 @@ int main(int argc, char **argv) {
     args.addOptions({themeOpt, fpsOpt, shotOpt, afterOpt, benchOpt, secondsOpt, quitOpt, viewOpt, meterOpt, gpuCheckOpt,
                      gpuReportOpt, densityOpt, layersOpt, selftestOpt, verifyOpt, noFiguresOpt, gpuPanelOpt,
                      animateOpt, figureOpt, dataOpt, tablesOpt, widthOpt, heightOpt, scaleOpt, backgroundOpt, darkOpt,
-                     vrefOpt, gridOpt, separatorOpt});
+                     vrefOpt, gridOpt, separatorOpt, startupCheckOpt, noWarmupOpt});
     args.addPositionalArgument(QStringLiteral("scene"), QStringLiteral("a .pflow scene to open"),
                                QStringLiteral("[scene.pflow]"));
     args.process(app);
@@ -206,6 +224,11 @@ int main(int argc, char **argv) {
         });
     }
 
+    const bool checkRun = args.isSet(shotOpt) || args.isSet(gpuCheckOpt) || args.isSet(gpuReportOpt) ||
+                          (args.isSet(benchOpt) && args.isSet(quitOpt));
+    const bool noWarmup = args.isSet(noWarmupOpt);
+    if (noWarmup)
+        qputenv("FLOWY_COMPARE_AT_START", "1");   // (as before V2-20: the 1.x comparison at once)
     bool unlimited = flowy::WindowHost::savedUnlimited();
     if (args.isSet(fpsOpt))
         unlimited = args.value(fpsOpt).compare(QStringLiteral("unlimited"), Qt::CaseInsensitive) == 0;
@@ -224,13 +247,66 @@ int main(int argc, char **argv) {
         ~LogEnd() { flowy::errors::shutdownLogging(); }   // (a normal end: no crash to report next time)
     } logEnd;
 
+    // ---- V2-20: the loading screen, this computer, who draws
+    QPointer<flowy::LoadingScreen> splash;
+    if (!checkRun && !qEnvironmentVariableIsSet("FLOWY_NO_SPLASH")) {
+        splash = new flowy::LoadingScreen(flowy::Theme::light(), false);
+        splash->show();
+        splash->setStep(QStringLiteral("Loading the program…"), 0.05);
+    }
+    auto step = [&splash](const QString &text, double fraction) {
+        if (splash)
+            splash->setStep(text, fraction);
+    };
+    step(QStringLiteral("Looking at this computer…"), 0.12);
+    flowy::gpu::Startup &start = flowy::gpu::startup();
+    start.facts = flowy::hardware::detect();
+    start.known = true;
+    for (const QString &line : flowy::hardware::summaryLines(start.facts)) {
+        flowy::errors::info(QStringLiteral("computer: ") + line);
+        if (splash)
+            splash->addLine(line);
+    }
+    if (!start.facts.gl.ok) {
+        // no OpenGL 3.3: the plot asks for any OpenGL (Qt's painter needs 2.0) and the processor draws
+        QSurfaceFormat any;
+        any.setSwapInterval(unlimited ? 0 : 1);
+        QSurfaceFormat::setDefaultFormat(any);
+        const flowy::hardware::OpenGl plain = flowy::hardware::probeOpenGl();
+        flowy::errors::warning(QStringLiteral("no OpenGL 3.3 (%1); OpenGL without it: %2")
+                                   .arg(start.facts.gl.error, plain.major ? plain.renderer : plain.error));
+#ifdef Q_OS_WIN
+        if (plain.major == 0 && qEnvironmentVariableIsEmpty("FLOWY_SOFTWARE_GL")) {
+            // no OpenGL at all: once more with Qt's own software OpenGL (opengl32sw.dll, packed in V2-25)
+            QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+            env.insert(QStringLiteral("QT_OPENGL"), QStringLiteral("software"));
+            env.insert(QStringLiteral("FLOWY_SOFTWARE_GL"), QStringLiteral("1"));
+            QProcess child;
+            child.setProcessEnvironment(env);
+            child.setProgram(QCoreApplication::applicationFilePath());
+            child.setArguments(QCoreApplication::arguments().mid(1));
+            if (child.startDetached()) {
+                flowy::errors::info(QStringLiteral("started again with software OpenGL"));
+                return 0;
+            }
+        }
+#endif
+    }
+    start.crashedBefore = flowy::gpu::guard().crashedBefore();
+    if (start.crashedBefore) {                   // (the processor until the user ticks the box again)
+        flowy::gpu::setOnCardWanted(false);
+        flowy::errors::warning(QStringLiteral("the last run ended while the graphics card was drawing: the processor "
+                                              "draws this time"));
+    }
+    start.onCard = start.facts.gl.ok && flowy::gpu::onCardWanted();
+    const QString prepared = flowy::LoadingScreen::signature(start.facts.gl.renderer, start.facts.gl.version);
+    if (splash)
+        splash->setFirstStart(flowy::LoadingScreen::isFirstStart(prepared));
+    step(QStringLiteral("Opening the window…"), 0.3);
+
     flowy::WindowHost host(args.value(themeOpt));    // (View → Frame rate makes a new window: host.window())
-    const bool checkRun = args.isSet(shotOpt) || args.isSet(gpuCheckOpt) || args.isSet(gpuReportOpt) ||
-                          (args.isSet(benchOpt) && args.isSet(quitOpt));
     if (!args.positionalArguments().isEmpty())
         host.window()->openScene(args.positionalArguments().first());
-    if (!checkRun)                                   // a scene left unsaved by a crash: "Restore it?" (once shown)
-        QTimer::singleShot(0, &app, [&host] { host.window()->offerRecovery(); });
     if (args.isSet(viewOpt)) {
         const QStringList v = args.value(viewOpt).split(QLatin1Char(','));
         if (v.size() == 4)
@@ -303,16 +379,75 @@ int main(int argc, char **argv) {
             app.exit(0);                                    // (not quit(): Qt 6 would close the window first and
                                                              // a preset is an unsaved scene: "Save changes?" would wait)
         });
-    } else {
-        host.window()->showMaximized();
+        return app.exec();
     }
-    if (args.isSet(benchOpt)) {
+    if (checkRun) {                                  // --benchmark FILE --quit: no loading screen, no warm-up
+        host.window()->showMaximized();
         const QString file = args.value(benchOpt);
         const double seconds = args.value(secondsOpt).toDouble();
-        const bool quit = args.isSet(quitOpt);
-        QTimer::singleShot(1500, &app, [&, file, seconds, quit] {   // (the graphics card is up by then)
-            host.window()->runBenchmark(file, seconds > 0 ? seconds : 3.0, quit);
+        QTimer::singleShot(1500, &app, [&, file, seconds] {   // (the graphics card is up by then)
+            host.window()->runBenchmark(file, seconds > 0 ? seconds : 3.0, true);
         });
+        return app.exec();
+    }
+
+    // ---- V2-20: the window behind the loading screen; the plot warms up in it; then the loading screen goes
+    host.window()->showMaximized();
+    if (splash)
+        splash->raise();
+    bool ready = false;
+    auto whenReady = [&] {
+        if (ready)
+            return;
+        ready = true;
+        if (splash)
+            splash->setStep(QStringLiteral("Ready!"), 1.0);
+        flowy::LoadingScreen::markPrepared(prepared);
+        // the next frames on the screen first, then the window is the user's
+        QTimer::singleShot(120, &app, [&] {
+            if (splash)
+                splash->close();
+            flowy::MainWindow *w = host.window();
+            w->raise();
+            w->activateWindow();
+            if (start.crashedBefore)
+                w->noteGpuCrash();
+            w->offerRecovery();                  // a scene left unsaved by a crash: "Restore it?"
+            if (args.isSet(benchOpt)) {
+                const QString file = args.value(benchOpt);
+                const double seconds = args.value(secondsOpt).toDouble();
+                w->runBenchmark(file, seconds > 0 ? seconds : 3.0, false);
+            }
+            if (args.isSet(startupCheckOpt)) {
+                const QString file = args.value(startupCheckOpt);
+                auto *check = new flowy::dev::StartupCheck(w->plot(), [w](const QString &m) { w->setViewMode(m); }, w);
+                QObject::connect(check, &flowy::dev::StartupCheck::finished, &app, [check, file] {
+                    QFile f(file);
+                    const bool saved = f.open(QIODevice::WriteOnly) &&
+                                       f.write(QJsonDocument(check->result()).toJson(QJsonDocument::Indented)) > 0;
+                    std::printf("%s\n%s\n", qPrintable(check->resultText()),
+                                saved ? qPrintable(QStringLiteral("saved: ") + file) : "could not write the file");
+                    std::fflush(stdout);
+                    QCoreApplication::exit(saved ? 0 : 1);
+                });
+                check->start();
+            }
+        });
+    };
+    if (noWarmup) {
+        whenReady();
+    } else {
+        step(QStringLiteral("Preparing the graphics card…"), 0.45);
+        if (splash)
+            splash->creepTo(0.95);
+        flowy::plot::PlotWidget *pw = host.window()->plot();
+        QObject::connect(pw, &flowy::plot::PlotWidget::warmedUp, &app, [&](double ms) {
+            if (splash)
+                splash->addLine(QStringLiteral("Ready to draw in %1 ms").arg(ms, 0, 'f', 0));
+            whenReady();
+        });
+        pw->warmUp();
+        QTimer::singleShot(10000, &app, [&] { whenReady(); });   // (never longer: a window that is not drawn)
     }
     return app.exec();
 }

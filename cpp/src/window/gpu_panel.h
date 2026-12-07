@@ -23,7 +23,8 @@ class GpuPanel : public QFrame {
 public:
     GpuPanel(plot::PlotWidget *plot, QWidget *parent);
     void applyTheme(const Theme &theme);
-    void setCard(const GpuInfo &info);
+    // the card OpenGL runs on and who draws now (onCard false: the processor — note says why)
+    void setCard(const GpuInfo &info, bool onCard, const QString &note = QString());
     void setBuildFacts(const QString &text);      // Program / Screen / Same as 1.x (the old engine room card)
     void setNotchX(int x);                         // where the notch points (panel coordinates)
     void refresh();

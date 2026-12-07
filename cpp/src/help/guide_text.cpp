@@ -226,6 +226,19 @@ and the numbers. <b>Open full report</b> shows everything in the browser; the sa
 bands are computed at every pixel, so the plot follows a pan, a zoom, a drag or an animation at the screen's refresh
 rate. If a frame would take too long (a big window, a slow card, a busy scene) the plot draws at a lower resolution
 for a moment and sharp again when it stops (dynamic resolution). Exports are always sharp.</p>
+<h3>Who draws: the GPU box</h3>
+<p>The <b>GPU</b> box in the header (also View → Draw with the graphics card): ticked, the graphics card draws;
+unticked, the processor draws the same picture — much slower, for a computer whose graphics card makes trouble. The
+change is immediate and remembered. The program decides at the start: without OpenGL 3.3 the processor draws (the box
+cannot be ticked then); if the program closed unexpectedly while the graphics card was drawing, the next start uses
+the processor and says so — tick the box to try the card again.</p>
+<p>A laptop with two graphics cards: the program asks for the strong one itself. <b>Help → Your computer…</b> shows
+what was found (processor, memory, graphics cards, the OpenGL the program got, the screens) and, if Windows still gives
+the program the power-saving card, offers to ask Windows for the strong one (from the next start).</p>
+<h3>Starting</h3>
+<p>The loading screen stays until the plot is ready to run at full speed: behind it the plot draws a few hidden
+frames of every kind (streamlines, bands, both animations, an export), so the graphics driver has prepared everything
+before you pan. The first start after installing or updating takes a few seconds longer.</p>
 <h3>The Graphics card panel</h3>
 <p>The small arrow ▾ beside the <b>GPU</b> box (or View → Panels → Graphics card) opens a panel over the right part
 of the window; the same arrow closes it: which card draws, the frames per second (live), the <b>1 % low</b> and the
@@ -262,7 +275,9 @@ exports.</p>
 <li><b>Panels moved or closed</b>: View → Panels → Reset layout.</li>
 <li><b>Nothing to see</b>: Fit (F) shows all elements; check the tick boxes in the Elements list and the Layers.</li>
 <li><b>Not smooth</b>: F3 shows the frame rate; the ▾ Graphics card panel says which card draws (a laptop should
-use its strong card).</li>
+use its strong card: Help → Your computer…).</li>
+<li><b>The plot looks wrong or the program closes while drawing</b>: untick <b>GPU</b> in the header — the processor
+draws the same picture (slower); updating the graphics driver usually helps.</li>
 </ul>
 )"},
     };

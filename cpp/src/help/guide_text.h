@@ -3,7 +3,7 @@
 // the keyboard shortcuts as they are set now, {app} the program's name.
 //
 // Keep it true to the program: when a feature changes, change its chapter here too. (The beaver's chapter comes back
-// with the beaver, V2-21 / V2-22; "Your computer…" with V2-20.)
+// with the beaver, V2-21 / V2-22.)
 #pragma once
 
 #include <vector>

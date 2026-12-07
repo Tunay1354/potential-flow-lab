@@ -95,14 +95,17 @@ void GpuPanel::applyTheme(const Theme &theme) {
     update();
 }
 
-void GpuPanel::setCard(const GpuInfo &info) {
-    mode_->setText(info.ok ? QStringLiteral("The graphics card draws") : QStringLiteral("The processor draws"));
+void GpuPanel::setCard(const GpuInfo &info, bool onCard, const QString &note) {
+    mode_->setText(onCard && info.ok ? QStringLiteral("The graphics card draws") : QStringLiteral("The processor draws"));
     card_->setText(info.renderer.isEmpty() ? QStringLiteral("unknown graphics card") : info.renderer);
     const QString version = info.version.section(QLatin1Char(' '), 0, 0);
     const int n = plot_->format().samples();
-    detail_->setText(info.ok ? QStringLiteral("OpenGL %1 · %2").arg(version, n > 1 ? QStringLiteral("%1× smoothing").arg(n)
-                                                                                    : QStringLiteral("no smoothing"))
-                             : QStringLiteral("No OpenGL 3.3 here: %1").arg(info.error.left(160)));
+    QString detail = info.ok ? QStringLiteral("OpenGL %1 · %2").arg(version, n > 1 ? QStringLiteral("%1× smoothing").arg(n)
+                                                                                   : QStringLiteral("no smoothing"))
+                             : QStringLiteral("No OpenGL 3.3 here: %1").arg(info.error.left(160));
+    if (!note.isEmpty())
+        detail += QStringLiteral("\n") + note;
+    detail_->setText(detail);
     fit();
 }
 

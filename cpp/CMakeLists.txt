@@ -83,12 +83,14 @@ add_library(flowy_core STATIC
     src/help/user_guide.h src/help/user_guide.cpp
     src/help/verification_dialog.h src/help/verification_dialog.cpp
     src/help/conventions_dialog.h src/help/conventions_dialog.cpp
+    src/help/computer_dialog.h src/help/computer_dialog.cpp
+    src/app/loading_screen.h src/app/loading_screen.cpp
     src/export/data_tables.h src/export/data_tables.cpp
     src/export/figure.h src/export/figure.cpp
     src/export/gif_writer.h src/export/gif_writer.cpp
     src/export/video_writer.h src/export/video_writer.cpp
     src/plot/plot_widget.h src/plot/plot_widget.cpp src/plot/gpu_report.cpp src/plot/plot_editing.cpp src/plot/plot_surface.cpp
-        src/plot/plot_anim.cpp src/plot/plot_export.cpp
+        src/plot/plot_anim.cpp src/plot/plot_export.cpp src/plot/plot_warmup.cpp
     src/window/main_window.h src/window/main_window.cpp
     src/window/plot_card.h src/window/plot_card.cpp
     src/window/panels.h src/window/panels.cpp
@@ -104,15 +106,18 @@ add_library(flowy_core STATIC
     src/app/recovery.h src/app/recovery.cpp
     src/app/recent_files.h src/app/recent_files.cpp
     src/app/settings_from_1x.h src/app/settings_from_1x.cpp
+    src/app/hardware.h src/app/hardware.cpp
+    src/app/gpu_mode.h src/app/gpu_mode.cpp
     src/window/window_host.h src/window/window_host.cpp
     src/dev/compare_1x.h src/dev/compare_1x.cpp
     src/dev/benchmark.h src/dev/benchmark.cpp
+    src/dev/startup_check.h src/dev/startup_check.cpp
 )
 target_include_directories(flowy_core PUBLIC src)
 target_link_libraries(flowy_core PUBLIC flowy_model Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Svg)
 target_compile_definitions(flowy_core PUBLIC FLOWY_BUILD_TYPE="$<IF:$<CONFIG:>,unknown,$<CONFIG>>")
 if(WIN32)
-    target_link_libraries(flowy_core PUBLIC dwmapi)
+    target_link_libraries(flowy_core PUBLIC dwmapi dxgi)
 endif()
 
 # the repository's folder (golden data, presets) for the development program and the tests: written into a header,
@@ -175,4 +180,5 @@ flowy_test(test_surface)
 flowy_test(test_anim)
 flowy_test(test_export)
 flowy_test(test_help)
+flowy_test(test_startup)
 flowy_test(test_gpu NATIVE_ON_WINDOWS)

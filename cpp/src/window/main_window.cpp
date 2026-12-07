@@ -19,6 +19,8 @@
 #include "system_info.h"
 #include "theme/stylesheet.h"
 #include "theme/theme.h"
+#include "app/gpu_mode.h"
+#include "help/computer_dialog.h"
 #include "help/conventions_dialog.h"
 #include "help/user_guide.h"
 #include "help/verification_dialog.h"
@@ -115,11 +117,16 @@ CompareState &compareState() {
     static CompareState s;
     return s;
 }
-QString compareLineNow() {
+// V2-20: started only when asked (the ▾ panel or About opened; FLOWY_COMPARE_AT_START: at once, as before V2-20 — the
+// startup check's "as before") — it keeps every core busy for seconds, which made the first seconds after a start
+// stutter
+QString compareLineNow(bool start) {
     CompareState &s = compareState();
     std::lock_guard<std::mutex> g(s.m);
     if (qEnvironmentVariableIsSet("FLOWY_NO_1X_COMPARE"))
         return QStringLiteral("not compared in this run");
+    if (!s.started && !start && !qEnvironmentVariableIsSet("FLOWY_COMPARE_AT_START"))
+        return QStringLiteral("not compared yet (it starts when this panel opens)");
     if (!s.started) {
         s.started = true;
         QThreadPool::globalInstance()->start([] {
@@ -255,7 +262,7 @@ MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(
     connect(liveTimer_, &QTimer::timeout, this, &MainWindow::refreshLive);
     liveTimer_->start();
 
-    compareLine_ = compareLineNow();                       // (in the background; refreshLive takes the result)
+    compareLine_ = compareLineNow(false);                  // (when asked, in the background; refreshLive takes it)
     applyTheme(Theme::byName(themeName));
     sceneChanged();
     updateEditActions();
@@ -596,9 +603,10 @@ void MainWindow::buildMenus() {
         themeGroup_->addAction(a);
         connect(a, &QAction::triggered, this, [this, a] { applyTheme(Theme::byName(a->data().toString())); });
     }
-    QAction *gpu = disabledAction(view, QStringLiteral("Draw with the graphics card (GPU)"), "V2-20");
-    gpu->setCheckable(true);
-    gpu->setChecked(true);
+    gpuAct_ = view->addAction(QStringLiteral("Draw with the graphics card (GPU)"));
+    gpuAct_->setCheckable(true);
+    gpuAct_->setToolTip(QStringLiteral("The graphics card draws the plot; off: the processor draws it (slower)"));
+    connect(gpuAct_, &QAction::triggered, this, [this](bool on) { setDrawOnCard(on); });
     hudAction_ = view->addAction(QStringLiteral("Frame rate meter"));
     hudAction_->setShortcut(QKeySequence(QStringLiteral("F3")));
     hudAction_->setCheckable(true);
@@ -678,7 +686,7 @@ void MainWindow::buildMenus() {
     help->addSeparator();
     connect(help->addAction(QStringLiteral("Open log folder")), &QAction::triggered, this,
             [] { errors::openLogFolder(); });
-    disabledAction(help, QStringLiteral("Your computer…"), "V2-20");
+    connect(help->addAction(QStringLiteral("Your computer…")), &QAction::triggered, this, &MainWindow::showComputer);
 
     // (while 2.0 is built: the developer's tools)
     QMenu *devMenu = help->addMenu(QStringLiteral("Developer (2.0)"));
@@ -999,11 +1007,14 @@ void MainWindow::connectPanels() {
     st.arrowDensity = settings_->sliderValue(QStringLiteral("arrow_density"));
     st.arrows = settings_->arrows()->isChecked();
     plot()->setStreamSettings(st);
-    // the GPU box: drawn by the graphics card always (switching to the processor: V2-20)
+    // the GPU box (V2-20): who draws — the start's decision (no start: the card if it can); the user's change is
+    // immediate and remembered
     QCheckBox *gpu = header_->plank()->gpu();
-    gpu->setChecked(true);
-    gpu->setEnabled(false);
-    gpu->setToolTip(QStringLiteral("2.0 always draws with the graphics card (switching to the processor: V2-20)"));
+    gpu->setToolTip(QStringLiteral("Draw with the graphics card (unticked: the processor draws, slower)"));
+    connect(gpu, &QCheckBox::clicked, this, [this](bool on) { setDrawOnCard(on); });
+    const gpu::Startup &start = gpu::startup();
+    plot()->setDrawOnCard(start.known ? start.onCard : gpu::onCardWanted());
+    updateGpuControls();
     connect(header_->plank()->gpuMore(), &QToolButton::toggled, this, &MainWindow::setGpuPanelShown);
 }
 
@@ -1533,6 +1544,8 @@ void MainWindow::setGpuPanelShown(bool on) {
     if (more->isChecked() != on)
         more->setChecked(on);
     if (on) {
+        compareWanted_ = true;
+        compareLine_ = compareLineNow(true);
         gpuPanel_->setBuildFacts(infoText());
         placeGpuPanel();
         gpuPanel_->show();
@@ -1711,6 +1724,8 @@ void MainWindow::showConventions() {
 }
 
 void MainWindow::showAbout() {
+    compareWanted_ = true;
+    compareLine_ = compareLineNow(true);
     const QString app = QString::fromUtf8(app_info::APP_NAME);
     QMessageBox box(this);
     box.setWindowTitle(QStringLiteral("About %1").arg(app));
@@ -1725,6 +1740,76 @@ void MainWindow::showAbout() {
                                     infoText().toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"))));
     box.addButton(QMessageBox::Ok);
     questions.modal(box);
+}
+
+// ------------------------------------------------------------------------------------------------ GPU (V2-20)
+void MainWindow::setDrawOnCard(bool on) {
+    // the GPU box / View → Draw with the graphics card: at once, remembered for the next start
+    const GpuInfo &info = plot()->gpuInfo();
+    if (on && plot()->isValid() && !info.ok)
+        on = false;                               // (no OpenGL 3.3: the box stays off)
+    plot()->setDrawOnCard(on);
+    gpu::setOnCardWanted(on);
+    updateGpuControls();
+    flash(on ? QStringLiteral("The graphics card draws the plot.")
+             : QStringLiteral("The processor draws the plot (slower; tick GPU in the header to go back)."));
+}
+
+QString MainWindow::drawingText() const {
+    const plot::PlotWidget *p = plot();
+    const GpuInfo &info = p->gpuInfo();
+    if (p->cardDraws())
+        return QStringLiteral("The graphics card draws the plot.");
+    if (p->isValid() && !info.ok)
+        return QStringLiteral("The processor draws the plot: no OpenGL 3.3 here.");
+    if (gpu::startup().crashedBefore && !gpu::onCardWanted())
+        return QStringLiteral("The processor draws the plot: the last run ended while the graphics card was drawing.");
+    return QStringLiteral("The processor draws the plot (the GPU box in the header is off).");
+}
+
+void MainWindow::updateGpuControls() {
+    // the box, the View menu's switch, the ▾ panel and the crash lock follow who draws now
+    const plot::PlotWidget *p = plot();
+    const GpuInfo &info = p->gpuInfo();
+    const bool possible = !p->isValid() || info.ok;          // (before the first frame: not known yet)
+    QCheckBox *box = header_->plank()->gpu();
+    const QSignalBlocker b1(box), b2(gpuAct_);
+    box->setChecked(p->drawOnCard() && possible);
+    box->setEnabled(possible);
+    gpuAct_->setChecked(p->drawOnCard() && possible);
+    gpuAct_->setEnabled(possible);
+    if (!possible)
+        box->setToolTip(QStringLiteral("No OpenGL 3.3 here: the processor draws the plot (%1)").arg(info.error.left(120)));
+    if (p->isValid()) {
+        gpuPanel_->setCard(info, p->cardDraws(), p->cardDraws() ? QString() : drawingText());
+        if (p->cardDraws())
+            gpu::guard().hold();                  // (a crash while the card draws: the next start on the processor)
+        else
+            gpu::guard().release();
+    }
+}
+
+void MainWindow::showComputer() {
+    gpu::Startup &start = gpu::startup();
+    if (!start.known) {                           // (no start ran: find it now)
+        start.facts = hardware::detect();
+        start.known = true;
+        start.onCard = plot()->drawOnCard();
+    }
+    help::ComputerDialog dlg(start.facts, drawingText(), this);
+    connect(&dlg, &help::ComputerDialog::factsChanged, this,
+            [](const hardware::Facts &f) { gpu::startup().facts = f; });
+    questions.modal(dlg);
+}
+
+void MainWindow::noteGpuCrash() {
+    // the start found that the last run ended while the graphics card was drawing (main.cpp)
+    questions.notify(false, QStringLiteral("Drawing with the processor"),
+                     QStringLiteral("%1 closed unexpectedly last time while the graphics card was drawing (a graphics "
+                                    "driver problem?). This time the processor draws the plot — slower, but safe.\n\n"
+                                    "Tick GPU in the header to draw with the graphics card again (updating the "
+                                    "graphics driver may help).")
+                         .arg(QString::fromUtf8(app_info::APP_NAME)));
 }
 
 QString MainWindow::infoText() const {
@@ -1746,7 +1831,7 @@ QString MainWindow::infoText() const {
 void MainWindow::onGpuReady(const GpuInfo &info) {
     gpuLine_ = info.ok ? QStringLiteral("%1 — OpenGL %2").arg(info.renderer, info.version)
                        : QStringLiteral("NO OpenGL 3.3: %1 (%2)").arg(info.renderer, info.error.left(120));
-    gpuPanel_->setCard(info);
+    updateGpuControls();
     gpuPanel_->setBuildFacts(infoText());
     static bool logged = false;                   // (once per run: a rebuilt window has the same card)
     if (!logged) {
@@ -1775,7 +1860,7 @@ void MainWindow::refreshLive() {
     const int n = int(els.size());
     card_->titleBlock()->set(QStringLiteral("elements"),
                              QStringLiteral("%1  ·  ⊗ %2").arg(n).arg(plot()->features().points.size()));
-    if (const QString line = compareLineNow(); line != compareLine_) {
+    if (const QString line = compareLineNow(compareWanted_); line != compareLine_) {
         compareLine_ = line;
         gpuPanel_->setBuildFacts(infoText());
     }

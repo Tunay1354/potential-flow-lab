@@ -244,6 +244,19 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > Settings: 2.0's own (`app_info::SETTINGS_NAME`; "Flowy 2" at V2-25) + `app/settings_from_1x` (`copyFrom1xOnce` in
 > main.cpp: shortcuts/*, export/*, recent_files, last_folder, surface/rho, plot/live_drag; never when FLOWY_SETTINGS_NAME
 > is set; key `settings/copied_from_1x`).
+> **V2-20 notes** (start and GPU): main.cpp = loading screen (`app/loading_screen`, not for check runs / FLOWY_NO_SPLASH) →
+> `hardware::detect()` (`app/hardware`: OpenGL probe in an offscreen context with the plot's format, DXGI adapters on
+> Windows, cpu, memory, screens; `strongerThanOpenGl` by vendor) → `gpu::startup()` decision (`app/gpu_mode`: onCard =
+> gl.ok && `gpu/on_card` && no stale `SessionGuard` lock; a stale lock sets gpu/on_card false + `noteGpuCrash`) → window
+> shown behind the splash → `PlotWidget::warmUp()` (`plot/plot_warmup.cpp`: frames with its own scene in the window's own
+> context, `coverWarmUp` paints the empty plot over them, state restored exactly; the export picture step runs OUTSIDE
+> paintGL — fieldPicture does makeCurrent/doneCurrent) → `warmedUp` → splash closes → recovery / crash note / benchmark /
+> `--startup-check` (`dev/startup_check`). The processor draws when `!cardDraws()` (= !gpu_.ok || !onCard_): paintGL does
+> `drawOnCpu` (grid AA like the shader, field cached by `CpuFieldKey`, animation) BEFORE the overlay. MainWindow:
+> `setDrawOnCard` (box + View action + `gpu/on_card`), `updateGpuControls` (also holds / releases the guard),
+> `showComputer`. The "Same as 1.x" comparison starts only when asked (`compareWanted_`; it made the first seconds
+> stutter); `FLOWY_COMPARE_AT_START` / `--no-warmup` = as before V2-20. A test that kills Flowy leaves a stale GPU lock:
+> the next run (same settings name) starts on the processor with a modal note.
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

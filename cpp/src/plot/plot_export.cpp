@@ -52,7 +52,7 @@ QImage PlotWidget::fieldPicture(double scale) {
     if (!f.any())
         return img;
     bool done = false;
-    if (exportOnCard_ && gpu_.ok && context() && isValid()) {
+    if (exportOnCard_ && cardDraws() && context() && isValid()) {
         // the card, in the window's own context (as the screen): fast at 4× of a big window
         makeCurrent();
         QOpenGLExtraFunctions *gl = context()->extraFunctions();
@@ -206,7 +206,7 @@ void PlotWidget::beginExportAnimation(int w, int h) {
         // paused: the screen's trails as they are (moving the particles would lose the paused moment; 1.x)
         AnimPicture screen;
         bool have = false;
-        if (animGl_ && gpu_.ok && context()) {
+        if (animGl_ && cardDraws() && context()) {
             makeCurrent();
             have = animGl_->read(AnimRenderer::Kind::Trails, screen);
             doneCurrent();

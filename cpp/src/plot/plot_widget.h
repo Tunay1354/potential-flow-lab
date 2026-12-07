@@ -97,6 +97,17 @@ public:
     std::optional<QPointF> cursorData() const; // the mouse's position in data coordinates (over the data area)
 
     const GpuInfo &gpuInfo() const { return gpu_; }
+    // who draws (V2-20): the graphics card (default) or the processor (the shader's C++ twin, in threads): the GPU box
+    // unticked, or no OpenGL 3.3. Immediate, no restart.
+    void setDrawOnCard(bool on);
+    bool drawOnCard() const { return onCard_; }
+    bool cardDraws() const { return gpu_.ok && onCard_; }
+    // the warm-up (V2-20): a few frames of every kind of drawing (streamlines, arrows, φ, the maps, both animations,
+    // an export picture) with a small scene of its own, in this window's own OpenGL context — the driver's first-use
+    // work (compiling, buffers, …) is done before anybody pans. The picture shows the empty plot meanwhile; the
+    // plot's own state comes back exactly. warmedUp(ms) when done (main.cpp keeps the loading screen up till then).
+    void warmUp();
+    bool warmingUp() const { return warm_ != nullptr; }
     FrameMeter &meter() { return meter_; }
     double now() const;                        // seconds on the frame meter's clock
     void setHudVisible(bool on);
@@ -301,6 +312,7 @@ signals:
     void dragStarted();
     void dragFinished();
     void gpuReady(const flowy::GpuInfo &info);
+    void warmedUp(double ms);
     void viewChanged();
     void cursorMoved();
     void zoomLimitReached(bool closer);        // the user's zoom arrived at the inner (true) / outer limit
@@ -382,6 +394,35 @@ private:
     QFont tickFont_, labelFont_;
 
     GpuInfo gpu_;
+    bool onCard_ = true;
+    // the processor's picture of the per-pixel layers, kept while what it is made of stays (V2-20)
+    struct CpuFieldKey {
+        double x0 = 0, x1 = 0, y0 = 0, y1 = 0, w = 0, h = 0, dpr = 0;
+        quint64 scene = 0, bands = 0;
+        StreamSettings st;
+        FieldLayers layers;
+        const Theme *theme = nullptr;
+        float alpha = 1.0f;
+        bool operator==(const CpuFieldKey &o) const;
+    };
+    CpuFieldKey cpuFieldKey_;
+    QImage cpuField_;
+    quint64 bandsGeneration_ = 0;
+    struct WarmUp {                             // (plot_warmup.cpp)
+        QElapsedTimer clock;
+        int step = 0, frames = 0;
+        double stepStart = 0;
+        bool exportQueued = false, exportDone = false;
+        // the plot's own state (put back at the end)
+        physics::Scene elements;
+        bool streamlines = true, phi = false, stagnation = true, continuous = false;
+        MapKind map = MapKind::None;
+        StreamSettings settings;
+        AnimMode mode = AnimMode::Static;
+    };
+    std::unique_ptr<WarmUp> warm_;
+    void warmStep();
+    void coverWarmUp(QPainter &p);
     std::unique_ptr<QOpenGLShaderProgram> grid_;
     std::unique_ptr<StreamRenderer> streams_;
     std::unique_ptr<QOpenGLTimerQuery> timer_;

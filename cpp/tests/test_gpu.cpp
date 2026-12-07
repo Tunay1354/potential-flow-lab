@@ -572,6 +572,88 @@ private slots:
                      differ, sum / pixels);
         QVERIFY(differ <= pixels / 2000 && sum / pixels < 1e-3);
     }
+
+    void warmUpPutsThePlotBack() {
+        // V2-20: the warm-up draws its own scene with every kind of drawing, then the plot is exactly as before
+        if (!ready_)
+            QSKIP("no OpenGL 3.3 here (offscreen test platform)");
+        const physics::Scene scene =
+            model::loadScene(dev::repoDir() + "/presets/2 Bodies/02_rankine_oval.pflow").elements;
+        PlotWidget w;
+        w.applyTheme(Theme::light());
+        w.resize(720, 520);
+        w.setElements(scene);
+        w.setView({-3, 3, -2, 2});
+        w.setStagnationShown(false);
+        StreamSettings st = w.streamSettings();
+        st.density = 1.7;
+        st.arrows = false;
+        w.setStreamSettings(st);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        const int generation = w.sceneGeneration();
+        double ms = -1;
+        connect(&w, &PlotWidget::warmedUp, this, [&ms](double t) { ms = t; });
+        w.warmUp();
+        QVERIFY(w.warmingUp());
+        QVERIFY(QTest::qWaitFor([&] { return ms >= 0; }, 30000));
+        ctx_.makeCurrent(&surface_);
+        std::fprintf(stderr, "test_gpu: warm-up %.0f ms\n", ms);
+        QVERIFY(!w.warmingUp());
+        QCOMPARE(w.elements().size(), scene.size());
+        for (size_t k = 0; k < scene.size(); ++k)
+            QVERIFY(w.elements()[k] == scene[k]);
+        QVERIFY(w.sceneGeneration() > generation);
+        QVERIFY(!w.stagnationShown() && w.streamlinesShown() && !w.equipotentialsShown());
+        QCOMPARE(w.map(), MapKind::None);
+        QCOMPARE(w.streamSettings().density, 1.7);
+        QVERIFY(!w.streamSettings().arrows);
+        QCOMPARE(w.animMode(), PlotWidget::AnimMode::Static);
+        const Rect v = w.view();
+        QVERIFY(std::abs(v.cx()) < 1e-12 && std::abs(v.cy()) < 1e-12);
+    }
+
+    void processorDrawsWhatTheCardDraws() {
+        // V2-20: the GPU box unticked — the same plot by the processor (grid, streamlines, arrows, φ, bands)
+        if (!ready_)
+            QSKIP("no OpenGL 3.3 here (offscreen test platform)");
+        const physics::Scene scene =
+            model::loadScene(dev::repoDir() + "/presets/1 Verification cases (assignment)/08_lifting_cylinder.pflow").elements;
+        PlotWidget w;
+        w.applyTheme(Theme::light());
+        w.resize(720, 520);
+        w.setElements(scene);
+        StreamSettings st = w.streamSettings();
+        st.arrows = true;
+        w.setStreamSettings(st);
+        w.setEquipotentialsShown(true);
+        w.setMap(MapKind::Speed);
+        w.setStagnationShown(false);
+        w.setView({-4, 4, -3, 3});
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(QTest::qWaitFor([&] { return w.isValid() && !w.bandsPending(); }, 10000));
+        QTest::qWait(100);
+        QVERIFY(w.cardDraws());
+        const QImage card = w.grabFramebuffer();
+        w.setDrawOnCard(false);
+        QVERIFY(!w.cardDraws());
+        const QImage cpu = w.grabFramebuffer();
+        w.setDrawOnCard(true);
+        ctx_.makeCurrent(&surface_);
+        QCOMPARE(card.size(), cpu.size());
+        const QRect d = w.dataRect().toRect().adjusted(1, 1, -1, -1);
+        int differ = 0, n = 0;
+        for (int y = d.top(); y < d.bottom(); ++y)
+            for (int x = d.left(); x < d.right(); ++x) {
+                const QColor a = card.pixelColor(x, y), b = cpu.pixelColor(x, y);
+                ++n;
+                differ += std::max({std::abs(a.red() - b.red()), std::abs(a.green() - b.green()),
+                                    std::abs(a.blue() - b.blue())}) > 8 ? 1 : 0;
+            }
+        std::fprintf(stderr, "test_gpu: processor vs card %d of %d pixels differ\n", differ, n);
+        QVERIFY(differ <= n / 200);
+    }
 };
 
 int main(int argc, char **argv) {

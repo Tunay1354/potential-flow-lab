@@ -401,7 +401,7 @@ void PlotWidget::particleSegments(std::vector<float> &out, int w, int h, double 
 
 void PlotWidget::drawAnimation() {
     // (in paintGL's native painting, after the streamlines: the picture over them, under the symbols)
-    if (!animated() || !gpu_.ok)
+    if (!animated() || !cardDraws())
         return;
     int vx, vy, vw, vh;
     if (!dataViewport(vx, vy, vw, vh))

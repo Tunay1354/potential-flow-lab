@@ -134,6 +134,11 @@ public:
     void runVerification();
     void showConventions();
     void showAbout();
+    // ---- who draws (V2-20): the GPU box / View → Draw with the graphics card; Help → Your computer…
+    void setDrawOnCard(bool on);
+    QString drawingText() const;                  // "The graphics card draws the plot." / "The processor … (why)"
+    void showComputer();
+    void noteGpuCrash();                          // (main.cpp: the last run ended while the card drew)
     help::UserGuideDialog *userGuide() const { return guide_; }
     help::VerificationDialog *verificationDialog() const { return verification_; }
     // ---- File → Export (V2-18; 1.x app/window/exporting.py, main_export.cpp): options dialog, where to save, write
@@ -257,6 +262,9 @@ private:
     QTimer *liveTimer_ = nullptr;
     QString gpuLine_;
     QString compareLine_;
+    bool compareWanted_ = false;                  // the 1.x comparison runs only once asked (V2-20)
+    QAction *gpuAct_ = nullptr;
+    void updateGpuControls();
     std::shared_ptr<model::SceneDocument> sceneDoc_;
     QString sceneDocPath_;
     RecentFiles recent_;
