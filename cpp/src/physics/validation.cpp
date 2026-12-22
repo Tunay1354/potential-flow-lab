@@ -128,10 +128,10 @@ std::vector<SceneIssue> checkScene(const Scene &elements) {
 
     // 5) doublet alignment (a warning for every doublet whose axis is not along the flow at the doublet)
     {
-        Scene act;
+        Scene on;
         for (const Element &e : elements)
             if (e.enabled)
-                act.push_back(e);
+                on.push_back(e);
         for (const auto &[i, m] : doubletMisalignment(elements)) {
             const Element &e = elements[size_t(i)];
             const std::string delta = g4(e.v[P::D_DELTA]);
@@ -146,7 +146,7 @@ std::vector<SceneIssue> checkScene(const Scene &elements) {
                        "through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a "
                        "(nearly) closed body set δ = " + g4(m.want) + "°.";
                 const cplx z0 = e.z0();
-                const bool vortexAside = std::any_of(act.begin(), act.end(), [&](const Element &x) {
+                const bool vortexAside = std::any_of(on.begin(), on.end(), [&](const Element &x) {
                     return x.type == ElementType::Vortex && std::abs(x.z0() - z0) > 1e-9 * (1.0 + std::abs(z0));
                 });
                 if (vortexAside)
