@@ -151,15 +151,7 @@ private slots:
                 want += row.toString();
             QCOMPARE(QString::fromStdString(got), want);
         }
-        // the compare with 1.x has it too
-        const dev::Report r = dev::compareWith1x();
-        bool found = false;
-        for (const dev::Comparison &c : r.parts)
-            if (c.what.rfind("The beaver's pixel art", 0) == 0) {
-                found = true;
-                QVERIFY2(c.ok(), c.failures.empty() ? "" : c.failures.front().c_str());
-            }
-        QVERIFY(found);
+        // (Compare with 1.x has it too: test_physics everythingMatches1x)
     }
 
     void framesAreCrispAndCached() {
@@ -283,7 +275,7 @@ private slots:
         Window x;
         x.b->click();                                     // a click on him on his shelf: the menu
         QCOMPARE(x.b->dialog(), QStringLiteral("menu"));
-        QCOMPARE(x.b->menuChoices().size(), 3);           // (the tour comes with V2-22)
+        QCOMPARE(x.b->menuChoices().size(), 4);           // (questions, the tour, a fun fact, nothing)
         QVERIFY(x.b->bubble()->isVisible() && x.b->bubble()->isDialog());
         x.b->choose(0);                                   // Questions & answers
         QCOMPARE(x.b->dialog(), QStringLiteral("faq"));
@@ -309,7 +301,7 @@ private slots:
         QTest::keyClick(&x.w, Qt::Key_P);
         QVERIFY(x.b->dialog().isEmpty());
         x.b->openMenu();
-        x.b->choose(1);                                   // a fun fact
+        x.b->choose(2);                                   // a fun fact
         QVERIFY(x.b->dialog().isEmpty() && x.b->bubble()->text().startsWith(QStringLiteral("Fun fact")));
         // the menu brings him back when he was switched off
         x.w.setBeaverShown(false);
@@ -473,8 +465,7 @@ private slots:
         QVERIFY(knocked);
         QVERIFY(x.b->dataPoint().real() > z0.real());
         QVERIFY(std::abs(x.b->dataPoint().imag() - z0.imag()) < 1e-6);   // along his line
-        QVERIFY(x.runUntil(State::Perch, 40.0));
-        // switching the mode while he is on the plot: into the flow, onto the glass
+        // switching the mode while he is on the plot: into the flow, onto the glass (going home: heldAndCarriedHome)
         x.dropAt(cplx(-1.5, 0.0));
         QCOMPARE(x.b->state(), State::Pulse);
         x.w.setViewMode(QStringLiteral("particles"));

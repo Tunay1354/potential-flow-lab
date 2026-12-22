@@ -99,12 +99,18 @@ public:
     HeaderBar *header() const { return header_; }
     beaver::Beaver *beaver() const { return beaver_; }   // the mascot (V2-21)
     void setBeaverShown(bool on);                  // View → Beaver (remembered)
-    void startBeaverSession();                     // (main.cpp, the window ready) counts the start; he says hello
+    void startBeaverSession();                     // (main.cpp, the window ready) counts the start; a first start:
+                                                   // the beaver offers the tour
+    void forgetFirstStart();                       // Help → Beaver → Next start as a first-time user
     SettingsPanel *settingsPanel() const { return settings_; }
     ElementsPanel *elementsPanel() const { return elements_; }
     SurfacePanel *surfacePanel() const { return surfacePanel_; }
     QDockWidget *surfaceDock() const { return dockSurface_; }
     QDockWidget *settingsDock() const { return dockSettings_; }
+    QDockWidget *elementsDock() const { return dockElements_; }
+    ElementPalette *palette() const { return palette_; }
+    void setMouseMode(const QString &mode);    // select, move, pan (the bar's buttons, View → Mouse mode, V / M / H)
+    QString mouseMode() const;
     void setViewMode(const QString &mode);     // static, particles, pulses (V2-17: the bar's buttons, View menu)
     QString viewMode() const;
     void togglePause();                        // Space: pause / continue the animation
@@ -239,7 +245,6 @@ private:
     std::vector<physics::SceneIssue> previewIssues(const physics::Element &e, std::optional<int> row) const;
     bool runDialog(ElementDialog &dlg);
     void registerShortcuts();
-    void setMouseMode(const QString &mode);
     bool eventFilter(QObject *obj, QEvent *e) override;   // a click elsewhere in the window clears the selection
 
     const Theme *theme_ = nullptr;
@@ -300,7 +305,7 @@ private:
     QAction *beaverShown_ = nullptr, *faqAct_ = nullptr;
     std::vector<QString> typesBefore_;             // the element types before the last change (the beaver's remarks)
     bool hadErrors_ = false;
-    void tellBeaver(const QString &event, const QVariant &value = {});
+    void tellBeaver(const QString &event, const QVariant &value = {}, ElementDialog *dialog = nullptr);
     void beaverScene();
     void beaverOn();                               // (his menu / questions asked for: switch him on if he was off)
 };

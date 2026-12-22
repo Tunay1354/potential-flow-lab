@@ -108,18 +108,6 @@ QString elementKind(const physics::Element &e) {
     return QString::fromLatin1(e.info().key);
 }
 
-QString later(const char *package) {
-    return QStringLiteral("Comes with %1 (Flowy 2.0 is built package by package)").arg(QLatin1String(package));
-}
-
-QAction *disabledAction(QMenu *m, const QString &text, const char *package) {
-    QAction *a = m->addAction(text);
-    a->setEnabled(false);
-    a->setToolTip(later(package));
-    a->setStatusTip(later(package));
-    return a;
-}
-
 // the "Same as 1.x" line: worked out once per run, in the background (it takes seconds); "comparing …" until then.
 // FLOWY_NO_1X_COMPARE: not at all (the tests: test_physics compares).
 struct CompareState {
@@ -289,7 +277,7 @@ MainWindow::MainWindow(const QString &themeName, QWidget *parent) : QMainWindow(
     beaverShown_->setChecked(beaverOn);
     beaver_->setEnabled(beaverOn);
     for (const physics::Element &e : model_->elements())
-        typesBefore_.push_back(elementKind(e));
+        typesBefore_.push_back(QString::fromLatin1(e.info().key));
 }
 
 MainWindow::~MainWindow() {
@@ -470,6 +458,10 @@ void MainWindow::buildPalette() {
         drop_->raise();
         drop_->show();
     });
+    connect(palette_, &ElementPalette::elementDragStarted, this,
+            [this](const QString &key) { tellBeaver(QStringLiteral("palette_drag"), key); });       // (the tour)
+    connect(palette_, &ElementPalette::elementDragFinished, this,
+            [this](const QString &key) { tellBeaver(QStringLiteral("palette_drag_end"), key); });
     connect(palette_, &ElementPalette::dragFinished, this, [this, target](QPoint g) {
         drop_->hide();
         if (target(g) != paletteSide_)
@@ -718,12 +710,20 @@ void MainWindow::buildMenus() {
         beaverOn();
         beaver_->toggleMenu();
     });
-    disabledAction(beaverMenu, QStringLiteral("Show me around (tour)"), "V2-22");
+    QAction *tourAct = beaverMenu->addAction(QStringLiteral("Show me around (tour)"));
+    tourAct->setObjectName(QStringLiteral("help.tour"));
+    connect(tourAct, &QAction::triggered, this, [this] {
+        beaverOn();
+        beaver_->startTour();
+    });
     faqAct_ = beaverMenu->addAction(QStringLiteral("Questions && answers"));
     connect(faqAct_, &QAction::triggered, this, [this] {
         beaverOn();
         beaver_->openFaq();
     });
+    beaverMenu->addSeparator();
+    connect(beaverMenu->addAction(QStringLiteral("Next start as a first-time user")), &QAction::triggered, this,
+            &MainWindow::forgetFirstStart);
     help->addSeparator();
     connect(help->addAction(QStringLiteral("Open log folder")), &QAction::triggered, this,
             [] { errors::openLogFolder(); });
@@ -1000,6 +1000,8 @@ void MainWindow::connectPanels() {
         plot()->setView({x0, x1, y0, y1});
     });
     connect(settings_, &SettingsPanel::settingChanged, this, &MainWindow::applySetting);
+    connect(settings_, &SettingsPanel::settingChanged, this,
+            [this](const QString &key, double) { tellBeaver(QStringLiteral("setting"), key); });   // (the tour)
     connect(settings_, &SettingsPanel::arrowsChanged, this, [this](bool on) {
         plot::StreamSettings st = plot()->streamSettings();
         st.arrows = on;
@@ -1354,6 +1356,8 @@ void MainWindow::addElementDialog(const QString &key, std::optional<physics::cpl
     const ElementView *view = elementView(key);
     if (!view)
         return;
+    if (beaver_ && !beaver_->tourAllowsAdd(key))
+        return;                                   // the tour: only in its own palette step
     physics::Element e = physics::Element::make(view->type);
     const physics::TypeInfo &info = e.info();
     if (info.posX >= 0 && at) {
@@ -1366,25 +1370,41 @@ void MainWindow::addElementDialog(const QString &key, std::optional<physics::cpl
     }
     ElementDialog dlg(*view, *theme_, false, e, [this](const physics::Element &x) { return previewIssues(x, std::nullopt); },
                       this);
+    dlg.setProperty("tour_row", -1);              // (a new element; the tour reads it)
+    bool accepted = false;
+    tellBeaver(QStringLiteral("dialog_open"), QStringLiteral("add"), &dlg);
     if (runDialog(dlg)) {
+        accepted = true;
         model_->add(dlg.element());
         flashDone();
     }
+    tellBeaver(QStringLiteral("dialog_closed"), QVariantList{accepted, accepted});
 }
 
 void MainWindow::editElement(int row) {
     if (row < 0 || row >= int(model_->elements().size()))
         return;
     const physics::Element el = model_->elements()[size_t(row)];
+    const QString kind = QString::fromLatin1(el.info().key);
+    if (beaver_ && !beaver_->tourAllowsEdit(kind))
+        return;                                   // the tour: only in its edit step
     ElementDialog dlg(elementView(el.type), *theme_, true, el,
                       [this, row](const physics::Element &x) { return previewIssues(x, row); }, this);
+    dlg.setProperty("tour_row", row);             // (the element edited; the tour reads it)
+    bool accepted = false, changed = false;
+    tellBeaver(QStringLiteral("dialog_open"), QStringLiteral("edit"), &dlg);
     if (runDialog(dlg)) {
+        accepted = true;
         const QString title = QString::fromStdString(model::elementTitle(el)).toLower();
-        if (!model_->replace(row, dlg.element(), "Edit " + title.toStdString()))
+        if (!model_->replace(row, dlg.element(), "Edit " + title.toStdString())) {
             flash(QStringLiteral("No change."));
-        else
+        } else {
+            changed = true;
             flashDone();
+            tellBeaver(QStringLiteral("edited"), kind);
+        }
     }
+    tellBeaver(QStringLiteral("dialog_closed"), QVariantList{accepted, changed});
 }
 
 void MainWindow::moveElement(int row, const physics::Element &moved) {
@@ -1397,6 +1417,7 @@ void MainWindow::moveElement(int row, const physics::Element &moved) {
     if (!model_->replace(row, moved, "Move " + title.toStdString()))
         plot()->setElements(model_->elements(), keepFeatures_);   // (nothing changed: the model again)
     keepFeatures_ = false;
+    tellBeaver(QStringLiteral("moved"), QString::fromLatin1(moved.info().key));
     flashDone();
 }
 
@@ -1459,6 +1480,15 @@ void MainWindow::setMouseMode(const QString &mode) {
     plot()->setMouseMode(mode == QLatin1String("move")  ? plot::PlotWidget::MouseMode::Move
                          : mode == QLatin1String("pan") ? plot::PlotWidget::MouseMode::Pan
                                                         : plot::PlotWidget::MouseMode::Select);
+    tellBeaver(QStringLiteral("mouse_mode"), mode);           // (the tour waits for Move)
+}
+
+QString MainWindow::mouseMode() const {
+    switch (plot()->mouseMode()) {
+    case plot::PlotWidget::MouseMode::Move: return QStringLiteral("move");
+    case plot::PlotWidget::MouseMode::Pan: return QStringLiteral("pan");
+    default: return QStringLiteral("select");
+    }
 }
 
 void MainWindow::registerShortcuts() {
@@ -2084,10 +2114,15 @@ void MainWindow::setBeaverShown(bool on) {
 }
 
 void MainWindow::startBeaverSession() {
+    // a first start (or `Flowy --first-run`): the beaver offers the tour; later starts: no question
     QSettings st = settings();
     const int starts = st.value(QStringLiteral("beaver/starts"), 0).toInt() + 1;
     st.setValue(QStringLiteral("beaver/starts"), starts);
-    QTimer::singleShot(1200, this, [this, first = starts == 1] {
+    const bool first = qApp->property("first_run").toBool() ||
+                       !st.value(QStringLiteral("beaver/tour_offered"), false).toBool();
+    if (first)
+        st.setValue(QStringLiteral("beaver/tour_offered"), true);
+    QTimer::singleShot(1200, this, [this, first] {
         if (beaver_)
             beaver_->startSession(first);
     });
@@ -2098,27 +2133,43 @@ void MainWindow::beaverOn() {
         beaverShown_->setChecked(true);           // (toggled → setBeaverShown)
 }
 
-void MainWindow::tellBeaver(const QString &event, const QVariant &value) {
+void MainWindow::tellBeaver(const QString &event, const QVariant &value, ElementDialog *dialog) {
     if (beaver_)
-        beaver_->notify(event, value);
+        beaver_->notify(event, value, dialog);
 }
 
-// which element was added (one by the user: maybe a remark) and the scene (a cylinder appeared …)
+void MainWindow::forgetFirstStart() {
+    QSettings st = settings();
+    st.setValue(QStringLiteral("beaver/tour_offered"), false);
+    st.setValue(QStringLiteral("beaver/starts"), 0);
+    flash(QStringLiteral("The next start will be like a first start: the beaver will offer the tour again."));
+}
+
+// which element types were added (the tour waits for them; one element added by the user may get a remark) and the
+// scene (a cylinder appeared …)
 void MainWindow::beaverScene() {
+    const physics::Scene &els = model_->elements();
     std::vector<QString> types;
-    for (const physics::Element &e : model_->elements())
-        types.push_back(elementKind(e));
+    for (const physics::Element &e : els)
+        types.push_back(QString::fromLatin1(e.info().key));
     const std::vector<QString> before = std::exchange(typesBefore_, types);
     if (!beaver_)
         return;
+    auto count = [](const std::vector<QString> &v, const QString &t) { return std::count(v.begin(), v.end(), t); };
+    QStringList told;
+    for (const QString &t : types)
+        if (!told.contains(t) && count(types, t) > count(before, t)) {
+            told.append(t);
+            tellBeaver(QStringLiteral("added"), t);
+        }
     if (types.size() == before.size() + 1) {
-        for (auto it = types.rbegin(); it != types.rend(); ++it)
-            if (std::count(types.begin(), types.end(), *it) > std::count(before.begin(), before.end(), *it)) {
-                tellBeaver(QStringLiteral("element_added"), *it);
+        for (size_t k = els.size(); k-- > 0;)
+            if (count(types, types[k]) > count(before, types[k])) {
+                tellBeaver(QStringLiteral("element_added"), elementKind(els[k]));
                 break;
             }
     }
-    beaver_->notifyScene(model_->elements());
+    beaver_->notifyScene(els);
 }
 
 }  // namespace flowy

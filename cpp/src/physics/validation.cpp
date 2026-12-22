@@ -1,5 +1,7 @@
 #include "physics/validation.h"
 
+#include "physics/origin.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -124,7 +126,35 @@ std::vector<SceneIssue> checkScene(const Scene &elements) {
         for (const Issue &iss : buildImageSystem(elements).issues)
             out.push_back({std::nullopt, iss});
 
-    // 5) doublet alignment: V2-10.
+    // 5) doublet alignment (a warning for every doublet whose axis is not along the flow at the doublet)
+    {
+        Scene act;
+        for (const Element &e : elements)
+            if (e.enabled)
+                act.push_back(e);
+        for (const auto &[i, m] : doubletMisalignment(elements)) {
+            const Element &e = elements[size_t(i)];
+            const std::string delta = g4(e.v[P::D_DELTA]);
+            std::string text;
+            if (m.onlyUniform) {                                       // only the uniform flow there
+                text = "The doublet axis (δ = " + delta + "°) is not along the uniform flow (α = " +
+                       g4(m.angle) + "°): this is not the flow past a cylinder — part of the free stream goes "
+                       "through the doublet. For a cylinder set δ = " + g4(m.want) + "°.";
+            } else {
+                text = "The flow at the doublet (made by the other elements) goes at " + g4(m.angle) +
+                       "°, but the doublet axis is δ = " + delta + "°: part of the free stream goes "
+                       "through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a "
+                       "(nearly) closed body set δ = " + g4(m.want) + "°.";
+                const cplx z0 = e.z0();
+                const bool vortexAside = std::any_of(act.begin(), act.end(), [&](const Element &x) {
+                    return x.type == ElementType::Vortex && std::abs(x.z0() - z0) > 1e-9 * (1.0 + std::abs(z0));
+                });
+                if (vortexAside)
+                    text += " For a lifting cylinder put the vortex at the doublet's center.";
+            }
+            out.push_back({i, {Severity::Warning, text}});
+        }
+    }
 
     // 6) coincident singular points (allowed, e.g. doublet + vortex at a cylinder centre)
     for (auto [i, j] : coincidentSingularities(elements))
@@ -132,6 +162,48 @@ std::vector<SceneIssue> checkScene(const Scene &elements) {
                                                + std::to_string(i + 1) + "] " + elements[i].info().name
                                                + ". This is allowed (e.g. doublet + vortex of a lifting cylinder); "
                                                  "the point itself is not plotted."}});
+    return out;
+}
+
+std::vector<std::pair<int, Misalignment>> doubletMisalignment(const Scene &elements) {
+    Scene act;
+    for (const Element &e : elements)
+        if (e.enabled)
+            act.push_back(e);
+    cplx fs = 0.0;
+    bool sector = false;
+    for (const Element &e : act) {
+        if (const auto v = freestreamVelocity(e))
+            fs += *v;
+        sector = sector || e.type == ElementType::Sector;
+    }
+    if (std::abs(fs) == 0 && !sector)
+        return {};
+    ImageSystem flows;
+    try {
+        flows = buildImageSystem(act);
+    } catch (const std::exception &) {
+        return {};                                 // (an invalid scene: other checks say why)
+    }
+    const std::vector<cplx> sing = singularPoints(act);
+    std::vector<std::pair<int, Misalignment>> out;
+    for (size_t i = 0; i < elements.size(); ++i) {
+        const Element &e = elements[i];
+        if (!e.enabled || e.type != ElementType::Doublet || e.v[P::D_MU] == 0)
+            continue;
+        const auto al = doubletAlignment(act, e, flows, sing);
+        if (!al || std::abs(al->second) <= ALIGN_TOL_DEG)
+            continue;
+        Misalignment m;
+        m.angle = al->first;
+        double w = std::fmod(m.angle - (e.v[P::D_MU] < 0 ? 180.0 : 0.0) + 180.0, 360.0);   // (Python's %)
+        if (w < 0)
+            w += 360.0;
+        m.want = w - 180.0;
+        const auto local = flowAt(flows, sing, e.z0());
+        m.onlyUniform = std::abs(fs) > 0 && local && std::abs(*local - fs) <= 1e-6 * std::abs(fs);
+        out.emplace_back(int(i), m);
+    }
     return out;
 }
 

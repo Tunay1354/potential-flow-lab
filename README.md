@@ -117,7 +117,10 @@ V2-20'den önceki gibi açılış (karşılaştırmak için).
 **Kunduz** (V2-21; 1.x `app/beaver/`): ruler'da Help'in sağında oturan pixel-art kunduz (adı `app_info.h`
 `MASCOT_NAME`, "Psi"). Resmi kodla şekillerden (1.x'in piksellerinin aynısı, `v221_beaver_art.json`), konuşma balonu
 (harf harf yazar, okunmadan kesilmez), ~600 replik (`cpp/data/beaver_lines.json`, 1.x `lines.py` + `faq.py`'den
-`python cpp/tools/gen_beaver_lines.py` ile). **Tıkla / P**: menüsü (Questions & answers, fun fact; tur V2-22'de).
+`python cpp/tools/gen_beaver_lines.py` ile). **Tıkla / P**: menüsü (Questions & answers, tur, fun fact). **Tur**
+(V2-22; ilk açılışta sorar, Help → Beaver → Show me around): 19 adım, kullanıcı uniform + doublet ekler, düzenler,
+taşır, slider'ı çeker, Particles'ı açar; spotlight + pencere kilidi, Enter / Space / → ileri, ← geri, Esc bitir; Help →
+Beaver → Next start as a first-time user (ya da `Flowy --first-run`) ilk açılışı tekrar gösterir.
 **Sürükle → plot'a bırak**: Static'te camda (tık tık, espri, eve döner), Particles'ta akışla gider (vortex'te başı döner,
 sink yutar, durma noktasında takılır, katı cisme / duvarın arkasına bırakılamaz), Pulses'ta en yakın çizilen streamline'a
 durur, her pulse onu devirip iter. Ara sıra yaptıklarına yorum (en çok 20 s'de bir, sadece ruler'dayken); 3 dk
@@ -136,7 +139,7 @@ hiç görünmez; tekerlek üstünde de plot'u zoom'lar.
 | `cpp/src/model/` | `.pflow` okuma / yazma (1.x ile byte byte aynı), JSON; `scene_model` (V2-14: sahne modeli, her değişiklik undo / redo'lu bir komut; 1.x `scene_model.py` + `preview.py`) |
 | `cpp/src/physics/verification`, `cpp/src/verify/` (V2-12) | doğrulama raporu: analitik formüller (`physics/verification`), programın sonuçları (`program_checks`: çizilen çizgiler `plot/drawn_lines` ile ölçülür, tam ψ `plot/stream_truth`), rapor (`report`: HTML / MD / CSV + figürler) |
 | `cpp/src/export/` (V2-18) | File → Export: `figure` (PNG / SVG / PDF, GIF / MP4'nin kareleri), `gif_writer` (kendi GIF encoder'ımız: median cut palet, LZW), `video_writer` (MP4: ffmpeg'e ham kareler; `findFfmpeg`), `data_tables` (1.x'in CSV tabloları), `cli_export` (komut satırının `--figure` / `--data`'sı); plot tarafı `plot/plot_export.cpp`, diyaloglar `window/export_dialogs`, pencere komutları `window/main_export.cpp` |
-| `cpp/src/beaver/` (V2-21) | kunduz: `art` (pixel art, şekillerden), `lines` (replikleri `cpp/data/beaver_lines.json`'dan yükler, tekrar etmeyen seçici), `bubble` (konuşma balonu), `beaver` (davranışlar, menü, Q&A, yorumlar) |
+| `cpp/src/beaver/` (V2-21, V2-22) | kunduz: `art` (pixel art, şekillerden), `lines` (replikleri `cpp/data/beaver_lines.json`'dan yükler, tekrar etmeyen seçici), `bubble` (konuşma balonu), `beaver` (davranışlar, menü, Q&A, yorumlar), `tour` (19 adımlık tur, kilit), `spotlight` (turun vurgusu) |
 | `cpp/data/beaver_lines.json`, `cpp/tools/gen_beaver_lines.py` | kunduzun sözleri (1.x `app/beaver/lines.py` + `faq.py`'den üretilir; Python'da bir replik değişince çalıştır) + art golden'ı (`cpp/tests/golden/v221_beaver_art.json`) |
 | `cpp/src/help/` (V2-19) | Help menüsünün pencereleri: `guide_text` (User guide'ın metni: bölüm bölüm HTML — bir özellik değişince buradaki bölümü de güncelle), `user_guide`, `verification_dialog` (`verify/report`'un üstünde), `conventions_dialog`, `computer_dialog` (V2-20: Your computer…) |
 | `cpp/src/dev/` | 2.0 bitene kadar: 1.x ile karşılaştırma (Help → Developer (2.0) → Compare with 1.x), smoothness benchmark (Help → Developer (2.0) → Smoothness benchmark), `startup_check` (V2-20: `--startup-check`) |

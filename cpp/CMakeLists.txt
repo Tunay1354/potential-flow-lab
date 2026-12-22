@@ -116,6 +116,8 @@ add_library(flowy_core STATIC
     src/beaver/lines.h src/beaver/lines.cpp
     src/beaver/bubble.h src/beaver/bubble.cpp
     src/beaver/beaver.h src/beaver/beaver.cpp
+    src/beaver/spotlight.h src/beaver/spotlight.cpp
+    src/beaver/tour.h src/beaver/tour.cpp
 )
 target_include_directories(flowy_core PUBLIC src)
 target_link_libraries(flowy_core PUBLIC flowy_model Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets Qt6::Svg)
@@ -170,9 +172,10 @@ function(flowy_test name)
     if(WIN32 AND "NATIVE_ON_WINDOWS" IN_LIST ARGN)
         set(_platform "")
     endif()
+    # (a hang is still caught; the limits leave room for a 2-core machine running two tests at once — the server)
     set_tests_properties(${name} PROPERTIES
-        TIMEOUT 120
-        ENVIRONMENT "${_platform}QTEST_FUNCTION_TIMEOUT=60000;FLOWY_SETTINGS_NAME=Flowy 2 (tests)")
+        TIMEOUT 300
+        ENVIRONMENT "${_platform}QTEST_FUNCTION_TIMEOUT=150000;FLOWY_SETTINGS_NAME=Flowy 2 (tests)")
     if(WIN32)
         set_tests_properties(${name} PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${FLOWY_QT_DLL_DIR}")
     endif()
@@ -190,4 +193,5 @@ flowy_test(test_export)
 flowy_test(test_help)
 flowy_test(test_startup)
 flowy_test(test_beaver)
+flowy_test(test_tour)
 flowy_test(test_gpu NATIVE_ON_WINDOWS)

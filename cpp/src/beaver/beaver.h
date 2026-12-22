@@ -16,10 +16,11 @@
 // He never appears in exported figures or animations (a widget over the window, not part of the plot), takes no clicks
 // outside his own pixels, and passes the mouse wheel on to the plot. View → Beaver switches him off.
 //
-// A click on him on his shelf opens his menu (questions & answers, a fun fact); P does too. The guided tour and the
-// first start's question come with V2-22.
+// A click on him on his shelf opens his menu (questions & answers, the tour, a fun fact); P does too. The first start
+// asks whether to show the guided tour (tour.h: 19 steps; the window is locked to what each step asks for).
 //
-// States (time in the state t): Perch → Held → Glass / Flow / Pulse → Hop → Walk → Perch; Flow → Vanish / Gone → Walk.
+// States (time in the state t): Perch → Held → Glass / Flow / Pulse → Hop → Walk → Perch; Flow → Vanish / Gone → Walk;
+// Tour (he stands beside what the tour shows) → Hop / Perch.
 // advance(dt) is one step (the timer, or the tests).
 #pragma once
 
@@ -46,11 +47,14 @@ class QWheelEvent;
 namespace flowy {
 class MainWindow;
 class Theme;
+class ElementDialog;
 }
 
 namespace flowy::beaver {
 
 class SpeechBubble;
+class Spotlight;
+class Tour;
 
 inline constexpr int ACTIVE_MS = 33, IDLE_MS = 120;   // the timer: while something happens / sitting on the ruler
 inline constexpr double WALK_PX_S = 270.0;            // walking speed on the ruler
@@ -106,7 +110,7 @@ QRegion spriteMask(const QImage &image);
 class Beaver : public QObject {
     Q_OBJECT
 public:
-    enum class State { Perch, Held, Glass, Flow, Bored, Pulse, Run, Hop, Walk, Vanish, Gone };
+    enum class State { Perch, Held, Glass, Flow, Bored, Pulse, Run, Hop, Walk, Vanish, Gone, Tour };
     Beaver(MainWindow *window, std::optional<unsigned> seed = std::nullopt);
     ~Beaver() override;
 
@@ -121,24 +125,41 @@ public:
     // shelf, never while he talks or a dialog is open, and at most one every remark_gap_s seconds
     bool remark(const QString &key);
     // the window tells what happened: element_added (type), deleted, cleared, undo, redo, preset, exported (figure /
-    // animation / data), theme (light / dark), gpu (bool), zoom_limit (in / out), scene (the elements)
-    void notify(const QString &event, const QVariant &value = {});
+    // animation / data), theme (light / dark), gpu (bool), zoom_limit (in / out); for the tour: added (type), edited
+    // (type), moved, mouse_mode, view_mode, setting (key), palette_drag / palette_drag_end (key), dialog_open ("add" /
+    // "edit", the dialog), dialog_closed ([accepted, changed]). During the tour everything goes to it (no remarks).
+    void notify(const QString &event, const QVariant &value = {}, ElementDialog *dialog = nullptr);
     void notifyScene(const physics::Scene &elements);
     void onError();                           // the scene check found an error
     void onSaved();
     void onVerified(int ok, int n);
-    // the program has started: the first time a hello; later, now and then, a greeting
+    // the program has started: a first-time user is offered the tour; later, now and then, a greeting
     void startSession(bool first);
     void modeChanged(const QString &mode);    // the view mode (static / particles / pulses) changed
     void shutdown();
 
-    // his menu (a click on him on his shelf; P): questions & answers, a fun fact
+    // his menu (a click on him on his shelf; P): questions & answers, the tour, a fun fact
     void toggleMenu();
     void openMenu();
     void openFaq();
     void answer(int i);
     void closeDialog();
-    QString dialog() const { return dialog_; }   // "", "menu", "faq", "answer"
+    QString dialog() const { return dialog_; }   // "", "menu", "faq", "answer", "ask_tour", "tour_clear"
+    void askTour();                           // first start: "show you around?" (Enter / 1 yes, Esc / 2 no)
+    // Show me around: the tour starts on an empty sheet — with elements on the plot he asks first (save first / clear
+    // / cancel); confirmed = asked already
+    void startTour(bool confirmed = false);
+    Tour *tour() const { return tour_; }
+    Spotlight *spotlight() const { return spotlight_; }
+    bool tourActive() const;
+    bool tourAllowsAdd(const QString &key) const;    // the window asks before an Add dialog opens
+    bool tourAllowsEdit(const QString &kind) const;
+    // (the tour) where he stands (his feet, window point; nullopt: his shelf), when it ends
+    void tourGoto(std::optional<QPointF> feet) { tourFeet_ = feet; }
+    std::optional<QPointF> tourFeet() const { return tourFeet_; }
+    void tourEnded(bool completed);
+    void placeBubble();
+    double rulerBottomY() const { return rulerBottom(); }
     QStringList menuChoices() const;
     void choose(int k);                       // a choice of the open dialog (tests, keys)
 
@@ -233,8 +254,9 @@ private:
                    const QStringList &buttons, std::optional<int> primary = std::nullopt);
     void bubbleClicked(int k);
     void bubbleButton(int k);
+    void askClear();
+    bool tourBlocks(QObject *obj, QEvent *e) const;
     void draw();
-    void placeBubble();
 
     // the flow
     const physics::Scene &activeElements();
@@ -260,10 +282,14 @@ private:
     void sWalk(double dt);
     void sVanish(double dt);
     void sGone(double dt);
+    void sTour(double dt);
 
     MainWindow *win_;
     BeaverSprite *sprite_;
     SpeechBubble *bubble_;
+    Spotlight *spotlight_;
+    Tour *tour_;
+    std::optional<QPointF> tourFeet_;
     Picker lines_;
     QTimer *timer_;
     bool enabled_ = true;

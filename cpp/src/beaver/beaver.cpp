@@ -1,7 +1,10 @@
 #include "beaver/beaver.h"
 
 #include "beaver/bubble.h"
+#include "beaver/spotlight.h"
+#include "beaver/tour.h"
 #include "chrome/header.h"
+#include "model/scene_model.h"
 #include "physics/origin.h"
 #include "physics/particles.h"
 #include "plot/plot_widget.h"
@@ -37,10 +40,16 @@ constexpr double PI = std::numbers::pi;
 
 bool finite(cplx z) { return std::isfinite(z.real()) && std::isfinite(z.imag()); }
 
-// the menu's items (the words' menu: Questions & answers, Show me around (tour), Tell me a fun fact, Nothing, thanks);
-// the tour comes with V2-22
-constexpr bool TOUR_READY = false;
+// the menu's items (the words' menu: Questions & answers, Show me around (tour), Tell me a fun fact, Nothing, thanks)
+constexpr bool TOUR_READY = true;
 enum MenuItem { MenuFaq = 0, MenuTour = 1, MenuFact = 2, MenuBye = 3 };
+const QString SAVE_FIRST = QStringLiteral("Save first");                  // before a tour on a full plot
+const QString CLEAR_AND_START = QStringLiteral("Clear and start \u203a");
+// the lock: these mouse events reach only what the tour's step allows
+bool tourMouse(QEvent::Type t) {
+    return t == QEvent::MouseButtonPress || t == QEvent::MouseButtonDblClick || t == QEvent::Wheel ||
+           t == QEvent::ContextMenu;
+}
 
 std::vector<double> arcLength(const std::vector<cplx> &pts) {
     std::vector<double> a(pts.size(), 0.0);
@@ -213,13 +222,15 @@ const char *Beaver::stateName(State s) {
     case State::Walk: return "walk";
     case State::Vanish: return "vanish";
     case State::Gone: return "gone";
+    case State::Tour: return "tour";
     }
     return "";
 }
 
 Beaver::Beaver(MainWindow *window, std::optional<unsigned> seed)
     : QObject(window), win_(window), sprite_(new BeaverSprite(window)), bubble_(new SpeechBubble(window)),
-      lines_(seed), timer_(new QTimer(this)) {
+      spotlight_(new Spotlight(window)), tour_(nullptr), lines_(seed), timer_(new QTimer(this)) {
+    tour_ = new Tour(this, window, spotlight_);
     wall_.start();
     timer_->setInterval(IDLE_MS);
     connect(timer_, &QTimer::timeout, this, &Beaver::tick);
@@ -233,7 +244,14 @@ Beaver::Beaver(MainWindow *window, std::optional<unsigned> seed)
     timer_->start();
 }
 
-Beaver::~Beaver() { shutdown(); }
+Beaver::~Beaver() {
+    shutdown();
+    delete tour_;
+}
+
+bool Beaver::tourActive() const { return enabled_ && tour_->active(); }
+bool Beaver::tourAllowsAdd(const QString &key) const { return !tourActive() || tour_->mayAdd(key); }
+bool Beaver::tourAllowsEdit(const QString &kind) const { return !tourActive() || tour_->mayEdit(kind); }
 
 void Beaver::shutdown() {
     timer_->stop();
@@ -244,6 +262,8 @@ void Beaver::shutdown() {
 void Beaver::setEnabled(bool on) {
     enabled_ = on;
     if (!on) {
+        if (tour_->active())
+            tour_->end(false);
         dialog_.clear();
         sprite_->hide();
         bubble_->clear();
@@ -259,7 +279,10 @@ void Beaver::setEnabled(bool on) {
     }
 }
 
-void Beaver::applyTheme(const Theme &theme) { bubble_->applyTheme(theme); }
+void Beaver::applyTheme(const Theme &theme) {
+    bubble_->applyTheme(theme);
+    spotlight_->applyTheme(theme);
+}
 
 bool Beaver::say(const QString &key, double cooldown, int n) {
     if (!enabled_)
@@ -268,8 +291,8 @@ bool Beaver::say(const QString &key, double cooldown, int n) {
     if (cooldown > 0 && last != said_.constEnd() && clock_ - *last < cooldown)
         return false;
     const int prio = words().priority.value(key, 1);
-    if (!dialog_.isEmpty())
-        return false;                                     // (a dialog has the bubble)
+    if (!dialog_.isEmpty() || tour_->active())
+        return false;                                     // (a dialog / the tour has the bubble)
     if (bubble_->busy()) {
         if (prio >= 2 && (!waiting_ || waiting_->prio <= prio)) {
             waiting_ = Waiting{prio, key, n};
@@ -306,7 +329,7 @@ void Beaver::onVerified(int ok, int n) {
 }
 
 bool Beaver::remark(const QString &key) {
-    if (!enabled_ || !dialog_.isEmpty() || (state_ != State::Perch && state_ != State::Walk))
+    if (!enabled_ || tour_->active() || !dialog_.isEmpty() || (state_ != State::Perch && state_ != State::Walk))
         return false;
     if (talking() || clock_ - lastRemark_ < words().remarkGapS)
         return false;
@@ -316,7 +339,12 @@ bool Beaver::remark(const QString &key) {
     return say(key);
 }
 
-void Beaver::notify(const QString &event, const QVariant &value) { react(event, value); }
+void Beaver::notify(const QString &event, const QVariant &value, ElementDialog *dialog) {
+    if (tour_->active())
+        tour_->notify(event, value, dialog);
+    else
+        react(event, value);
+}
 
 void Beaver::notifyScene(const physics::Scene &elements) { sceneRemark(elements); }
 
@@ -361,7 +389,7 @@ void Beaver::startSession(bool first) {
     if (!enabled_)
         return;
     if (first) {
-        say(QStringLiteral("hello"));                    // (V2-22: the tour is offered here)
+        askTour();
         return;
     }
     if (lines_.uniform() < 0.35) {
@@ -415,7 +443,10 @@ void Beaver::advance(double dt) {
     case State::Walk: sWalk(dt); break;
     case State::Vanish: sVanish(dt); break;
     case State::Gone: sGone(dt); break;
+    case State::Tour: sTour(dt); break;
     }
+    if (tour_->active())
+        tour_->advance(dt);
     if (!dialog_.isEmpty() && !bubble_->active())
         dialog_.clear();
     const bool busy = state_ != State::Perch || bubble_->active();
@@ -677,6 +708,8 @@ bool Beaver::eventFilter(QObject *obj, QEvent *e) {
     }
     if (t == QEvent::KeyPress && keys(obj, static_cast<QKeyEvent *>(e), true))
         return true;
+    if (tourMouse(t) && tourBlocks(obj, e))
+        return true;                                     // the tour: only what the step asks for
     if (t == QEvent::MouseMove || t == QEvent::MouseButtonPress || t == QEvent::KeyPress || t == QEvent::Wheel) {
         lastInput_ = clock_;
         if (t == QEvent::MouseMove) {
@@ -696,19 +729,74 @@ bool Beaver::eventFilter(QObject *obj, QEvent *e) {
     return false;
 }
 
-// keys for his dialogs (not while another window or a text field has them); act = false: only whether it is ours
+// the tour is on: a mouse press / double-click / wheel / right-click in the window reaches only what the step allows
+// (Tour::allows); he and his bubble always take it. Other windows (an element dialog) are not touched; hovering never
+bool Beaver::tourBlocks(QObject *obj, QEvent *e) const {
+    if (!tourActive())
+        return false;
+    auto *w = qobject_cast<QWidget *>(obj);
+    if (!w || w->window() != win_ || QApplication::activeModalWidget())
+        return false;
+    for (const QWidget *own : {static_cast<const QWidget *>(sprite_), static_cast<const QWidget *>(bubble_)})
+        if (w == own || own->isAncestorOf(w))
+            return false;
+    return !tour_->allows(obj, e);
+}
+
+// keys for the tour and his dialogs (not while another window or a text field has them); act = false: only whether it
+// is ours. The tour takes Enter / Space / → (next, skip), ← (back) and Esc (end) wherever the focus is in the window
+// and swallows every other key, except the ones its step asks for (Tour::allowsKey).
 bool Beaver::keys(QObject *obj, QKeyEvent *e, bool act) {
-    if (!enabled_ || dialog_.isEmpty())
+    if (!enabled_ || (dialog_.isEmpty() && !tour_->active()))
         return false;
     if (QApplication::activeModalWidget())
         return false;
     auto *w = qobject_cast<QWidget *>(obj);
     if (!w || w->window() != win_)
         return false;
+    const int k = e->key();
+    if (tour_->active()) {
+        if (k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Space || k == Qt::Key_Right) {
+            if (act && !e->isAutoRepeat())
+                tour_->next();
+            return true;
+        }
+        if (k == Qt::Key_Left) {
+            if (act && !e->isAutoRepeat())
+                tour_->back();
+            return true;
+        }
+        if (k == Qt::Key_Escape) {
+            if (act)
+                tour_->end(false);
+            return true;
+        }
+        return !tour_->allowsKey(k);                     // true: swallowed (no shortcut, no typing)
+    }
     if (qobject_cast<QLineEdit *>(QApplication::focusWidget()) ||
         qobject_cast<QAbstractSpinBox *>(QApplication::focusWidget()))
         return false;
-    const int k = e->key();
+    if (dialog_ == QLatin1String("tour_clear")) {        // buttons: Esc = Cancel, Enter = the main one
+        const bool ours = k == Qt::Key_Escape || k == Qt::Key_Return || k == Qt::Key_Enter;
+        if (!act || !ours)
+            return ours;
+        if (bubble_->typing() && k != Qt::Key_Escape)
+            bubble_->finishTyping();
+        else
+            bubbleButton(k == Qt::Key_Escape ? 0 : bubble_->primary().value_or(0));
+        return true;
+    }
+    if (dialog_ == QLatin1String("ask_tour")) {          // buttons, no list: Enter / 1 yes, Esc / 2 no
+        const bool ours = k == Qt::Key_Escape || k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_1 ||
+                          k == Qt::Key_2;
+        if (!act || !ours)
+            return ours;
+        if (bubble_->typing() && (k == Qt::Key_Return || k == Qt::Key_Enter))
+            bubble_->finishTyping();
+        else
+            choose(k == Qt::Key_Escape || k == Qt::Key_2 ? 1 : 0);
+        return true;
+    }
     const bool hasChoices = !bubble_->choices().isEmpty();
     if (!act)
         return k == Qt::Key_Escape || k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Up ||
@@ -751,6 +839,10 @@ bool Beaver::keys(QObject *obj, QKeyEvent *e, bool act) {
 }
 
 void Beaver::pressed(QPointF g) {
+    if (tour_->active()) {
+        tour_->click();                                  // clicking him: next (a reading step)
+        return;
+    }
     press_ = g;
     mouse_ = g;
 }
@@ -764,6 +856,10 @@ void Beaver::releasedAt(QPointF) {
 
 // a click on him: on his shelf the menu; elsewhere a remark
 void Beaver::click() {
+    if (tour_->active()) {
+        tour_->click();
+        return;
+    }
     if (state_ == State::Perch || state_ == State::Walk || !dialog_.isEmpty()) {
         if (dialog_ == QLatin1String("menu"))
             closeDialog();
@@ -785,7 +881,7 @@ void Beaver::forwardWheel(QWheelEvent *e) {                // the wheel zooms ov
 }
 
 void Beaver::grab() {
-    if (state_ == State::Vanish || state_ == State::Gone)
+    if (state_ == State::Vanish || state_ == State::Gone || state_ == State::Tour || tour_->active())
         return;
     closeDialog();
     if (!mouse_)
@@ -831,6 +927,7 @@ void Beaver::drop(QPointF center) {
 
 // the view mode changed while he is on the plot: onto the glass, into the flow, onto a line
 void Beaver::modeChanged(const QString &mode) {
+    notify(QStringLiteral("view_mode"), mode);           // (the tour waits for Particles)
     if (state_ == State::Flow || state_ == State::Pulse) {
         if (mode == QLatin1String("static")) {
             rel_ = toWindow(z_) - origin();
@@ -860,7 +957,7 @@ QStringList Beaver::menuChoices() const {
 
 void Beaver::dialogBox(const QString &kind, const QString &text, const QStringList &choices, const QString &tag,
                        const QStringList &buttons, std::optional<int> primary) {
-    if (state_ != State::Perch && state_ != State::Walk)
+    if (state_ != State::Perch && state_ != State::Walk && state_ != State::Tour)
         go(State::Perch);
     waiting_.reset();
     dialog_ = kind;
@@ -881,7 +978,7 @@ void Beaver::openMenu() {
 }
 
 void Beaver::toggleMenu() {
-    if (!enabled_)
+    if (!enabled_ || tour_->active())
         return;
     if (dialog_ == QLatin1String("menu"))
         closeDialog();
@@ -896,6 +993,8 @@ void Beaver::openFaq() {
         closeDialog();
         return;
     }
+    if (tour_->active())
+        return;
     QStringList qs;
     for (const auto &[q, a] : words().faq)
         qs.append(q);
@@ -911,6 +1010,50 @@ void Beaver::answer(int i) {
     d_.question = i;
 }
 
+void Beaver::askTour() {
+    dialogBox(QStringLiteral("ask_tour"), lines_.pick(QStringLiteral("ask_tour")), {}, QStringLiteral("welcome"),
+              {QStringLiteral("No, thanks"), QStringLiteral("Yes, show me around \u203a")}, 1);
+}
+
+void Beaver::startTour(bool confirmed) {
+    if (!enabled_)
+        return;
+    if (!confirmed && !win_->sceneModel().elements().empty() && !tour_->active()) {
+        askClear();
+        return;
+    }
+    closeDialog();
+    waiting_.reset();
+    press_.reset();
+    go(State::Tour);
+    tourFeet_.reset();
+    tour_->start();
+}
+
+void Beaver::askClear() {
+    if (win_->sceneModel().isModified())
+        dialogBox(QStringLiteral("tour_clear"), lines_.pick(QStringLiteral("tour_clear_unsaved")), {},
+                  QStringLiteral("tour"), {QStringLiteral("Cancel"), SAVE_FIRST, CLEAR_AND_START}, 1);
+    else
+        dialogBox(QStringLiteral("tour_clear"), lines_.pick(QStringLiteral("tour_clear_saved")), {},
+                  QStringLiteral("tour"), {QStringLiteral("Cancel"), CLEAR_AND_START}, 1);
+}
+
+void Beaver::tourEnded(bool completed) {
+    bubble_->clear();
+    spotlight_->hide();
+    if (state_ == State::Tour && tourFeet_) {
+        Data d;
+        d.start = center_;                               // from where the tour left him
+        go(State::Hop, d);
+    } else {
+        go(State::Perch);
+    }
+    tourFeet_.reset();
+    if (!completed)
+        say(QStringLiteral("tour_skipped"));
+}
+
 void Beaver::closeDialog() {
     if (!dialog_.isEmpty()) {
         dialog_.clear();
@@ -919,16 +1062,36 @@ void Beaver::closeDialog() {
 }
 
 void Beaver::bubbleClicked(int k) {
-    if (dialog_ == QLatin1String("answer"))
+    if (tour_->active())
+        tour_->click();
+    else if (dialog_ == QLatin1String("answer"))
         openFaq();
     else if (k >= 0)
         choose(k);
 }
 
 void Beaver::bubbleButton(int k) {
-    if (dialog_ == QLatin1String("answer") && k == 1)
+    if (tour_->active()) {
+        tour_->button(k);
+    } else if (dialog_ == QLatin1String("ask_tour")) {
+        choose(k == 0 ? 1 : 0);                          // "No, thanks" / "Yes, show me around"
+    } else if (dialog_ == QLatin1String("answer") && k == 1) {
         openFaq();                                       // "More questions"
-    else if (!dialog_.isEmpty())
+    } else if (dialog_ == QLatin1String("tour_clear")) {
+        const QStringList &b = bubble_->buttons();
+        const QString label = k >= 0 && k < b.size() ? b[k] : QString();
+        closeDialog();
+        if (label == SAVE_FIRST) {
+            if (win_->saveScene())                       // saved: the tour may clear the plot
+                startTour(true);
+            else
+                askClear();                              // (the save was cancelled: ask again)
+        } else if (label == CLEAR_AND_START) {
+            startTour(true);
+        } else {
+            say(QStringLiteral("tour_later"));
+        }
+    } else if (!dialog_.isEmpty())
         closeDialog();                                   // "Close"
 }
 
@@ -941,12 +1104,19 @@ void Beaver::choose(int k) {
             ++item;                                      // (the menu shown has no tour yet)
         switch (item) {
         case MenuFaq: openFaq(); break;
+        case MenuTour: startTour(); break;
         case MenuFact: say(QStringLiteral("facts")); break;
         case MenuBye: say(QStringLiteral("menu_bye")); break;
         default: break;
         }
     } else if (kind == QLatin1String("faq")) {
         answer(k);
+    } else if (kind == QLatin1String("ask_tour")) {
+        closeDialog();
+        if (k == 0)
+            startTour();
+        else
+            say(QStringLiteral("tour_declined"));
     }
 }
 
@@ -1394,6 +1564,30 @@ void Beaver::sVanish(double) {
         go(State::Gone);
 }
 
+// the tour moves him next to the part it explains (tourFeet_: his feet; nullopt: his shelf)
+void Beaver::sTour(double dt) {
+    QPointF target;
+    if (!tourFeet_) {                                    // on his shelf
+        kind_ = Kind::Perch, flip_ = false, rot_ = 0.0;
+        target = feetToCenter(perchFeet(), Kind::Perch);
+    } else {
+        kind_ = Kind::Front, flip_ = false, rot_ = 0.0;
+        target = feetToCenter(*tourFeet_, Kind::Front);
+    }
+    if (center_.isNull())
+        center_ = target;
+    const QPointF d = target - center_;
+    const double k = std::min(1.0, dt * 7.0);
+    center_ = d.manhattanLength() > 1 ? center_ + d * k : target;
+    const bool hop = d.manhattanLength() > 20;
+    const bool blink = std::fmod(clock_, 4.3) < 0.14;
+    pose_ = Pose{};
+    pose_.mood = blink ? Mood::Closed : (hop ? Mood::Happy : Mood::Open);
+    pose_.f = f();
+    if (kind_ == Kind::Front)
+        pose_.armUp = hop;
+}
+
 void Beaver::sGone(double) {
     if (t_ > 1.0) {
         Data d;
@@ -1438,8 +1632,23 @@ void Beaver::placeBubble() {
     const QRectF bounds(win_->rect());
     QPointF anchor;
     QString tail;
-    if (state_ == State::Perch) {
+    if (state_ == State::Perch || (state_ == State::Tour && !tourFeet_)) {
         anchor = center_ + QPointF(13 * s, -3 * s), tail = QStringLiteral("left");
+    } else if (state_ == State::Tour) {
+        // beside him, but never over what the tour shows (the highlighted part)
+        std::vector<std::pair<QPointF, QString>> sides = {{QPointF(12 * s, -6 * s), QStringLiteral("left")},
+                                                          {QPointF(-12 * s, -6 * s), QStringLiteral("right")},
+                                                          {QPointF(2 * s, 16 * s), QStringLiteral("up")},
+                                                          {QPointF(2 * s, -HEAD_TOP * s), QStringLiteral("down")}};
+        if (center_.x() + 12 * s + 360 > win_->width())
+            std::swap(sides[0], sides[1]);
+        anchor = center_ + sides[0].first, tail = sides[0].second;
+        if (const auto avoid = tour_->avoidRect())
+            for (const auto &[off, side] : sides)
+                if (!bubble_->boxAt(center_ + off, side, bounds).intersects(*avoid)) {
+                    anchor = center_ + off, tail = side;
+                    break;
+                }
     } else {
         anchor = center_ + QPointF(2 * s, -HEAD_TOP * s), tail = QStringLiteral("down");
         if (anchor.y() - 70 < rulerBottom())

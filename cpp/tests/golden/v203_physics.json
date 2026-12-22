@@ -55273,6 +55273,11 @@ false
 "index": null,
 "severity": "error",
 "message": "Uniform flow (α = -0°) is not parallel to the wall (θ_w = 45°): V·n = 0 cannot hold far away."
+},
+{
+"index": 0,
+"severity": "warning",
+"message": "The doublet axis (δ = 0°) is not along the uniform flow (α = 1.157e-09°): this is not the flow past a cylinder — part of the free stream goes through the doublet. For a cylinder set δ = -180°."
 }
 ]
 },
@@ -55341,6 +55346,11 @@ false
 "index": null,
 "severity": "error",
 "message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
+},
+{
+"index": 1,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at -6.188°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = -6.188°."
 }
 ]
 },
@@ -55452,6 +55462,11 @@ false
 "index": null,
 "severity": "error",
 "message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
+},
+{
+"index": 1,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 150°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = 150°."
 }
 ]
 },
@@ -55729,6 +55744,11 @@ false
 "index": null,
 "severity": "error",
 "message": "Uniform flow (α = 30°) is not parallel to the wall (θ_w = 45°): V·n = 0 cannot hold far away."
+},
+{
+"index": 4,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 33.9°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = -146.1°."
 }
 ]
 },
@@ -55992,6 +56012,16 @@ false
 "index": 0,
 "severity": "error",
 "message": "Doublet lies on a wall of the sector (wedge) flow; move it inside the wedge."
+},
+{
+"index": 0,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 5.704e-09°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = -180°."
+},
+{
+"index": 2,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at -179.1°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = 0.8973°."
 }
 ]
 },
@@ -56282,6 +56312,11 @@ false
 "index": null,
 "severity": "error",
 "message": "Only one sector (wedge) flow can be used at a time: each one defines its own fluid region."
+},
+{
+"index": 4,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 59.69°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = -120.3°."
 }
 ]
 },
@@ -56359,7 +56394,13 @@ false
 "side": 0
 }
 ],
-"issues": []
+"issues": [
+{
+"index": 0,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 84.03°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = -95.97°. For a lifting cylinder put the vortex at the doublet's center."
+}
+]
 },
 {
 "name": "random check 28",
@@ -56482,6 +56523,11 @@ false
 "index": null,
 "severity": "error",
 "message": "Uniform flow (α = -0°) is not parallel to the wall (θ_w = 90°): V·n = 0 cannot hold far away."
+},
+{
+"index": 2,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 8.912e-10°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = -180°."
 }
 ]
 },
@@ -56593,7 +56639,18 @@ false
 "y0": 1.0012688724655732
 }
 ],
-"issues": []
+"issues": [
+{
+"index": 0,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 45.04°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = 45.04°."
+},
+{
+"index": 1,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 49.11°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = -130.9°."
+}
+]
 },
 {
 "name": "random check 35",
@@ -56663,6 +56720,11 @@ false
 "index": null,
 "severity": "error",
 "message": "Other elements cannot be added to a sector flow with β = 270° > 180°: its walls cannot be represented with images, so V·n = 0 would not hold."
+},
+{
+"index": 1,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 126°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = -53.97°."
 }
 ]
 },
@@ -56796,6 +56858,11 @@ false
 "index": null,
 "severity": "error",
 "message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
+},
+{
+"index": 2,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 20.68°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = 20.68°."
 }
 ]
 },
@@ -57031,6 +57098,16 @@ false
 "index": 2,
 "severity": "error",
 "message": "Doublet is outside the wedge of the sector (wedge) flow (outside the fluid)."
+},
+{
+"index": 0,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 30°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = 30°."
+},
+{
+"index": 2,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 110.1°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = 110.1°."
 }
 ]
 },
@@ -57309,7 +57386,13 @@ false
 "delta": 0.0
 }
 ],
-"issues": []
+"issues": [
+{
+"index": 2,
+"severity": "warning",
+"message": "The doublet axis (δ = 0°) is not along the uniform flow (α = 20.86°): this is not the flow past a cylinder — part of the free stream goes through the doublet. For a cylinder set δ = 20.86°."
+}
+]
 },
 {
 "name": "random check 55",
@@ -57452,6 +57535,11 @@ false
 "index": null,
 "severity": "error",
 "message": "Uniform flow (α = 90°) is not parallel to the wall (θ_w = 135°): V·n = 0 cannot hold far away."
+},
+{
+"index": 0,
+"severity": "warning",
+"message": "The doublet axis (δ = 0°) is not along the uniform flow (α = 90°): this is not the flow past a cylinder — part of the free stream goes through the doublet. For a cylinder set δ = 90°."
 }
 ]
 },
@@ -57591,6 +57679,11 @@ false
 "index": null,
 "severity": "error",
 "message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
+},
+{
+"index": 4,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at -111.9°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = 68.07°."
 }
 ]
 },
@@ -58014,7 +58107,13 @@ false
 "theta2": 180.0
 }
 ],
-"issues": []
+"issues": [
+{
+"index": 0,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 34.71°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = -145.3°."
+}
+]
 },
 {
 "name": "random check 71",
@@ -58146,6 +58245,11 @@ false
 "index": null,
 "severity": "error",
 "message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
+},
+{
+"index": 0,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 88.54°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = -91.46°. For a lifting cylinder put the vortex at the doublet's center."
 }
 ]
 },
@@ -58267,6 +58371,21 @@ false
 "index": null,
 "severity": "error",
 "message": "Uniform flow (α = 30°) is not parallel to the wall (θ_w = 180°): V·n = 0 cannot hold far away."
+},
+{
+"index": 0,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 78.28°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = 78.28°."
+},
+{
+"index": 1,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 135.8°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = 135.8°."
+},
+{
+"index": 3,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 78.28°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = 78.28°."
 },
 {
 "index": 3,
@@ -58534,6 +58653,11 @@ false
 "index": null,
 "severity": "error",
 "message": "A sector (wedge) flow already has its own walls; it cannot be combined with symmetry walls."
+},
+{
+"index": 1,
+"severity": "warning",
+"message": "The flow at the doublet (made by the other elements) goes at 90°, but the doublet axis is δ = 0°: part of the free stream goes through the doublet, so it makes no closed body (Solid bodies leaves it empty). For a (nearly) closed body set δ = -90°."
 },
 {
 "index": 3,

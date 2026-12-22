@@ -48,6 +48,9 @@ public:
     bool canRedo() const { return !redo_.empty(); }
     std::string undoText() const { return undo_.empty() ? std::string() : undo_.back()->text; }
     std::string redoText() const { return redo_.empty() ? std::string() : redo_.back()->text; }
+    std::optional<long> topId() const {          // the last undo step's id (the tour: how things were at a step)
+        return undo_.empty() ? std::nullopt : std::optional<long>(undo_.back()->id);
+    }
 
     // saved / modified (the File menu, the SHEET pill)
     void markModified();                         // unsaved whatever the history says

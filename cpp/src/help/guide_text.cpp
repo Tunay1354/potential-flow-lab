@@ -256,9 +256,14 @@ exports.</p>
         {"beaver", "The beaver", R"(
 <h2>The beaver</h2>
 <p>{beaver}, the pixel beaver on the ruler, keeps you company. <b>Click</b> him (or press <b>P</b>) for his menu:
-questions &amp; answers, a fun fact. <b>Drag</b> him onto the plot: in Static mode he taps on the glass in front of
+questions &amp; answers, the tour, a fun fact. <b>Drag</b> him onto the plot: in Static mode he taps on the glass in front of
 the plot; in Particles he rides the flow (he gets dizzy in a vortex, a sink swallows him, a stagnation point stops
 him); in Pulses the pulses knock him along his streamline. He comes back to the ruler by himself.</p>
+<p><b>The tour</b> (offered at the first start; Help → Beaver → Show me around): two minutes through the window, and
+you do the main things yourself — add a uniform flow and a doublet, edit, move, change a setting, start the animation.
+While it runs only what a step asks for takes the mouse. Enter / Space / → = next (an action step: skip it), ← = back
+(what you did in that step is taken back), Esc = end. It starts and ends on an empty plot; with elements on the plot he
+asks first (save first / clear / cancel). Help → Beaver → Next start as a first-time user offers it again.</p>
 <p>Now and then he remarks on what you do — never more than one remark every 20 seconds, and only while he
 sits on his ruler. View → Beaver switches him off. He never appears in exports.</p>
 )"},

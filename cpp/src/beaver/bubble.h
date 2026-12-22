@@ -64,6 +64,9 @@ public:
     bool busy() const;
     QString text() const { return text_; }
     QString shownText() const;               // what is typed so far
+    double shownCount() const { return shown_; }       // characters typed so far
+    void setShownCount(double n) { shown_ = n; update(); }
+    QRectF boxSize() const { return box_; }  // the card's size (without tail and shadow)
     const QStringList &choices() const { return choices_; }
     const QStringList &buttons() const { return buttons_; }
     int selected() const { return sel_; }

@@ -277,8 +277,20 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > the phase = the plot's pulse pieces (`PulseLines::phase`, `pulseClock`, `pulseSecondsPerPeriod`). PlotWidget got
 > `dataAt`; MainWindow `header()`, `beaver()`, `setBeaverShown`, `startBeaverSession` (main.cpp, not in check runs),
 > `tellBeaver` / `beaverScene` (remarks). He waits behind the `LoadingCurtain` (objectName; never raised over it). The
-> menu hides the tour item until V2-22 (`TOUR_READY`). A scratch demo on Xvfb that steps him by hand must stop his
+> menu's tour item came with V2-22 (`TOUR_READY`). A scratch demo on Xvfb that steps him by hand must stop his
 > QTimer first (else his clock runs twice).
+> **V2-22 notes** (the tour = 1.x tour.py + spotlight.py): `beaver/tour` (Tour: `tourSteps()` 19 Steps — text, target,
+> waitEvent / waitValue, where, enter, allow, keys; next / back (undo to the step's `SceneModel::topId` mark, slider back)
+> / notify / advance / end; the lock `allows(obj, event)` + `allowsKey`; `mayAdd` / `mayEdit` = the window's gates before
+> a dialog opens), `beaver/spotlight`. Beaver: State::Tour (`tourGoto(feet)`, `sTour` glides there), dialogs ask_tour /
+> tour_clear, `startTour(confirmed)`, the event filter blocks tourMouse events via `tourBlocks`, keys go to the tour first.
+> The window tells (MainWindow::tellBeaver(event, value, dialog)): added (type key, from `beaverScene`), dialog_open
+> ("add"/"edit" + the ElementDialog, property "tour_row") / dialog_closed ([accepted, changed]), edited, moved, mouse_mode
+> (`setMouseMode`), view_mode (`Beaver::modeChanged`), setting (settingChanged), palette_drag / palette_drag_end.
+> First start = qApp property "first_run" (`--first-run`) or no `beaver/tour_offered`; `forgetFirstStart`. Found on the
+> way: the doublet alignment warning was never ported (V2-10 note) → `physics::doubletMisalignment` + the warning in
+> checkScene; golden v203 now has check_scene in full (`dev::sameMessage`: numbers to 1e-6, an invalid scene's numbers
+> not compared). ctest limits: TIMEOUT 300, QTEST_FUNCTION_TIMEOUT 150000 (2 tests at once on the 2-core server).
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.

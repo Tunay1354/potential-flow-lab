@@ -10,6 +10,7 @@
 //         [--animate particles|pulses]                the animation runs from the start (checks)
 //         [--startup-check FILE [--no-warmup]]        V2-20: right after the start vs 25 s later (frame times, JSON),
 //                                                     then quit; --no-warmup: start as before V2-20 (for comparing)
+//         [--first-run]                               start as a first-time user (the beaver offers the tour)
 //         [--selftest]                                every result against 1.x's golden data, printed; exit code
 //         [--verify DIR [--no-figures]]               the verification report into DIR (HTML / MD / CSV + figures);
 //                                                     exit code 0 = every check OK (Help → Write the verification report)
@@ -120,6 +121,8 @@ int main(int argc, char **argv) {
                                  QStringLiteral("list"));
     QCommandLineOption densityOpt(QStringLiteral("density"), QStringLiteral("streamline density for this run (checks)"),
                                   QStringLiteral("D"));
+    QCommandLineOption firstRunOpt(QStringLiteral("first-run"),
+                                   QStringLiteral("start as a first-time user: the beaver offers the tour"));
     QCommandLineOption selftestOpt(QStringLiteral("selftest"),
                                    QStringLiteral("compare every result with 1.x's (the golden data), print it, quit: "
                                                   "exit code 0 = all the same (Help → Compare with 1.x in the window)"));
@@ -157,6 +160,7 @@ int main(int argc, char **argv) {
                                QStringLiteral("N"), QStringLiteral("101"));
     QCommandLineOption separatorOpt(QStringLiteral("separator"), QStringLiteral("--data: CSV separator , ; or tab"),
                                     QStringLiteral("sep"), QStringLiteral(","));
+    args.addOption(firstRunOpt);
     args.addOptions({themeOpt, fpsOpt, shotOpt, afterOpt, benchOpt, secondsOpt, quitOpt, viewOpt, meterOpt, gpuCheckOpt,
                      gpuReportOpt, densityOpt, layersOpt, selftestOpt, verifyOpt, noFiguresOpt, gpuPanelOpt,
                      animateOpt, figureOpt, dataOpt, tablesOpt, widthOpt, heightOpt, scaleOpt, backgroundOpt, darkOpt,
@@ -235,6 +239,8 @@ int main(int argc, char **argv) {
     const int chainStep = args.isSet(chainOpt) ? args.value(chainOpt).toInt() : 0;
     const QString chainFolder = chainStep ? flowy::dataFolder(QStringLiteral("startup-check")) : QString();
     const bool noWarmup = args.isSet(noWarmupOpt);
+    if (args.isSet(firstRunOpt))
+        app.setProperty("first_run", true);              // (MainWindow::startBeaverSession: the tour is offered)
     if (noWarmup)
         qputenv("FLOWY_COMPARE_AT_START", "1");   // (as before V2-20: the 1.x comparison at once)
     bool unlimited = flowy::WindowHost::savedUnlimited();

@@ -49,7 +49,7 @@ import numpy as np  # noqa: E402
 from physics import ELEMENT_TYPES  # noqa: E402
 from physics import field  # noqa: E402
 from physics.images import build_image_system  # noqa: E402
-from physics.validation import _doublet_alignment, check_scene  # noqa: E402
+from physics.validation import check_scene  # noqa: E402
 from model import scene_file  # noqa: E402
 
 OUT = os.path.join(ROOT, "cpp", "tests", "golden")
@@ -134,13 +134,8 @@ def field_case(name, elements, view, rng, n=48):
 
 
 def issues_without_later_parts(elements):
-    """check_scene minus what is not ported yet: the doublet alignment (V2-10)."""
-    got = [(i.index, i.severity, i.message) for i in check_scene(elements)]
-    later = [(i.index, i.severity, i.message) for i in _doublet_alignment(elements)]
-    for item in later:
-        if item in got:
-            got.remove(item)
-    return [{"index": i, "severity": s, "message": m} for i, s, m in got]
+    """check_scene (since V2-22 all of it: the doublet alignment warning was the last part ported)."""
+    return [{"index": i.index, "severity": i.severity, "message": i.message} for i in check_scene(elements)]
 
 
 def random_check_scene(rng):
