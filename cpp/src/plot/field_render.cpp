@@ -159,7 +159,7 @@ std::vector<float> renderField(const FieldFrame &f, const FieldStyle &style, int
             if (f.phiLines || al.near) {
                 float px, py;
                 position(col, row, px, py);
-                b = streamProbe(f.phi, px, py, dpr, a.speed);
+                b = streamProbe(f.phi, px, py, dpr, a.speed, a.floor);
             }
             if (f.phiLines) {
                 const float P1 = a.s1 / f.dashK;

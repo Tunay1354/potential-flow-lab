@@ -15,9 +15,16 @@ using physics::ElementType;
 StreamTruth::StreamTruth(const physics::Scene &s) : StreamTruth(physics::buildImageSystem(s), false) {}
 
 StreamTruth::StreamTruth(const physics::ImageSystem &system, bool quarter) : sys(system), turned(quarter) {
-    for (const physics::Flow &f : sys.flows)
-        if (!f.periodic)
+    for (const physics::Flow &f : sys.flows) {
+        if (!f.periodic) {
             plain.push_back(f.e);
+            continue;
+        }
+        physics::ImageSystem one;                // (a row alone: its velocity's size, for the double / dd choice)
+        one.flows = {f};
+        one.periodic = true;
+        rows.push_back(one);
+    }
     for (size_t i = 0; i < plain.size(); ++i)
         cuts.push_back(plain[i].type == ElementType::Source ? sourceCutAngle(plain, i) : 0.0);
 }
@@ -119,9 +126,13 @@ double StreamTruth::coverage(const StreamFrame &f, const physics::Scene &scene, 
     double scale = 0.0;
     for (const Element &e : plain)
         scale += std::abs(physics::complexVelocity(e, z));
+    for (const physics::ImageSystem &row : rows)  // (V2-22a: a channel's rows cancel far out of the elements)
+        scale += std::abs(physics::complexVelocity(row, z));
     const double wd = std::abs(physics::complexVelocity(sys, z));
     const double speed = wd > 1e-9 * scale ? wd / N : std::abs(velocity(z, N));
-    const double sp = std::max(speed, double(f.slowFloor));
+    // (the floor is the plot's choice for this pixel: the twin's, from the rounding of its terms)
+    const double floorV = pixelFloor(f, streamPixel(f, float(px), float(py)));
+    const double sp = std::max(speed, floorV);
     const double lev = std::log2(f.sminPx * f.upp * sp / f.q) - f.base;
     const double l0 = std::floor(lev), frac = lev - l0;
     const int m1 = std::clamp(int(l0) + 1, 0, STREAM_LEVELS - 1);
@@ -132,7 +143,7 @@ double StreamTruth::coverage(const StreamFrame &f, const physics::Scene &scene, 
     const double covE = std::clamp(0.5 * lw + 0.5 - dEven * toPx, 0.0, 1.0);
     const double g = std::clamp((frac - 0.35) / 0.65, 0.0, 1.0);
     const double covO = std::clamp(0.5 * lw + 0.5 - dOdd * toPx, 0.0, 1.0) * (1.0 - g * g * (3.0 - 2.0 * g));
-    return std::max(covE, covO) * std::clamp(2.0 * speed / f.slowFloor - 1.0, 0.0, 1.0);
+    return std::max(covE, covO) * std::clamp(2.0 * speed / floorV - 1.0, 0.0, 1.0);
 }
 
 }  // namespace flowy::plot

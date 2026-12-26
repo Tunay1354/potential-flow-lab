@@ -26,7 +26,7 @@ float oddFade(float frac) {      // streamProbe's fade of the odd lines
 Sample sampleAt(const StreamFrame &f, float px, float py) {
     Sample s;
     const StreamProbe p = streamProbe(f, px, py, 1.0f);
-    if (p.m1 < 0 || !(p.speed >= f.slowFloor))
+    if (p.m1 < 0 || !(p.speed >= p.floor))
         return s;
     const float h = 0.5f * p.s1;
     const float k = std::round(p.r1 / h);

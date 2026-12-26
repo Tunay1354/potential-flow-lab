@@ -269,7 +269,7 @@ private slots:
             rule.q = f.q;
             rule.base = f.base;
             rule.invN = float(1.0 / f.norm);
-            rule.floor = f.slowFloor;
+            rule.floor = f.pulseFloor;
             rule.shift0 = lines->levelExp - (f.kN + int(f.base));
             // "drawn there": the plot's own twin draws a line through the piece's middle (its coverage)
             auto onDrawn = [&](cplx z) {

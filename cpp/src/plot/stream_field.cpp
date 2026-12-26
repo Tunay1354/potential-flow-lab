@@ -195,9 +195,13 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
     f.base = float(base);
     f.upp = float(upp);
     f.sminPx = float(smin);
-    // the floor: a guard against the float32 error of terms that nearly cancel; one term alone has none
+    // the floors (V2-22a): each pixel's own from the rounding of its terms (pixelFloor), at least this; the series'
+    // accuracy (below) and the pulses keep the old one (one term alone: nothing cancels, its series as exact as 2^-40)
     const double slowFloor = system.flows.size() == 1 ? STREAM_SLOW_FLOOR_ALONE : STREAM_SLOW_FLOOR;
-    f.slowFloor = float(slowFloor * p90 / N);
+    f.slowFloor = float(STREAM_SLOW_FLOOR_ALONE * p90 / N);
+    f.pulseFloor = float(slowFloor * p90 / N);
+    f.errPsi = float(STREAM_ROUNDING / (STREAM_LINE_SHIFT * upp));
+    f.errW = float(STREAM_ROUNDING / STREAM_SPEED_SHARE);
     f.lineWidthPx = float(settings.lineWidth);
     f.cx = c.real();
     f.cy = c.imag();
@@ -252,6 +256,7 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
     std::vector<int> tileJ(NT, 2);
     const double floorSpacing = smin * upp * slowFloor * p90 / N;                // the finest spacing drawn (/ N)
     const double seriesTol = STREAM_SERIES_TOL * floorSpacing;
+    f.truncK = float(1.0 / (STREAM_TRUNC_SHIFT * upp));
     // the terms the series needs for a term of size `mag` at R / |d| = ratio (its share of the error: below
     // STREAM_SERIES_TOL × the finest spacing over all the plain terms); more than STREAM_TAYLOR_MAX: its own form
     size_t nTerms = plain.size();
@@ -426,8 +431,18 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
         cplx coef;
         cdd uc;                      // s (c − z0)
         cplx s;
+        double mag, dist;            // its size for the series and its nearest pole's distance (the truncation)
     };
     std::vector<RowTerm> rowTerms;
+    // V2-22a: the rows evaluated per pixel, split on each side of the row's line (Im u = 0): log sin u = −iσu +
+    // log(iσ/2) + log(1 − e^{2iσu}) (σ = ±1, the side; physics::stableLogSin's branches exactly), cot u = −iσ −
+    // 2iσ e^{2iσu} / (1 − e^{2iσu}). A tile takes the linear part for one side σ_t (its farther side) exactly: the
+    // constant into its ψ_ref, the slope into its series (tileLin: w), both summed in dd — far from the elements the rows'
+    // linear parts cancel exactly there, and a pixel adds only the part that decays, e^{2iσu}, in float32 (relative
+    // to itself). A pixel on the other side adds the difference of the two linear parts (fast flow near the rows).
+    std::vector<cdd> tileLin(NT);
+    const cdd dLog2 = cdd(-physics::DD_LN2);         // log(1 / 2)
+    const dd halfPi = physics::ldexp(physics::DD_PI, -1);
     for (const physics::Flow &fl : system.flows) {
         if (!fl.periodic)
             continue;
@@ -460,7 +475,7 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
                 psiG += F.im;
             }
             if (j <= STREAM_TAYLOR_MAX) {
-                rowTerms.push_back({doublet, coef, uc, s});
+                rowTerms.push_back({doublet, coef, uc, s, mag, dist});
                 J = std::max(J, doublet ? j + 1 : j);
                 continue;
             }
@@ -474,19 +489,71 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
             t[5] = float(coef.imag());
             t[6] = float(s.real());
             t[7] = float(s.imag());
+            t[10] = float(ALL_TILES);
             if (rel) {
                 const cplx K = physics::toComplex(physics::stableCot(uc));
                 t[8] = float(K.real());
                 t[9] = float(K.imag());
+                push(t);
+                continue;
             }
-            push(t);
+            // split (above): each tile's side σ_t = the side of its corner farthest from the row's line
+            int maskUp = 0, maskDown = 0;
+            const cdd cc(coef), csD = cdd(coef) * cdd(s);
+            for (int ti = 0; ti < NT; ++ti) {
+                const cplx tc = tileCentre[size_t(ti)];
+                double far1 = 0.0;
+                for (double sx : {-0.5, 0.5})
+                    for (double sy : {-0.5, 0.5}) {
+                        const double im = (s * (tc + cplx(sx * tw, sy * th) - z0)).imag();
+                        if (std::abs(im) > std::abs(far1))
+                            far1 = im;
+                    }
+                const bool up = far1 > 0.0;
+                (up ? maskUp : maskDown) |= 1 << ti;
+                const dd sg(up ? 1.0 : -1.0);
+                const cdd ut = cdd(s) * (cdd(tc) - cdd(z0));                     // u at the tile's centre
+                const cdd mis(dd(0.0), -sg);                                     // −iσ
+                if (doublet) {
+                    psiT[size_t(ti)] += (cc * mis).im;
+                } else {
+                    // −iσ u_t + log(iσ / 2) = −iσ u_t − log 2 + iσπ/2
+                    const cdd lin = mis * ut + dLog2 + cdd(dd(0.0), sg * halfPi);
+                    psiT[size_t(ti)] += (cc * lin).im;
+                    tileLin[size_t(ti)] += csD * mis;
+                }
+            }
+            for (int side = 0; side < 2; ++side) {
+                const int mask = side == 0 ? maskUp : maskDown;
+                if (mask == 0)
+                    continue;
+                t[1] = side == 0 ? 2.0f : 3.0f;          // (σ_t = +1 / −1)
+                t[10] = float(mask);
+                push(t);
+            }
         }
     }
     // the series: b_j (the coefficient of (p / R)^j, j = 1 … J), summed in dd —
     //   plain C log z:  −C (−R / d)^j / j        A / z:  (A / d) (−R / d)^j
     //   row coef log sin u:  coef σ γ_{j−1} / j   row coef cot u:  coef γ_j      (σ = s R, γ_n = c_n σ^n)
-    auto series = [&](const std::vector<FarTerm> &terms, const std::vector<RowTerm> &rowsIn, double R, int Jn) {
+    auto series = [&](const std::vector<FarTerm> &terms, const std::vector<RowTerm> &rowsIn, double R, int Jn,
+                      const cdd &lin) {
         std::vector<cdd> b(size_t(Jn) + 1);
+        b[1] = lin * dd(R);                               // (a linear part: w = lin)
+        // its truncation: the terms' sizes × (R / |d|)^(J + 1) / (1 − R / |d|) (V2-22a: the pixels' floor)
+        double trunc = 0.0;
+        auto cut = [&](double mag, double ratio) {
+            if (ratio < 1.0)
+                trunc += mag * std::pow(ratio, Jn + 1) / (1.0 - ratio);
+            else
+                trunc = INFINITY;
+        };
+        for (const FarTerm &ft : terms) {
+            const double dist = std::abs(physics::toComplex(ft.d));
+            cut(ft.kind == 0 ? std::abs(ft.coef) : std::abs(ft.coef) / dist, R / dist);
+        }
+        for (const RowTerm &rt : rowsIn)
+            cut(rt.mag, R / rt.dist);
         for (const FarTerm &ft : terms) {
             const cdd step = cdd(dd(-R)) / ft.d;          // (−R / d)
             const cdd cc(ft.coef);
@@ -523,6 +590,7 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
         head[0] = float(ST_TAYLOR);
         head[1] = float(Jn);
         head[2] = float(1.0 / R);
+        head[3] = float(trunc);
         push(head);
         for (int j0 = 1; j0 <= Jn; j0 += 8) {
             std::array<float, 16> t{};
@@ -535,7 +603,7 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
         }
     };
     if (!farTerms.empty() || !rowTerms.empty())
-        series(farTerms, rowTerms, halfDiag, J);
+        series(farTerms, rowTerms, halfDiag, J, cdd());
     // the walls (and a sector's sides that act as walls): no lines on their solid side
     for (const Element &w : system.walls) {
         std::array<float, 16> t{};
@@ -560,11 +628,12 @@ StreamFrame prepareStream(const physics::Scene &elements, const physics::ImageSy
         const cplx o = tileCentre[size_t(ti)] - c;
         info[4] = float(o.real());
         info[5] = float(o.imag());
-        if (!tileTerms[size_t(ti)].empty()) {
+        const cdd &lin = tileLin[size_t(ti)];
+        if (!tileTerms[size_t(ti)].empty() || lin.re.hi != 0.0 || lin.im.hi != 0.0) {
             info[0] = float(f.records);
             info[1] = float(tileJ[size_t(ti)]);
             info[2] = float(1.0 / Rt);
-            series(tileTerms[size_t(ti)], {}, Rt, tileJ[size_t(ti)]);
+            series(tileTerms[size_t(ti)], {}, Rt, tileJ[size_t(ti)], lin);
         }
         const dd ref = psiG + psiT[size_t(ti)];
         f.refHi[size_t(ti)] = ref.hi;
@@ -768,17 +837,25 @@ void countCut(float thc, float dth, float n, float &jumps) {
 // a series about a centre (head record t, its coefficients in the next records, 8 per record), pp = the pixel's
 // offset from the centre, u = pp / R: S(u) = Σ b_j u^j by Horner for Q(u) = Σ b_j u^(j−1) and Q'; S = u Q,
 // w = S' / R = (Q + u Q') / R
-void seriesAt(const float *t, v2 pp, float &psi, v2 &w) {
+// (V2-22a: + the sizes of its terms for the rounding estimate: Σ |b_j| r^j and its derivative / R, r = |u|)
+void seriesAt(const float *t, v2 pp, float &psi, v2 &w, float &mag, float &magW) {
     const int J = int(t[1]);
     const v2 u = scl(pp, t[2]);
+    const float r = std::sqrt(u.x * u.x + u.y * u.y);
     const float *b = t + 16;
     v2 qv{b[2 * (J - 1)], b[2 * (J - 1) + 1]}, dq{0.0f, 0.0f};
+    float br = len(qv), dbr = 0.0f;
     for (int j = J - 1; j >= 1; --j) {
         dq = add(mul(dq, u), qv);
-        qv = add(mul(qv, u), v2{b[2 * (j - 1)], b[2 * (j - 1) + 1]});
+        const v2 bj{b[2 * (j - 1)], b[2 * (j - 1) + 1]};
+        qv = add(mul(qv, u), bj);
+        dbr = dbr * r + br;
+        br = br * r + len(bj);
     }
     psi = mul(u, qv).y;
     w = scl(add(qv, mul(u, dq)), t[2]);
+    mag += r * br;
+    magW += (br + r * dbr) * t[2];
 }
 
 }  // namespace
@@ -800,11 +877,14 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
         if ((type == ST_SOURCE || type == ST_VORTEX || type == ST_DOUBLET || type == ST_CUT)
             && ((int(t[9]) >> ti) & 1) == 0)
             continue;
+        if (type >= ST_ROW_SOURCE && type <= ST_ROW_DOUBLET && ((int(t[10]) >> ti) & 1) == 0)
+            continue;
         const bool flag = t[1] > 0.5f;
         const v2 d{t[2], t[3]};
         const v2 z = add(d, p);                  // the element's offset to the pixel
         v2 w{0, 0};
         float psi = 0;
+        float grow = 1.0f;                       // (its rounding: grow × |ψ| ulps, V2-22a)
         if (type == ST_UNIFORM) {
             psi = t[4] * p.y + t[5] * p.x;
             w = {t[4], t[5]};
@@ -852,7 +932,9 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
                 const v2 zh = mul(zeta, v2{cosF(hb), -sinF(hb)});
                 th = atanF(zh.y, zh.x) + hb;
                 logr = logF(len(zeta));
-                psi = sgn * expF(logV + n * logr) * (sinF(n * th) * t[14] + cosF(n * th) * t[15]);
+                const float ex = logV + n * logr;
+                psi = sgn * expF(ex) * (sinF(n * th) * t[14] + cosF(n * th) * t[15]);
+                grow = 1.0f + std::abs(ex);              // (exp of a rounded exponent)
             }
             const float mag = sgn * expF(logNV + (n - 1.0f) * logr);
             w = mul(v2{t[14], t[15]}, mul(rot, v2{mag * cosF((n - 1.0f) * th), mag * sinF((n - 1.0f) * th)}));
@@ -861,8 +943,33 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
         } else if (type >= ST_ROW_SOURCE && type <= ST_ROW_DOUBLET) {
             const v2 coef{t[4], t[5]}, sc{t[6], t[7]};
             const bool doublet = type == ST_ROW_DOUBLET;
-            v2 cotu;
-            if (flag) {                                  // (rows: the flag means "relative to the view centre")
+            v2 cotu{0.0f, 0.0f};
+            if (t[1] > 1.5f) {                           // split (V2-22a): the part that decays, + the other side's
+                const float st = t[1] < 2.5f ? 1.0f : -1.0f;  // linear part where the pixel is across the line
+                const v2 u = mul(sc, z);
+                const bool up = u.y > 0.0f;
+                const float sp = up ? 1.0f : -1.0f;
+                const v2 q = cexpF(up ? v2{-2.0f * u.y, 2.0f * u.x} : v2{2.0f * u.y, -2.0f * u.x});   // e^{2iσu}
+                const v2 om{1.0f - q.x, -q.y};                                                   // 1 − q
+                const v2 g = dvd(q, om);                                                         // q / (1 − q)
+                const v2 cs = mul(coef, sc);
+                v2 F, wv;
+                if (doublet) {
+                    F = mul(coef, scl(v2{-g.y, g.x}, -2.0f * sp));          // −2iσ q / (1 − q)
+                    wv = scl(mul(cs, dvd(q, mul(om, om))), 4.0f);            // 4 coef s q / (1 − q)²
+                    if (sp != st)
+                        F = add(F, mul(coef, v2{0.0f, -2.0f * sp}));         // −iσ + iσ_t
+                } else {
+                    F = mul(coef, clog1pAny(v2{-q.x, -q.y}));               // log(1 − q)
+                    wv = mul(cs, scl(v2{-g.y, g.x}, -2.0f * sp));            // coef s (−2iσ q / (1 − q))
+                    if (sp != st) {                                         // σ(−2iu + iπ); w: −2iσ coef s
+                        F = add(F, mul(coef, scl(v2{2.0f * u.y, PIF - 2.0f * u.x}, sp)));
+                        wv = add(wv, mul(cs, v2{0.0f, -2.0f * sp}));
+                    }
+                }
+                psi = F.y;
+                w = wv;
+            } else if (flag) {                           // (rows: the flag means "relative to the view centre")
                 const v2 K{t[8], t[9]};
                 const v2 v = mul(sc, p);
                 const v2 sv = csin(v), cv = ccos(v);
@@ -881,25 +988,33 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
                 cotu = stableCotF(u);
                 psi = doublet ? mul(coef, cotu).y : mul(coef, stableLogSinF(u)).y;
             }
-            const v2 cs = mul(coef, sc);
-            w = doublet ? scl(mul(cs, add(v2{1.0f, 0.0f}, mul(cotu, cotu))), -1.0f) : mul(cs, cotu);
+            if (t[1] < 1.5f) {
+                const v2 cs = mul(coef, sc);
+                w = doublet ? scl(mul(cs, add(v2{1.0f, 0.0f}, mul(cotu, cotu))), -1.0f) : mul(cs, cotu);
+            }
         } else if (type == ST_WALL) {
             if (t[2] + p.x * t[4] + p.y * t[5] < 0.0f)   // the signed distance from the wall
                 out.fluid = false;
         } else if (type == ST_CUT) {                     // (flag: measured from the tile's centre)
             countCut(t[7], relAngle(d, flag ? pt : p), t[5], out.jumps);
         } else if (type == ST_TAYLOR) {                  // the view's series
-            seriesAt(t, p, psi, w);
+            seriesAt(t, p, psi, w, out.mag, out.magW);
+            out.trunc += t[3];
+            grow = 0.0f;                                 // (its size: counted in seriesAt)
             i += (int(t[1]) + 7) / 8;                    // (its coefficients' records)
         }
         out.psi += psi;
         out.wx += w.x;
         out.wy += w.y;
+        out.mag += grow * std::abs(psi);
+        out.magW += grow * len(w);
     }
     if (info[0] >= 0.0f) {                       // the tile's own series
         float psi;
         v2 w;
-        seriesAt(&f.elements[size_t(info[0]) * 16], pt, psi, w);
+        const float *h = &f.elements[size_t(info[0]) * 16];
+        seriesAt(h, pt, psi, w, out.mag, out.magW);
+        out.trunc += h[3];
         out.psi += psi;
         out.wx += w.x;
         out.wy += w.y;
@@ -907,7 +1022,12 @@ StreamPixel streamPixel(const StreamFrame &f, float px, float py) {
     return out;
 }
 
-StreamProbe streamProbe(const StreamFrame &f, float px, float py, float dpr, float speedOf) {
+float pixelFloor(const StreamFrame &f, const StreamPixel &s) {
+    const float fl = std::max(f.slowFloor, f.errPsi * s.mag + f.truncK * s.trunc);
+    return std::max(fl, f.errW * s.magW);
+}
+
+StreamProbe streamProbe(const StreamFrame &f, float px, float py, float dpr, float speedOf, float floorOf) {
     StreamProbe r;
     r.pixel = streamPixel(f, px, py);
     const StreamPixel &s = r.pixel;
@@ -915,7 +1035,11 @@ StreamProbe streamProbe(const StreamFrame &f, float px, float py, float dpr, flo
     if (!s.fluid)
         return r;
     const float speed = speedOf >= 0.0f ? speedOf : r.speed;     // (φ lines: the speed of frame A, as the shader)
-    const float sp = std::max(speed, f.slowFloor);
+    const float floorV = speedOf >= 0.0f
+                             ? std::max(floorOf, f.errPsi * s.mag + f.truncK * s.trunc)
+                             : pixelFloor(f, s);
+    r.floor = floorV;
+    const float sp = std::max(speed, floorV);
     const float lev = std::log2(f.sminPx * f.upp * sp / f.q) - f.base;
     const float l0 = std::floor(lev);
     const float frac = lev - l0;
@@ -954,7 +1078,7 @@ StreamProbe streamProbe(const StreamFrame &f, float px, float py, float dpr, flo
     const float covO = std::clamp(0.5f * lw + 0.5f - dOdd * toPx, 0.0f, 1.0f) * fade;
     // right at a stagnation point (slower than the floor) the lines fade out, gone at half of it: there any rounding
     // of ψ is a large shift on screen (ψ error / speed)
-    const float still = std::clamp(2.0f * speed / f.slowFloor - 1.0f, 0.0f, 1.0f);
+    const float still = std::clamp(2.0f * speed / floorV - 1.0f, 0.0f, 1.0f);
     const float cov = std::max(covE, covO) * still;
     r.coverage = std::isfinite(cov) ? cov : 0.0f;
     return r;
@@ -1003,7 +1127,7 @@ ArrowLevel arrowLevel(const StreamFrame &A, const StreamProbe &a, const ArrowSpe
     ArrowLevel l;
     if (!a.pixel.fluid)
         return l;
-    const float sp = std::max(a.speed, A.slowFloor);
+    const float sp = std::max(a.speed, a.floor);
     const float lev = std::log2(A.sminPx * A.upp * sp / A.q) - A.base + spec.k;
     const float l0 = std::floor(lev);
     l.frac = lev - l0;
@@ -1044,7 +1168,7 @@ float arrowCoverage(const StreamFrame &A, const StreamProbe &a, const StreamFram
     const float lo = at(level.m), hi = at(level.m + 1);
     const float g = std::clamp((level.frac - 0.6f) / 0.3f, 0.0f, 1.0f);   // (a shorter fade than the lines')
     const float fade = 1.0f - g * g * (3.0f - 2.0f * g);
-    const float still = std::clamp(2.0f * a.speed / A.slowFloor - 1.0f, 0.0f, 1.0f);
+    const float still = std::clamp(2.0f * a.speed / a.floor - 1.0f, 0.0f, 1.0f);
     const float cov = std::max(lo * fade, hi) * still;
     return std::isfinite(cov) ? cov : 0.0f;
 }

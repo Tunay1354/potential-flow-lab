@@ -28,6 +28,7 @@ public:
 private:
     physics::ImageSystem sys;
     physics::Scene plain;
+    std::vector<physics::ImageSystem> rows;     // each channel row alone
     std::vector<double> cuts;
     bool turned = false;
 };

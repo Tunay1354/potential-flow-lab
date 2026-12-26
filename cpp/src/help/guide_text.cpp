@@ -110,7 +110,8 @@ for the list.</li>
 </ul>
 <p>The streamlines are lines of constant ψ, found by the graphics card at every pixel of every frame, so they
 follow a pan, a zoom or a drag at once. Where the flow is fast the lines crowd (the flow between two neighbours is
-the same everywhere); where it is very slow, lines are left out and come back as you zoom in. Density sets how
+the same everywhere); where it is very slow, lines are left out and come back as you zoom in. Only where the flow is
+too slow for the computation to place a line within half a pixel (right at a stagnation point) do they fade out. Density sets how
 many there are. Stagnation points, dividing streamlines and bodies are computed in the background while the window
 stays responsive.</p>
 )"},

@@ -301,7 +301,7 @@ void PlotWidget::setLevelNow(const StreamFrame &f) {
     r.q = f.q;
     r.base = f.base;
     r.invN = float(1.0 / f.norm);
-    r.floor = f.slowFloor;
+    r.floor = f.pulseFloor;
     r.shift0 = -(f.kN + int(f.base));
 }
 

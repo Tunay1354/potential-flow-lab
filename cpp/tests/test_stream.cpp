@@ -184,7 +184,7 @@ private slots:
                 const cplx w = physics::complexVelocity(c.scene, z);
                 const double speed = std::abs(w);
                 // the line spacing at this pixel (what an error is measured against)
-                const double spacing = f.sminPx * double(f.upp) * std::max(speed, double(f.slowFloor) * N);
+                const double spacing = f.sminPx * double(f.upp) * std::max(speed, double(pixelFloor(f, s)) * N);
                 // ψ / N of the twin (ψ_ref + δ + the cuts crossed) − the truth, in dd; modulo the quantum (a source's ψ
                 // may differ by its strength across the cut: the same lines)
                 const dd ref(f.refHi[size_t(s.tile)], f.refLo[size_t(s.tile)]);
@@ -250,7 +250,7 @@ private slots:
                 const StreamPixel s = streamPixel(f, px, py);
                 QVERIFY(s.fluid);
                 const double speed = std::abs(physics::complexVelocity(sys, z));
-                const double spacing = f.sminPx * double(f.upp) * std::max(speed, double(f.slowFloor) * N);
+                const double spacing = f.sminPx * double(f.upp) * std::max(speed, double(pixelFloor(f, s)) * N);
                 const dd ref(f.refHi[size_t(s.tile)], f.refLo[size_t(s.tile)]);
                 dd diff = ref + dd(double(s.psi)) + dd(double(s.jumps)) * dd(f.jumpUnit) - truth.psi(z, N);
                 const double qn = f.quantum / N;               // (F's circulation quantum: a vortex's φ jumps by Γ)
@@ -348,6 +348,78 @@ private slots:
                          qPrintable(QStringLiteral("%1 (pan %2): %3 of %4 pixels differ").arg(QString::fromStdString(c.name))
                                         .arg(step).arg(bad).arg(wet)));
             }
+        }
+    }
+
+    void channelLinesReachFarFromTheElements() {
+        // V2-22a, his screenshots: a source and a sink between two walls (no free stream) — the flow dies out like
+        // e^(−π|x|/H) away from them and 2.0 stopped at |x| ≈ 5 where 1.x drew to ±10: the rows' float32 sum nearly
+        // cancels there and one fixed floor (2^-12 of the 90 % speed) hid it. Now the rows are split per tile (the
+        // linear parts in dd, a pixel adds only what decays) and each pixel's floor comes from its own rounding: lines
+        // to the view's edges, every pixel the exact one
+        using T = ElementType;
+        auto wall = [](double x, double y, double th) {
+            return make(T::Wall, {{"xw", x}, {"yw", y}, {"theta_w", th}, {"side", 0.0}});
+        };
+        const physics::Scene his{make(T::Source, {{"m", 1.0}, {"x0", -1.663}, {"y0", 0.092}}),
+                                 make(T::Source, {{"m", -1.0}, {"x0", 1.08}, {"y0", 0.102}}),
+                                 wall(-0.444, -0.495, 0.0), wall(-0.473, 0.985, 180.0)};
+        const physics::Scene mixed{make(T::Vortex, {{"Gamma", 1.5}, {"x0", -1.0}, {"y0", 0.3}}),
+                                   make(T::Doublet, {{"mu", 0.7}, {"x0", 1.2}, {"y0", -0.1}, {"delta", 30.0}}),
+                                   make(T::Source, {{"m", 1.0}, {"x0", -2.5}, {"y0", 0.1}}),
+                                   make(T::Source, {{"m", -1.0}, {"x0", 2.5}, {"y0", 0.4}}),
+                                   wall(0.0, -0.5, 0.0), wall(0.0, 1.0, 180.0)};
+        // (a tilted channel: the rows' lines are slanted across the tiles)
+        const physics::Scene tilted{make(T::Source, {{"m", 1.3}, {"x0", 0.2}, {"y0", 0.3}}),
+                                    make(T::Source, {{"m", -1.3}, {"x0", 2.0}, {"y0", 1.4}}),
+                                    wall(0.0, 0.0, 30.0), wall(-0.6, 1.04, 210.0)};
+        struct Reach {
+            std::string name;
+            physics::Scene scene;
+            Rect view;
+            cplx far1, far2;          // two points far out in the channel: lines must be drawn round them
+        };
+        const std::vector<Reach> views{
+            {"his source and sink", his, Rect{-10.73, 12.42, -6.0, 6.22}, cplx(-10.0, 0.2), cplx(11.5, 0.2)},
+            {"his source and sink, panned", his, Rect{-4.1, 19.05, -6.3, 5.92}, cplx(-3.6, 0.2), cplx(13.0, 0.2)},
+            {"vortex, doublet, source and sink", mixed, Rect{-14.0, 14.0, -7.0, 7.5}, cplx(-13.0, 0.25), cplx(13.0, 0.25)},
+            {"tilted channel", tilted, Rect{-8.0, 10.0, -4.0, 6.0}, cplx(-6.0, -3.0) + cplx(0.3, 0.45),
+             cplx(9.0, 5.7) - cplx(0.2, 0.3)}};
+        for (const Reach &c : views) {
+            const int W = 600, H = 300;
+            View v;
+            v.setPixelSize(W, H);
+            v.setTarget(c.view);
+            const StreamFrame f = prepareStream(c.scene, v, StreamSettings{});
+            QVERIFY2(f.draw, c.name.c_str());
+            const Truth truth(c.scene);
+            const auto sing = physics::singularPoints(c.scene);
+            int bad = 0, wet = 0, far1 = 0, far2 = 0;
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x) {
+                    const float lx = x + 0.5f, ly = y + 0.5f;
+                    const cplx z(f.cx + (lx - 0.5 * W) * f.upp, f.cy + (0.5 * H - ly) * f.upp);
+                    if (!physics::inFluid(c.scene, z))
+                        continue;
+                    bool nearS = false;
+                    for (const cplx &sp : sing)
+                        nearS |= std::abs(z - sp) < 4 * double(f.upp);
+                    if (nearS)
+                        continue;
+                    ++wet;
+                    const double twin = streamCoverage(f, lx, ly, float(W), float(H), 1.0f);
+                    bad += std::abs(twin - truth.coverage(f, c.scene, lx, ly, float(W), float(H), 1.0f)) > 0.3 ? 1 : 0;
+                    if (twin > 0.5) {                        // (lines within ~1 unit of the far points)
+                        far1 += std::abs(z - c.far1) < 1.0 ? 1 : 0;
+                        far2 += std::abs(z - c.far2) < 1.0 ? 1 : 0;
+                    }
+                }
+            std::fprintf(stderr, "%-40s %d of %d pixels differ, line pixels far out %d / %d\n", c.name.c_str(), bad, wet,
+                         far1, far2);
+            QVERIFY2(bad == 0, qPrintable(QStringLiteral("%1: %2 of %3 pixels differ from the exact lines")
+                                              .arg(QString::fromStdString(c.name)).arg(bad).arg(wet)));
+            QVERIFY2(far1 > 20 && far2 > 20, qPrintable(QStringLiteral("%1: no lines far out (%2, %3 px)")
+                                                            .arg(QString::fromStdString(c.name)).arg(far1).arg(far2)));
         }
     }
 

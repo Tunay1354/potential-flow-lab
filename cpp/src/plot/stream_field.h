@@ -44,11 +44,18 @@ inline constexpr double STREAM_FAR = 4.0;        // a sector farther than this �
 inline constexpr double STREAM_SERIES_RATIO = 0.625;  // farther than 1.6 × a series' radius: in that series (when it
                                                       // needs at most STREAM_TAYLOR_MAX terms)
 inline constexpr double STREAM_SERIES_TOL = 1e-3;     // the series' truncation error: below this × the finest spacing
-inline constexpr double STREAM_SLOW_FLOOR = 0.000244140625;   // 2^-12: slower than this × the view's 90 % speed, the
-                                                      // lines spread out (V2-06b: was 1.2 %, slow corners were empty)
-inline constexpr double STREAM_SLOW_FLOOR_ALONE = 9.094947017729282e-13;   // 2^-40: the same with one flow term alone
-                                                      // (a sector flow): no terms that could cancel, its own form is
-                                                      // exact relative to itself — lines right into its vertex (V2-06d)
+inline constexpr double STREAM_SLOW_FLOOR = 0.000244140625;   // 2^-12 × the view's 90 % speed: the series' accuracy
+                                                      // is set for lines down to this speed; the pulses fade below it
+                                                      // (V2-06b … V2-22: the lines' floor too)
+inline constexpr double STREAM_SLOW_FLOOR_ALONE = 9.094947017729282e-13;   // 2^-40 × the 90 % speed: the lowest floor
+// V2-22a: each pixel's own floor from its rounding. The float32 sum of terms that nearly cancel (wall images in a slow
+// corner, a channel's rows far from the elements) is off by ~ulps of the terms' sizes: a line there is off by
+// (that error) / (speed × upp) px. Below the speed where that reaches STREAM_LINE_SHIFT px — or where the speed itself
+// is off by STREAM_SPEED_SHARE — the lines fade (gone at half of it), as at a stagnation point.
+inline constexpr double STREAM_ROUNDING = 1.1920928955078125e-07;  // 2^-23: 2 float32 ulps per unit of a term's size
+inline constexpr double STREAM_LINE_SHIFT = 0.5;      // px
+inline constexpr double STREAM_SPEED_SHARE = 0.125;
+inline constexpr double STREAM_TRUNC_SHIFT = 0.25;    // px: a series' truncation (smooth, but differs from tile to tile)
 inline constexpr double STREAM_ROW_RELATIVE = 0.05;   // a view smaller than this × a row's period: relative forms
 
 enum StreamType : int {
@@ -74,6 +81,8 @@ struct StreamFrame {
     std::vector<float> elements;
     int count = 0;               // the records every pixel goes through (the tiles' series follow them)
     int records = 0;             // all records
+    // (a series' head: [1] J, [2] 1 / R, [3] its truncation error (/ N); a row copy: [1] 0 direct, 1 relative to the
+    // view centre, 2 / 3 split for tiles on its line's side + / − (V2-22a), [10] its tiles' mask)
     // per tile (STREAM_TILES² of them, row by row from the bottom left): 8 floats — [0] its series' head record
     // (−1: none), [1] J, [2] 1 / R, [4..5] its centre's offset from the view centre; its level table, its ψ_ref
     std::vector<float> tiles;
@@ -84,7 +93,11 @@ struct StreamFrame {
     float base = 0.0f;           // (an integer: base = −k + …, N = 2^k)
     float upp = 1.0f;            // data units per logical pixel
     float sminPx = 20.0f;        // the level spacing on screen (logical px)
-    float slowFloor = 0.0f;      // speed floor (/ N)
+    float slowFloor = 0.0f;      // the lowest speed floor (/ N); each pixel's own: pixelFloor
+    float errPsi = 0.0f;         // a pixel's floor from Σ |ψ terms| (/ N): this × it (STREAM_ROUNDING / (shift × upp))
+    float errW = 0.0f;           // … from Σ |w terms|: this × it
+    float truncK = 0.0f;         // … from the series' truncation (/ N): this × it (1 / (STREAM_TRUNC_SHIFT × upp))
+    float pulseFloor = 0.0f;     // the pulses' floor (STREAM_SLOW_FLOOR × the 90 % speed / N)
     float lineWidthPx = 1.4f;
     bool masked = false;         // a sector: lines only inside its wedge
     int kN = 0;                  // N = 2^kN
@@ -122,7 +135,12 @@ struct StreamPixel {
     float jumps = 0;             // sources' cuts crossed: ψ is (jumps × q) / N higher (added modulo the spacing)
     int tile = 0;                // the pixel's tile (its ψ_ref and level table)
     bool fluid = true;
+    float mag = 0, magW = 0;     // Σ |ψ terms| and Σ |w terms| (/ N; series: Σ |b_j| r^j …): their rounding (V2-22a)
+    float trunc = 0;             // the truncation of the series evaluated (/ N)
 };
+// the pixel's speed floor (/ N): slower, its lines fade out (gone at half of it) — the frame's lowest floor, or
+// where the rounding of its terms would move a line by STREAM_LINE_SHIFT px / the speed by STREAM_SPEED_SHARE
+float pixelFloor(const StreamFrame &f, const StreamPixel &s);
 
 // the shader's per-pixel work, in float32 like the GPU: p = offset from the view centre in data units
 StreamPixel streamPixel(const StreamFrame &f, float px, float py);
@@ -134,9 +152,12 @@ struct StreamProbe {
     int m1 = -1;                 // −1: not fluid (no line)
     float s1 = 0.0f, table = 0.0f, coverage = 0.0f;
     float r1 = 0.0f, frac = 0.0f, toPx = 0.0f;   // ψ mod s1, the level's fraction, device px per unit of ψ / N
+    float floor = 0.0f;          // the pixel's speed floor (/ N)
 };
-// speedOf ≥ 0: the levels from this speed instead of the frame's own (the φ frame uses the ψ frame's, as the shader)
-StreamProbe streamProbe(const StreamFrame &f, float px, float py, float dpr, float speedOf = -1.0f);
+// speedOf ≥ 0: the levels from this speed instead of the frame's own (the φ frame uses the ψ frame's, as the shader),
+// floorOf: that frame's pixel floor (the floor is then the larger of it and this frame's ψ rounding)
+StreamProbe streamProbe(const StreamFrame &f, float px, float py, float dpr, float speedOf = -1.0f,
+                        float floorOf = 0.0f);
 // ψ / N of a pixel modulo the spacing of level m (the shader's levelResidual; lineCover's steps for any level):
 // `spacing` = that spacing (/ N)
 float streamResidual(const StreamFrame &f, const StreamPixel &s, int m, float &spacing);

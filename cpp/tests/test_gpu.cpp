@@ -94,7 +94,14 @@ private slots:
         const physics::Scene vortex60{make(T::Vortex, {{"Gamma", 2.0}, {"x0", 1.6}, {"y0", 0.6}}),
                                       make(T::Wall, {{"xw", 0.0}, {"yw", 0.0}, {"theta_w", 0.0}, {"side", 0}}),
                                       make(T::Wall, {{"xw", 0.0}, {"yw", 0.0}, {"theta_w", 60.0}, {"side", 1}})};
+        // V2-22a, his screenshots: a source and a sink in a channel, no free stream (the rows split per tile)
+        const physics::Scene sink{make(T::Source, {{"m", 1.0}, {"x0", -1.663}, {"y0", 0.092}}),
+                                  make(T::Source, {{"m", -1.0}, {"x0", 1.08}, {"y0", 0.102}}),
+                                  make(T::Wall, {{"xw", -0.444}, {"yw", -0.495}, {"theta_w", 0.0}, {"side", 0}}),
+                                  make(T::Wall, {{"xw", -0.473}, {"yw", 0.985}, {"theta_w", 180.0}, {"side", 0}})};
         const std::vector<std::tuple<const char *, physics::Scene, Rect>> extra{
+            {"source and sink in a channel · his view", sink, Rect{-10.73, 12.42, -6.0, 6.22}},
+            {"source and sink in a channel · far out", sink, Rect{3.0, 16.0, -3.0, 4.0}},
             {"source in a 90° corner · his view", corner90, Rect{-0.0117, 0.0393, -0.0004, 0.0236}},
             {"vortex in a 60° corner · his view 1", vortex60, Rect{-0.0128, 0.0172, -0.0032, 0.0108}},
             {"vortex in a 60° corner · his view 2", vortex60, Rect{0.0147, 0.0447, 0.0052, 0.0192}},

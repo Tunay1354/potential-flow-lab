@@ -24,7 +24,10 @@ uniform int u_kN;            // N = 2^u_kN
 uniform float u_jump;        // q / N: a source's cut adds (m / q) of these
 uniform int u_jumpWhole;     // 1: every m / q is whole (the jumps are added exactly, modulo the spacing)
 uniform float u_smin;        // logical px
-uniform float u_floor;       // slowest speed counted (normalised)
+uniform float u_floor;       // the lowest speed floor (normalised); each pixel's own (V2-22a): from the rounding of its
+uniform float u_errPsi;      // terms — max(u_floor, u_errPsi × Σ |ψ terms| + u_truncK × the series' truncation,
+uniform float u_errW;        // u_errW × Σ |w terms|) (the twin: pixelFloor)
+uniform float u_truncK;
 uniform float u_width;       // line width, logical px
 uniform float u_minLine;     // at least this wide (device px): 0, or ~1.2 when drawn at a lowered resolution
 uniform vec3 u_color;
@@ -41,6 +44,8 @@ uniform float u_baseB;
 uniform int u_kNB;
 uniform float u_jumpB;
 uniform int u_jumpWholeB;
+uniform float u_errPsiB;
+uniform float u_truncKB;
 uniform vec3 u_phiColor;
 uniform float u_phiWidth;    // logical px
 uniform float u_dashK;       // the dashes' period: s1 / K and s1 / 2K of frame A's level, blended by its fraction
@@ -231,19 +236,29 @@ void countCut(float thc, float dth, float n, inout float jumps) {
     if (th > PI) jumps -= n;
     else if (th <= -PI) jumps += n;
 }
-// a series about a centre (head record h: (9, J, 1 / R); its coefficients in the next records), pp = the pixel's
-// offset from the centre, u = pp / R: S(u) = Σ b_j u^j by Horner for Q and Q'; ψ = Im(u Q), w = (Q + u Q') / R
-void seriesAt(sampler2D el, int h, vec2 pp, out float psi, out vec2 w) {
+// a series about a centre (head record h: (9, J, 1 / R, its truncation); its coefficients in the next records), pp =
+// the pixel's offset from the centre, u = pp / R: S(u) = Σ b_j u^j by Horner for Q and Q'; ψ = Im(u Q), w = (Q + u Q')
+// / R; + the sizes of its terms (Σ |b_j| r^j, its derivative / R; r = |u|) and its truncation (V2-22a)
+void seriesAt(sampler2D el, int h, vec2 pp, out float psi, out vec2 w, inout float mag, inout float magW,
+              inout float trunc) {
     vec4 head = texS(el, h, 0);
     int J = int(head.y);
     vec2 u = pp * head.z;
+    float r = sqrt(u.x * u.x + u.y * u.y);
     vec2 qv = coefT(el, h, J - 1), dq = vec2(0.0);
+    float br = sqrt(qv.x * qv.x + qv.y * qv.y), dbr = 0.0;
     for (int j = J - 1; j >= 1; --j) {
         dq = cmul(dq, u) + qv;
-        qv = cmul(qv, u) + coefT(el, h, j - 1);
+        vec2 bj = coefT(el, h, j - 1);
+        qv = cmul(qv, u) + bj;
+        dbr = dbr * r + br;
+        br = br * r + sqrt(bj.x * bj.x + bj.y * bj.y);
     }
     psi = cmul(u, qv).y;
     w = (qv + cmul(u, dq)) * head.z;
+    mag += r * br;
+    magW += (br + r * dbr) * head.z;
+    trunc += head.w;
 }
 
 // One frame's ψ / N relative to its tile's ψ_ref, w / N and the cuts crossed at the pixel p (data units from the view
@@ -253,10 +268,14 @@ void seriesAt(sampler2D el, int h, vec2 pp, out float psi, out vec2 w) {
 // had a mask, on his NVIDIA card (its compiler; every report: the card's ψ / w = the frame without record 0), never
 // on Mesa. The twin is unchanged: the same records, the same sums.)
 void evalFrame(sampler2D el, sampler2D tilesT, int count, vec2 p, int ti, out float psiSum, out vec2 wSum,
-               out float jumps, inout bool fluid, out vec4 info0, out vec4 info1) {
+               out float jumps, inout bool fluid, out vec4 info0, out vec4 info1, out float mag, out float magW,
+               out float trunc) {
     psiSum = 0.0;
     wSum = vec2(0.0);
     jumps = 0.0;
+    mag = 0.0;
+    magW = 0.0;
+    trunc = 0.0;
     info0 = texelFetch(tilesT, ivec2(2 * ti, 0), 0);
     info1 = texelFetch(tilesT, ivec2(2 * ti + 1, 0), 0);
     vec2 pt = p - info1.xy;
@@ -267,14 +286,18 @@ void evalFrame(sampler2D el, sampler2D tilesT, int count, vec2 p, int ti, out fl
         int type = int(t0.x);
         int next = type == 9 ? i + 1 + (int(t0.y) + 7) / 8 : i + 1;   // (a series: its coefficients' records too)
         // (sources / vortices / doublets / cut records: only in the tiles of their mask)
+        // (V2-22a: a channel's row copy: the tiles of its mask in float 10)
         bool maskedType = type == 1 || type == 2 || type == 3 || type == 10;
-        bool here = !maskedType || mod(floor(t2.y * tileBit), 2.0) > 0.5;
+        bool rowType = type >= 5 && type <= 7;
+        bool here = (!maskedType || mod(floor(t2.y * tileBit), 2.0) > 0.5)
+                    && (!rowType || mod(floor(t2.z * tileBit), 2.0) > 0.5);
         if (here) {
             bool flag = t0.y > 0.5;
             vec2 d = t0.zw;
             vec2 z = d + p;
             vec2 w = vec2(0.0);
             float psi = 0.0;
+            float grow = 1.0;                                  // (its rounding: grow × |ψ| ulps)
             if (type == 0) {                                   // uniform flow
                 psi = t1.x * p.y + t1.y * p.x;
                 w = t1.xy;
@@ -319,7 +342,9 @@ void evalFrame(sampler2D el, sampler2D tilesT, int count, vec2 p, int ti, out fl
                     vec2 zh = cmul(zeta, vec2(cosF(hb), -sinF(hb)));
                     th = atanF(zh.y, zh.x) + hb;
                     logr = logF(length(zeta));
-                    psi = sgn * expF(logV + n * logr) * (sinF(n * th) * t3.z + cosF(n * th) * t3.w);
+                    float ex = logV + n * logr;
+                    psi = sgn * expF(ex) * (sinF(n * th) * t3.z + cosF(n * th) * t3.w);
+                    grow = 1.0 + abs(ex);                      // (exp of a rounded exponent)
                 }
                 float mag = sgn * expF(logNV + (n - 1.0) * logr);
                 w = cmul(t3.zw, cmul(rot, vec2(mag * cosF((n - 1.0) * th), mag * sinF((n - 1.0) * th))));
@@ -327,8 +352,32 @@ void evalFrame(sampler2D el, sampler2D tilesT, int count, vec2 p, int ti, out fl
             } else if (type >= 5 && type <= 7) {               // one copy of a channel's row (closed form)
                 vec2 coef = t1.xy, sc = t1.zw;
                 bool doublet = type == 7;
-                vec2 cotu;
-                if (flag) {                                    // (rows: relative to the view centre)
+                vec2 cotu = vec2(0.0);
+                if (t0.y > 1.5) {                              // split (V2-22a; stream_field.cpp: prepareStream)
+                    float st = t0.y < 2.5 ? 1.0 : -1.0;        // the tile's side σ_t
+                    vec2 u = cmul(sc, z);
+                    bool up = u.y > 0.0;
+                    float sp = up ? 1.0 : -1.0;
+                    vec2 q = cexpF(up ? vec2(-2.0 * u.y, 2.0 * u.x) : vec2(2.0 * u.y, -2.0 * u.x));   // e^{2iσu}
+                    vec2 om = vec2(1.0 - q.x, -q.y);
+                    vec2 g = cdiv(q, om);
+                    vec2 cs = cmul(coef, sc);
+                    vec2 F, wv;
+                    if (doublet) {
+                        F = cmul(coef, vec2(-g.y, g.x) * (-2.0 * sp));
+                        wv = cmul(cs, cdiv(q, cmul(om, om))) * 4.0;
+                        if (sp != st) F = F + cmul(coef, vec2(0.0, -2.0 * sp));
+                    } else {
+                        F = cmul(coef, clog1pAny(vec2(-q.x, -q.y)));
+                        wv = cmul(cs, vec2(-g.y, g.x) * (-2.0 * sp));
+                        if (sp != st) {
+                            F = F + cmul(coef, vec2(2.0 * u.y, PI - 2.0 * u.x) * sp);
+                            wv = wv + cmul(cs, vec2(0.0, -2.0 * sp));
+                        }
+                    }
+                    psi = F.y;
+                    w = wv;
+                } else if (flag) {                             // (rows: relative to the view centre)
                     vec2 K = t2.xy;
                     vec2 v = cmul(sc, p);
                     vec2 sv = csin(v), cv = ccos(v);
@@ -347,24 +396,29 @@ void evalFrame(sampler2D el, sampler2D tilesT, int count, vec2 p, int ti, out fl
                     cotu = stableCotF(u);
                     psi = doublet ? cmul(coef, cotu).y : cmul(coef, stableLogSinF(u)).y;
                 }
-                vec2 cs = cmul(coef, sc);
-                w = doublet ? -cmul(cs, vec2(1.0, 0.0) + cmul(cotu, cotu)) : cmul(cs, cotu);
+                if (t0.y < 1.5) {
+                    vec2 cs = cmul(coef, sc);
+                    w = doublet ? -cmul(cs, vec2(1.0, 0.0) + cmul(cotu, cotu)) : cmul(cs, cotu);
+                }
             } else if (type == 8) {                            // a wall: no lines on its solid side
                 if (t0.z + p.x * t1.x + p.y * t1.y < 0.0) fluid = false;
             } else if (type == 10) {                           // a source in a series whose cut may cross its disc
                 countCut(t1.w, relAngle(d, flag ? pt : p), t1.y, jumps);   // (flag: measured from the tile's centre)
             } else if (type == 9) {                            // the view's series
-                seriesAt(el, i, p, psi, w);
+                seriesAt(el, i, p, psi, w, mag, magW, trunc);
+                grow = 0.0;                                    // (its size: counted in seriesAt)
             }
             psiSum += psi;
             wSum += w;
+            mag += grow * abs(psi);
+            magW += grow * length(w);
         }
         i = next;
     }
     if (info0.x >= 0.0) {                                  // the tile's own series
         float psi;
         vec2 w;
-        seriesAt(el, int(info0.x), pt, psi, w);
+        seriesAt(el, int(info0.x), pt, psi, w, mag, magW, trunc);
         psiSum += psi;
         wSum += w;
     }
@@ -373,9 +427,10 @@ void evalFrame(sampler2D el, sampler2D tilesT, int count, vec2 p, int ti, out fl
 // A frame's line coverage at the pixel: the level from the speed, ψ modulo its spacing (the tile's table + δ + the
 // cuts crossed), the even lines and the fading odd ones. r1 / s1 / frac: ψ mod s1, the spacing s1 (/ N), the level's
 // fraction (frame A's: the φ lines' dashes).
-float lineCover(float psiSum, float jumps, float speed, int ti, sampler2D tableT, float q, float base, int kN,
-                float jumpU, int jumpWhole, float width, out float r1, out float s1, out float frac, out float toPx) {
-    float sp = max(speed, u_floor);
+float lineCover(float psiSum, float jumps, float speed, float floorV, int ti, sampler2D tableT, float q, float base,
+                int kN, float jumpU, int jumpWhole, float width, out float r1, out float s1, out float frac,
+                out float toPx) {
+    float sp = max(speed, floorV);
     float lev = log2(u_smin * u_upp * sp / q) - base;
     float l0 = floor(lev);
     frac = lev - l0;
@@ -404,7 +459,7 @@ float lineCover(float psiSum, float jumps, float speed, int ti, sampler2D tableT
     float fade = 1.0 - g * g * (3.0 - 2.0 * g);
     float covO = clamp(0.5 * lw + 0.5 - dOdd * toPx, 0.0, 1.0) * fade;
     // right at a stagnation point (slower than the floor) the lines fade out, gone at half of it
-    float still = clamp(2.0 * speed / u_floor - 1.0, 0.0, 1.0);
+    float still = clamp(2.0 * speed / floorV - 1.0, 0.0, 1.0);
     float cov = max(covE, covO) * still;
     if (isnan(cov) || isinf(cov)) cov = 0.0;
     return cov;
@@ -434,8 +489,9 @@ float levelResidual(float psiSum, float jumps, int ti, sampler2D tableT, float q
 
 // V2-09: the direction arrows where the streamlines meet the φ levels (the C++ twin: arrowLevel / arrowCoverage in
 // stream_field.cpp). The arrows' level (from the speed, as the lines'), its fraction, px per ψ, an arrow line in reach?
-bool arrowLevel(float psiSum, float jumps, float speed, int ti, out int m, out float frac, out float toPx) {
-    float sp = max(speed, u_floor);
+bool arrowLevel(float psiSum, float jumps, float speed, float floorV, int ti, out int m, out float frac,
+                out float toPx) {
+    float sp = max(speed, floorV);
     float lev = log2(u_smin * u_upp * sp / u_q) - u_base + u_arrowK;
     float l0 = floor(lev);
     frac = lev - l0;
@@ -467,13 +523,13 @@ float arrowsAt(float psiSum, float jumps, float psiB, float jumpsB, int ti, int 
     float d2 = (c * u_arrowLen + u_arrowHalf * along) * u_arrowInv;
     return clamp(0.5 - max(d1, d2), 0.0, 1.0);
 }
-float arrowCover(float psiSum, float jumps, float psiB, float jumpsB, float speed, int ti, int m, float frac,
-                 float toPx) {
+float arrowCover(float psiSum, float jumps, float psiB, float jumpsB, float speed, float floorV, int ti, int m,
+                 float frac, float toPx) {
     float lo = arrowsAt(psiSum, jumps, psiB, jumpsB, ti, m, toPx);
     float hi = arrowsAt(psiSum, jumps, psiB, jumpsB, ti, m + 1, toPx);
     float g = clamp((frac - 0.6) / 0.3, 0.0, 1.0);        // (a shorter fade than the lines': few half-faded arrows)
     float fade = 1.0 - g * g * (3.0 - 2.0 * g);
-    float still = clamp(2.0 * speed / u_floor - 1.0, 0.0, 1.0);
+    float still = clamp(2.0 * speed / floorV - 1.0, 0.0, 1.0);
     float cov = max(lo * fade, hi) * still;
     if (isnan(cov) || isinf(cov)) cov = 0.0;
     return cov;
@@ -497,11 +553,13 @@ void main() {
     float psiSum, jumps;
     vec2 wSum;
     vec4 info0, info1;
-    evalFrame(u_elems, u_tiles, u_count, p, ti, psiSum, wSum, jumps, fluid, info0, info1);
+    float mag, magW, trunc;
+    evalFrame(u_elems, u_tiles, u_count, p, ti, psiSum, wSum, jumps, fluid, info0, info1, mag, magW, trunc);
     float speed = length(wSum);
+    float floorA = max(max(u_floor, u_errPsi * mag + u_truncK * trunc), u_errW * magW);
     if (u_debug != 0) {
         if (!fluid) discard;
-        float sp = max(speed, u_floor);
+        float sp = max(speed, floorA);
         int m1 = clamp(int(floor(log2(u_smin * u_upp * sp / u_q) - u_base)) + 1, 0, 255);
         float tableValue = texelFetch(u_table, ivec2(ti * 256 + m1, 0), 0).r;
         if (u_debug == 1) frag = vec4(psiSum, wSum.x, wSum.y, jumps);
@@ -522,7 +580,7 @@ void main() {
     mg = length(vec2(dFdx(mv), dFdy(mv)));
     if (!fluid) discard;
     float r1, s1, frac, toPx;
-    float cov = lineCover(psiSum, jumps, speed, ti, u_table, u_q, u_base, u_kN, u_jump, u_jumpWhole, u_width,
+    float cov = lineCover(psiSum, jumps, speed, floorA, ti, u_table, u_q, u_base, u_kN, u_jump, u_jumpWhole, u_width,
                           r1, s1, frac, toPx);
     if (u_layers == 1 && u_map == 0) {                     // the streamlines alone (V2-05 … V2-06f, exactly)
         cov *= u_lineAlpha;
@@ -549,18 +607,20 @@ void main() {
     // frame B where it is needed: the φ lines, or an arrow line within reach
     int am = -1;
     float afrac = 0.0, atoPx = 0.0;
-    bool arrows = (u_layers & 4) != 0 && arrowLevel(psiSum, jumps, speed, ti, am, afrac, atoPx);
-    float psiB = 0.0, jumpsB = 0.0;
+    bool arrows = (u_layers & 4) != 0 && arrowLevel(psiSum, jumps, speed, floorA, ti, am, afrac, atoPx);
+    float psiB = 0.0, jumpsB = 0.0, floorB = floorA;
     if ((u_layers & 2) != 0 || arrows) {
         vec2 wB;
         vec4 b0, b1;
         bool fluidB = true;
-        evalFrame(u_elemsB, u_tilesB, u_countB, p, ti, psiB, wB, jumpsB, fluidB, b0, b1);
+        float magB, magWB, truncB;
+        evalFrame(u_elemsB, u_tilesB, u_countB, p, ti, psiB, wB, jumpsB, fluidB, b0, b1, magB, magWB, truncB);
+        floorB = max(floorA, u_errPsiB * magB + u_truncKB * truncB);
     }
     if ((u_layers & 2) != 0) {                             // φ lines: frame B, dashed along frame A's ψ
         float rB, sB, fB, tB;
-        float covB = lineCover(psiB, jumpsB, speed, ti, u_tableB, u_qB, u_baseB, u_kNB, u_jumpB, u_jumpWholeB,
-                               u_phiWidth, rB, sB, fB, tB);
+        float covB = lineCover(psiB, jumpsB, speed, floorB, ti, u_tableB, u_qB, u_baseB, u_kNB, u_jumpB,
+                               u_jumpWholeB, u_phiWidth, rB, sB, fB, tB);
         float P1 = s1 / u_dashK;
         float on = dashOn(r1, 0.5 * P1, toPx) * (1.0 - frac) + dashOn(r1, P1, toPx) * frac;
         float al = covB * on;
@@ -568,7 +628,7 @@ void main() {
         a = al + a * (1.0 - al);
     }
     if (arrows)
-        cov = max(cov, arrowCover(psiSum, jumps, psiB, jumpsB, speed, ti, am, afrac, atoPx));
+        cov = max(cov, arrowCover(psiSum, jumps, psiB, jumpsB, speed, floorA, ti, am, afrac, atoPx));
     if ((u_layers & 1) != 0) {
         cov *= u_lineAlpha;
         col = u_color * cov + col * (1.0 - cov);

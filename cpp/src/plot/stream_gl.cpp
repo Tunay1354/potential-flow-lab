@@ -148,6 +148,9 @@ void StreamRenderer::draw(const FieldFrame &ff, const FieldStyle &style, int vx,
     prog_->setUniformValue("u_jumpWhole", f.jumpsWhole ? 1 : 0);
     prog_->setUniformValue("u_smin", f.sminPx);
     prog_->setUniformValue("u_floor", f.slowFloor);
+    prog_->setUniformValue("u_errPsi", f.errPsi);
+    prog_->setUniformValue("u_errW", f.errW);
+    prog_->setUniformValue("u_truncK", f.truncK);
     prog_->setUniformValue("u_width", f.lineWidthPx);
     prog_->setUniformValue("u_minLine", minLinePx);
     prog_->setUniformValue("u_color", vec3(style.streamline));
@@ -172,6 +175,8 @@ void StreamRenderer::draw(const FieldFrame &ff, const FieldStyle &style, int vx,
     prog_->setUniformValue("u_kNB", b.kN);
     prog_->setUniformValue("u_jumpB", float(b.jumpUnit));
     prog_->setUniformValue("u_jumpWholeB", b.jumpsWhole ? 1 : 0);
+    prog_->setUniformValue("u_errPsiB", b.errPsi);
+    prog_->setUniformValue("u_truncKB", b.truncK);
     prog_->setUniformValue("u_phiColor", vec3(style.equipotential));
     prog_->setUniformValue("u_phiWidth", b.lineWidthPx);
     prog_->setUniformValue("u_dashK", ff.dashK);

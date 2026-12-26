@@ -126,6 +126,10 @@ sink yutar, durma noktasında takılır, katı cisme / duvarın arkasına bırak
 durur, her pulse onu devirip iter. Ara sıra yaptıklarına yorum (en çok 20 s'de bir, sadece ruler'dayken); 3 dk
 dokunulmazsa uyur. View → Beaver kapatır (hatırlanır; 1.x'te kapattıysan ilk açılışta 2.0'da da kapalı). Export'larda
 hiç görünmez; tekerlek üstünde de plot'u zoom'lar.
+**Yavaş bölgelerde çizgiler** (V2-22a): bir çizgi, o pikselde toplanan terimlerin float32 yuvarlaması onu 0.5 px'ten
+fazla oynatacak kadar yavaş bir yerde solar (her pikselin kendi sınırı; eskiden bütün görünüme tek sınır: 90 %'lik
+hızın 2^-12'si). Kanalın row'ları her tile'da çizgilerinin iki yanına ayrılıp lineer kısımları double-double'da
+toplanıyor → uniform'suz kanalda (source + sink, vortex, doublet) çizgiler 1.x gibi kanalın uçlarına kadar gider.
 
 | Klasör / dosya | İçerik |
 |---|---|

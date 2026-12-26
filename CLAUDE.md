@@ -291,6 +291,21 @@ Claude Code loads this file automatically; in claude.ai, the owner will point yo
 > way: the doublet alignment warning was never ported (V2-10 note) → `physics::doubletMisalignment` + the warning in
 > checkScene; golden v203 now has check_scene in full (`dev::sameMessage`: numbers to 1e-6, an invalid scene's numbers
 > not compared). ctest limits: TIMEOUT 300, QTEST_FUNCTION_TIMEOUT 150000 (2 tests at once on the 2-core server).
+> **V2-22a notes** (lines into a channel's slow ends): (1) each PIXEL has its own speed floor (`pixelFloor`; shader
+> `floorA` / `floorB`): max(2^-40 × p90 / N, `errPsi` × Σ|ψ terms| + `truncK` × Σ series truncation, `errW` × Σ|w terms|)
+> — the float32 rounding (STREAM_ROUNDING 2 ulps per unit of size; measured ≤ ~0.5) may move a line ≤ STREAM_LINE_SHIFT
+> 0.5 px / the speed by 12.5 %. `StreamPixel::mag / magW / trunc`; a series' head float 3 = its truncation bound (exact
+> linear-only tile series: 0); `seriesAt` also sums Σ|b_j| r^j. Every new term type: add its |ψ| (× growth of its own
+> rounding, e.g. a sector's exp: 1 + |exponent|) to mag, or the floor lies. The series' tolerance and the pulses
+> (`pulseFloor`) keep the old 2^-12 floor. lineCover / arrowLevel / arrowCover take the floor as a parameter.
+> (2) channel rows not in the view's series and not relative (`rel`) are SPLIT per tile (record float 1 = 2 / 3: the tile's
+> side σ_t = ±1 = the side of its corner farthest from the row's line Im u = 0; float 10 = the tiles' mask, for every row
+> record): log sin u = −iσu + log(iσ/2) + log(1 − e^{2iσu}) = `stableLogSin`'s branches exactly; the tile's linear part
+> in dd (constant → psiT, slope → `tileLin` → b₁ of the tile's series, created even with no other terms); the pixel adds
+> log(1 − q) (q = e^{2iσ_px u}) and, across the line, σ_px(−2iu + iπ). Doublets: cot u = −iσ − 2iσ q/(1 − q), w = 4 coef s
+> q/(1 − q)². Far out the rows' linear parts cancel exactly in dd. `StreamTruth::coverage` takes the twin's floor and counts
+> the rows' sizes when choosing double vs dd. Check with a sweep: twin vs dd truth, all presets + channel scenes × 20× out …
+> 3000× in (10.6 M pixels, 0 differ); and count pixels the old floor drew that now fade.
 > **A change that must not change the picture** (V2-06c): snapshot the twin AND the GPU before / after (every frame's
 > records, tables, ψ_ref and every pixel's coverage / ψ / w / jumps; GPU via an offscreen context on Xvfb — link
 > `CMakeFiles/flowy_core_resources_2.dir/.qt/rcc/qrc_shaders_init.cpp.o` or the shaders are empty) and `cmp` them.
